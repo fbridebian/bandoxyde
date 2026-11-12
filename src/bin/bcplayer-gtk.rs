@@ -6,7 +6,7 @@
 //! MPRIS (touches multimédia, applet du bureau) passe par la même boucle d'événements.
 
 use adw::prelude::*;
-use bcplayer::account::{Account, Fan, Item, ListKind};
+use bcplayer::account::{Account, Fan, FanPlaylist, Item, ListKind};
 use bcplayer::bandcamp::{self, Album, AlbumInfo, Track};
 use bcplayer::player::Player;
 use bcplayer::library::{self, Msg};
@@ -53,6 +53,8 @@ enum Event {
     SyncDone { kind: ListKind, result: Result<(), String> },
     /// File construite depuis une playlist : (piste, page source) + éléments en échec.
     PlaylistTracks { name: String, tracks: Vec<(Track, String)>, failed: Vec<String> },
+    /// Playlists du compte Bandcamp (chargées à la demande).
+    BandcampPlaylists(Result<Vec<FanPlaylist>, String>),
     Cover(String, Vec<u8>),
     ShowLogin,
 }
@@ -592,7 +594,72 @@ fn playlists_refresh(ctx: &Rc<UiCtx>) {
         tab.status.set_label(&format!("{n} playlists"));
     }
     let open_ok = tab.open_id.borrow().as_ref().is_some_and(|id| pls.iter().any(|p| p.id == *id));
-    tab.root.set_visible_child_name(if open_ok { "detail" } else if n == 0 { "empty" } else { "list" });
+    // La page « vide » ne sert qu'avant le premier chargement des playlists Bandcamp.
+    let bc_ready = tab.bc_loaded.get();
+    tab.root.set_visible_child_name(if open_ok {
+        "detail"
+    } else if n == 0 && !bc_ready {
+        "empty"
+    } else {
+        "list"
+    });
+}
+
+/// Charge les playlists du compte Bandcamp (bouton de l'onglet Playlists).
+fn bandcamp_load_playlists(ctx: &Rc<UiCtx>) {
+    let Some(fan) = ctx.state.fan.borrow().clone() else {
+        toast(&ctx.toasts, "Connecte-toi pour voir tes playlists Bandcamp");
+        return;
+    };
+    let identity = ctx.state.identity.borrow().clone().unwrap_or_default();
+    let ev_tx = ctx.ev_tx.clone();
+    thread::spawn(move || {
+        let r = Account::new(&identity).playlists(fan.id).map_err(|e| format!("{e:#}"));
+        let _ = ev_tx.send_blocking(Event::BandcampPlaylists(r));
+    });
+}
+
+fn bandcamp_fill_list(ctx: &Rc<UiCtx>, list: &[FanPlaylist]) {
+    let Some(tab) = ctx.tab.borrow().clone() else { return };
+    while let Some(c) = tab.bc_box.first_child() {
+        tab.bc_box.remove(&c);
+    }
+    for pl in list.iter() {
+        let sub = format!("{} piste(s){}", pl.num_tracks, if pl.is_private { " · privée" } else { "" });
+        let row = adw::ActionRow::builder().title(pl.title.as_str()).subtitle(sub.as_str()).activatable(true).build();
+        {
+            let (ctx2, pl) = (ctx.clone(), pl.clone());
+            row.connect_activated(move |_| bandcamp_play_playlist(&ctx2, pl.clone()));
+        }
+        tab.bc_box.append(&row);
+    }
+    tab.bc_status.set_label(if list.is_empty() { "Aucune playlist sur ton compte Bandcamp." } else { "" });
+    tab.bc_loaded.set(true);
+    playlists_refresh(ctx);
+}
+
+/// Joue une playlist du compte Bandcamp : page retéléchargée (flux valides), pistes
+/// résolues sur leurs albums, puis file envoyée au lecteur comme pour une playlist locale.
+fn bandcamp_play_playlist(ctx: &Rc<UiCtx>, pl: FanPlaylist) {
+    if pl.num_tracks == 0 {
+        toast(&ctx.toasts, "Cette playlist est vide");
+        return;
+    }
+    let identity = ctx.state.identity.borrow().clone();
+    let ev_tx = ctx.ev_tx.clone();
+    thread::spawn(move || {
+        let name = pl.title.clone();
+        let r = bandcamp::fetch_fan_playlist(&pl.url, identity.as_deref())
+            .map(|page| playlists::resolve_fan_tracks(&page.tracks, identity.as_deref()));
+        match r {
+            Ok((tracks, failed)) => {
+                let _ = ev_tx.send_blocking(Event::PlaylistTracks { name, tracks, failed });
+            }
+            Err(e) => {
+                let _ = ev_tx.send_blocking(Event::Error(format!("{e:#}")));
+            }
+        }
+    });
 }
 
 fn playlists_refresh_detail(ctx: &Rc<UiCtx>) {
@@ -716,6 +783,10 @@ struct PlaylistTab {
     root: gtk::Stack, // "empty" | "list" | "detail"
     list_box: gtk::ListBox,
     status: gtk::Label,
+    /// Section « Sur ton compte Bandcamp » (chargée à la demande).
+    bc_box: gtk::ListBox,
+    bc_status: gtk::Label,
+    bc_loaded: Cell<bool>,
     detail_title: gtk::Label,
     detail_status: gtk::Label,
     detail_box: gtk::ListBox,
@@ -734,14 +805,33 @@ fn build_playlist_tab(ctx: &Rc<UiCtx>) -> Rc<PlaylistTab> {
     top.append(&new_btn);
     top.append(&status);
 
+    let bc_btn = icon_button("view-refresh-symbolic");
+    bc_btn.set_tooltip_text(Some("Charger les playlists de ton compte Bandcamp"));
+    top.append(&bc_btn);
+
     let list_box = gtk::ListBox::new();
     list_box.add_css_class("boxed-list");
     list_box.set_selection_mode(gtk::SelectionMode::None);
     let list_scroll = gtk::ScrolledWindow::builder().vexpand(true).child(&list_box).build();
     list_scroll.add_css_class("card");
+    let bc_title = gtk::Label::builder().xalign(0.0).hexpand(true).build();
+    bc_title.add_css_class("title-4");
+    bc_title.set_label("Sur ton compte Bandcamp");
+    let bc_status = gtk::Label::builder().xalign(0.0).wrap(true).build();
+    bc_status.add_css_class("dim-label");
+    bc_status.add_css_class("caption");
+    bc_status.set_label("Non chargées (bouton en haut). Elles sont gérées sur bandcamp.com.");
+    let bc_box = gtk::ListBox::new();
+    bc_box.add_css_class("boxed-list");
+    bc_box.set_selection_mode(gtk::SelectionMode::None);
+    let bc_scroll = gtk::ScrolledWindow::builder().vexpand(true).child(&bc_box).build();
+    bc_scroll.add_css_class("card");
     let list_col = gtk::Box::new(gtk::Orientation::Vertical, 8);
     list_col.append(&top);
     list_col.append(&list_scroll);
+    list_col.append(&bc_title);
+    list_col.append(&bc_status);
+    list_col.append(&bc_scroll);
     let list_page = adw::Clamp::builder()
         .maximum_size(720)
         .margin_top(12)
@@ -786,10 +876,19 @@ fn build_playlist_tab(ctx: &Rc<UiCtx>) -> Rc<PlaylistTab> {
         .child(&detail_col)
         .build();
 
+    let empty_bc_btn = gtk::Button::with_label("Charger mes playlists Bandcamp");
+    empty_bc_btn.add_css_class("suggested-action");
+    empty_bc_btn.add_css_class("pill");
+    empty_bc_btn.set_halign(gtk::Align::Center);
+    {
+        let ctx = ctx.clone();
+        empty_bc_btn.connect_clicked(move |_| bandcamp_load_playlists(&ctx));
+    }
     let empty_page = adw::StatusPage::builder()
         .icon_name("view-list-symbolic")
         .title("Aucune playlist")
         .description("Crée une playlist, puis ajoute-y des albums ou des morceaux depuis ta collection, tes souhaits ou le lecteur.")
+        .child(&empty_bc_btn)
         .build();
 
     let root = gtk::Stack::new();
@@ -802,6 +901,9 @@ fn build_playlist_tab(ctx: &Rc<UiCtx>) -> Rc<PlaylistTab> {
         root,
         list_box,
         status,
+        bc_box,
+        bc_status,
+        bc_loaded: Cell::new(false),
         detail_title,
         detail_status,
         detail_box,
@@ -811,6 +913,10 @@ fn build_playlist_tab(ctx: &Rc<UiCtx>) -> Rc<PlaylistTab> {
     new_btn.connect_clicked({
         let ctx = ctx.clone();
         move |_| new_playlist_dialog(&ctx)
+    });
+    bc_btn.connect_clicked({
+        let ctx = ctx.clone();
+        move |_| bandcamp_load_playlists(&ctx)
     });
     back_btn.connect_clicked({
         let ctx = ctx.clone();
@@ -1464,6 +1570,17 @@ fn build_ui(app: &adw::Application) {
                 Event::Tracks(Err(msg)) => {
                     load_btn.set_sensitive(true);
                     toasts.add_toast(adw::Toast::new(&msg));
+                }
+                Event::BandcampPlaylists(Ok(list)) => {
+                    bandcamp_fill_list(&ctx, &list);
+                }
+                Event::BandcampPlaylists(Err(msg)) => {
+                    toast(&ctx.toasts, &msg);
+                    if let Some(tab) = ctx.tab.borrow().clone() {
+                        tab.bc_loaded.set(true);
+                        tab.bc_status.set_label("Échec du chargement.");
+                    }
+                    playlists_refresh(&ctx);
                 }
                 Event::PlaylistTracks { name, tracks: resolved, failed } => {
                     if resolved.is_empty() {

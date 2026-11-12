@@ -40,26 +40,68 @@ fn play(url: String) -> Result<()> {
     run_queue(album.tracks, &head)
 }
 
-/// Joue une playlist locale : les pages sont retéléchargées pour obtenir des flux valides.
+/// Joue une playlist (locale d'abord, sinon une playlist du compte Bandcamp).
 fn play_playlist(name: &str) -> Result<()> {
     let pls = playlists::load_all();
     let pl = pls
         .iter()
         .find(|p| p.name == name)
-        .or_else(|| pls.iter().find(|p| library::fold(&p.name) == library::fold(name)))
-        .with_context(|| format!("playlist « {name} » introuvable (essaie `bcplayer playlists`)"))?;
-    if pl.entries.is_empty() {
-        bail!("la playlist « {} » est vide", pl.name);
+        .or_else(|| pls.iter().find(|p| library::fold(&p.name) == library::fold(name)));
+    if let Some(pl) = pl {
+        if pl.entries.is_empty() {
+            bail!("la playlist « {} » est vide", pl.name);
+        }
+        let identity = secrets::load();
+        let (tracks, failed) = playlists::resolve_tracks(&pl.entries, identity.as_deref());
+        for f in &failed {
+            eprintln!("ignoré : {f}");
+        }
+        if tracks.is_empty() {
+            bail!("aucune piste récupérable dans cette playlist");
+        }
+        return run_queue(
+            tracks.into_iter().map(|(t, _)| t).collect(),
+            &format!("Playlist « {} » ({} élément(s))", pl.name, pl.entries.len()),
+        );
+    }
+    let bcs = bandcamp_playlists()?;
+    let bc = bcs
+        .iter()
+        .find(|p| p.title == name)
+        .or_else(|| bcs.iter().find(|p| library::fold(&p.title) == library::fold(name)))
+        .with_context(|| format!("playlist « {name} » introuvable (essaie `bcplayer playlists`)"))?
+        .clone();
+    play_bandcamp_playlist(&bc)
+}
+
+/// Joue une playlist du compte Bandcamp : la page est retéléchargée (flux valides),
+/// puis chaque piste est retrouvée sur sa page d'album.
+fn play_bandcamp_playlist(pl: &account::FanPlaylist) -> Result<()> {
+    if pl.num_tracks == 0 {
+        bail!("la playlist « {} » est vide", pl.title);
     }
     let identity = secrets::load();
-    let (tracks, failed) = playlists::resolve_tracks(&pl.entries, identity.as_deref());
+    println!("Chargement de « {} » …", pl.title);
+    let page = bandcamp::fetch_fan_playlist(&pl.url, identity.as_deref())?;
+    let (tracks, failed) = playlists::resolve_fan_tracks(&page.tracks, identity.as_deref());
     for f in &failed {
         eprintln!("ignoré : {f}");
     }
     if tracks.is_empty() {
         bail!("aucune piste récupérable dans cette playlist");
     }
-    run_queue(tracks.into_iter().map(|(t, _)| t).collect(), &format!("Playlist « {} » ({} élément(s))", pl.name, pl.entries.len()))
+    run_queue(
+        tracks.into_iter().map(|(t, _)| t).collect(),
+        &format!("Playlist « {} » ({} piste(s))", pl.title, pl.num_tracks),
+    )
+}
+
+/// Playlists du compte Bandcamp (nécessite une connexion).
+fn bandcamp_playlists() -> Result<Vec<account::FanPlaylist>> {
+    let identity = secrets::load().context("aucun cookie enregistré : lance d'abord `bcplayer login`")?;
+    let acc = Account::new(&identity);
+    let (fan, _) = acc.fan()?;
+    acc.playlists(fan.id)
 }
 
 fn run_queue(tracks: Vec<Track>, heading: &str) -> Result<()> {
@@ -135,8 +177,8 @@ fn run_queue(tracks: Vec<Track>, heading: &str) -> Result<()> {
 
 const USAGE: &str = "usage :
   bcplayer <url d'album ou de morceau>   lire un album
-  bcplayer playlists                     lister les playlists locales
-  bcplayer playlist <nom>                lire une playlist locale
+  bcplayer playlists                     lister les playlists (locales et compte Bandcamp)
+  bcplayer playlist <nom>                lire une playlist (locale ou compte Bandcamp)
   bcplayer login [--force]               enregistrer le cookie « identity » (trousseau du système)
   bcplayer account [--debug] [--count N] afficher le compte, la collection et les souhaits
   bcplayer logout                        supprimer le cookie enregistré
@@ -241,11 +283,26 @@ fn main() -> Result<()> {
         }
         Some("playlists") => {
             let pls = playlists::load_all();
-            if pls.is_empty() {
-                println!("Aucune playlist (crée-les dans l'interface graphique).");
+            for p in &pls {
+                println!("- {} ({} élément(s)) [locale]", p.name, p.entries.len());
             }
-            for p in pls {
-                println!("- {} ({} élément(s))", p.name, p.entries.len());
+            let bcs = bandcamp_playlists()
+                .map(Some)
+                .unwrap_or_else(|e| {
+                    eprintln!("playlists Bandcamp indisponibles : {e:#}");
+                    None
+                })
+                .unwrap_or_default();
+            for p in &bcs {
+                println!(
+                    "- {} ({} piste(s){}) [Bandcamp]",
+                    p.title,
+                    p.num_tracks,
+                    if p.is_private { ", privée" } else { "" }
+                );
+            }
+            if pls.is_empty() && bcs.is_empty() {
+                println!("Aucune playlist (locale ou sur Bandcamp).");
             }
             Ok(())
         }

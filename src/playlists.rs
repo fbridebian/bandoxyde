@@ -7,6 +7,7 @@
 
 use crate::account::Item;
 use crate::bandcamp::{self, Album, Track};
+use crate::library;
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::hash_map::DefaultHasher;
@@ -222,6 +223,39 @@ pub fn resolve_tracks(
                     .map(|t| (t.clone(), e.url.clone())),
             ),
             Err(err) => failed.push(format!("« {} » : {err:#}", e.title)),
+        }
+    }
+    (out, failed)
+}
+
+/// Résout les pistes d'une playlist Bandcamp : chaque page d'album est retéléchargée
+/// (les flux expirent) et la piste correspondante est choisie par titre (repli : la
+/// première écoutable).
+pub fn resolve_fan_tracks(
+    refs: &[bandcamp::PlaylistTrackRef],
+    identity: Option<&str>,
+) -> (Vec<(Track, String)>, Vec<String>) {
+    let mut out = vec![];
+    let mut failed = vec![];
+    for r in refs {
+        let Some(url) = r.album_url.as_deref() else {
+            failed.push(format!("« {} » : page Bandcamp introuvable", r.title));
+            continue;
+        };
+        match bandcamp::fetch_album_auth(url, identity) {
+            Ok(album) => {
+                let fold = library::fold(&r.title);
+                let picked = album
+                    .tracks
+                    .iter()
+                    .find(|t| library::fold(&t.title) == fold)
+                    .or_else(|| album.tracks.first());
+                match picked {
+                    Some(t) => out.push((t.clone(), url.to_string())),
+                    None => failed.push(format!("« {} » : aucune piste écoutable", r.title)),
+                }
+            }
+            Err(err) => failed.push(format!("« {} » : {err:#}", r.title)),
         }
     }
     (out, failed)

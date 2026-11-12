@@ -49,7 +49,9 @@ Test MPRIS : `playerctl -p io.github.bcplayer status` · `playerctl -p io.github
   Pour les pages d'album, la meilleure qualité de flux proposée est retenue (`BCPLAYER_DEBUG=1` l'affiche).
 
 ## Playlists
-Onglet **Playlists** : listes locales d'albums ou de morceaux, conservées sur disque
+Onglet **Playlists** : deux sections.
+
+**Playlists locales** : listes d'albums ou de morceaux, conservées sur disque
 (`~/.config/bcplayer/playlists.json`, droits 0600) et indépendantes de la connexion.
 - Création et suppression via le bouton « Nouvelle playlist » et la corbeille du détail.
 - Ajout : bouton **+** sur une ligne de la **Collection** ou des **Souhaits** (album ou morceau
@@ -60,8 +62,14 @@ Onglet **Playlists** : listes locales d'albums ou de morceaux, conservées sur d
   (les URL de flux expirent) : une connexion n'est requise que pour lancer la lecture.
 - Les éléments introuvables ou sans piste écoutable sont signalés puis ignorés.
 
+**Playlists du compte Bandcamp** (celles créées sur bandcamp.com, y compris privées) :
+- Bouton de rechargement de l'onglet (ou « Charger mes playlists Bandcamp ») : connexion requise.
+- Un clic sur une playlist la joue : la page est retéléchargée, puis chaque piste est
+  retrouvée sur sa page d'album pour obtenir un flux valide.
+- Gérées sur bandcamp.com : l'appli ne les modifie pas.
+
 En ligne de commande :
-    bcplayer playlists            # lister les playlists locales
+    bcplayer playlists            # lister les playlists (locales et compte Bandcamp)
     bcplayer playlist <nom>       # lire une playlist (reconnaissance insensible à la casse)
 
 ## Compte Bandcamp en ligne de commande
@@ -80,9 +88,9 @@ Dépendance supplémentaire : libdbus (paquet `dbus` sur Arch, déjà présent).
 Pendant la lecture, `pw-top` (PipeWire) montre la fréquence réellement utilisée par le flux.
 
 ## Architecture
-- `src/bandcamp.rs` : téléchargement + extraction de `data-tralbum` (testé : `cargo test`)
+- `src/bandcamp.rs` : téléchargement + extraction de `data-tralbum` et des playlists du compte (testé : `cargo test`)
 - `src/player.rs`  : lecteur + file d'attente (rodio/symphonia), indépendant de l'interface
-- `src/playlists.rs` : playlists locales (stockage, édition, résolution en pistes ; testé)
+- `src/playlists.rs` : playlists locales (stockage, édition, résolution en pistes) et résolution des playlists Bandcamp (testé)
 - `src/main.rs`    : CLI minimale
 - `src/bin/bcplayer-gtk.rs` : interface GTK4/libadwaita (thread audio + canaux Cmd/Event)
 
