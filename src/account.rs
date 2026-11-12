@@ -93,7 +93,11 @@ impl Account {
         Self { identity: identity.to_string() }
     }
 
-    fn request(&self, method: &str, url: &str, body: Option<String>) -> Result<String> {
+    pub(crate) fn identity(&self) -> &str {
+        &self.identity
+    }
+
+    pub(crate) fn request(&self, method: &str, url: &str, body: Option<String>) -> Result<String> {
         let req = ureq::request(method, url)
             .set("User-Agent", USER_AGENT)
             .set("Accept", "application/json")

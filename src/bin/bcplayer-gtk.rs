@@ -10,6 +10,7 @@ use bcplayer::account::{Account, Fan, Item, ListKind};
 use bcplayer::bandcamp::{self, Album, AlbumInfo, Track};
 use bcplayer::player::Player;
 use bcplayer::library::{self, Msg};
+use bcplayer::playlists::{PlaylistPage, PlaylistSummary};
 use bcplayer::{covers, secrets};
 use gtk::glib;
 use mpris_server::{Metadata, PlaybackStatus, Player as MprisPlayer, Time, TrackId};
@@ -51,6 +52,8 @@ enum Event {
     ListMsg { kind: ListKind, msg: Msg },
     SyncDone { kind: ListKind, result: Result<(), String> },
     Cover(String, Vec<u8>),
+    /// Page de la liste des playlists (privées + publiques) du compte connecté.
+    Playlists { page: Result<PlaylistPage, String>, append: bool },
     ShowLogin,
 }
 
@@ -422,6 +425,184 @@ fn build_list_page(kind: ListKind, covers: Rc<CoverCache>, on_login: impl Fn() +
     lv
 }
 
+/// Page « Playlists » : playlists du compte connecté (privées + publiques), comme la collection.
+struct PlaylistView {
+    root: gtk::Stack, // "login" | "content"
+    store: gtk::gio::ListStore,
+    filter: gtk::CustomFilter,
+    filtered: gtk::FilterListModel,
+    view: gtk::ListView,
+    search: gtk::SearchEntry,
+    refresh_btn: gtk::Button,
+    more_btn: gtk::Button,
+    status: gtk::Label,
+    query: Rc<RefCell<String>>,
+    next_cursor: Rc<RefCell<Option<String>>>,
+    syncing: Cell<bool>,
+}
+
+fn playlist_matches(p: &PlaylistSummary, folded_query: &str) -> bool {
+    if folded_query.is_empty() {
+        return true;
+    }
+    let hay = library::fold(&p.title);
+    folded_query.split_whitespace().all(|w| hay.contains(w))
+}
+
+fn update_playlist_status(pv: &PlaylistView) {
+    let total = pv.store.n_items();
+    let shown = pv.filtered.n_items();
+    let base = if pv.query.borrow().is_empty() {
+        format!("{total} playlists")
+    } else {
+        format!("{shown} sur {total}")
+    };
+    pv.status.set_label(&if pv.syncing.get() { format!("{base} · chargement…") } else { base });
+}
+
+fn build_playlist_page(covers: Rc<CoverCache>, on_login: impl Fn() + 'static) -> Rc<PlaylistView> {
+    let login_btn = gtk::Button::with_label("Se connecter");
+    login_btn.add_css_class("suggested-action");
+    login_btn.add_css_class("pill");
+    login_btn.set_halign(gtk::Align::Center);
+    login_btn.connect_clicked(move |_| on_login());
+    let login_page = adw::StatusPage::builder()
+        .icon_name("avatar-default-symbolic")
+        .title("Connexion requise")
+        .description("Connecte-toi à Bandcamp pour afficher tes playlists (privées et publiques).")
+        .child(&login_btn)
+        .build();
+
+    let query = Rc::new(RefCell::new(String::new()));
+    let store = gtk::gio::ListStore::new::<glib::BoxedAnyObject>();
+    let filter = gtk::CustomFilter::new({
+        let query = query.clone();
+        move |obj| {
+            let Some(o) = obj.downcast_ref::<glib::BoxedAnyObject>() else { return true };
+            playlist_matches(&o.borrow::<PlaylistSummary>(), &query.borrow())
+        }
+    });
+    let filtered = gtk::FilterListModel::new(Some(store.clone()), Some(filter.clone()));
+    let selection = gtk::NoSelection::new(Some(filtered.clone()));
+
+    let factory = gtk::SignalListItemFactory::new();
+    factory.connect_setup(|_, item| {
+        let Some(item) = item.downcast_ref::<gtk::ListItem>() else { return };
+        let img = gtk::Image::from_icon_name(PLACEHOLDER_ICON);
+        img.set_pixel_size(48);
+        let title = gtk::Label::builder().xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).build();
+        let sub = gtk::Label::builder().xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).build();
+        sub.add_css_class("dim-label");
+        sub.add_css_class("caption");
+        let txt = gtk::Box::new(gtk::Orientation::Vertical, 2);
+        txt.set_hexpand(true);
+        txt.set_valign(gtk::Align::Center);
+        txt.append(&title);
+        txt.append(&sub);
+        let play = gtk::Image::from_icon_name("media-playback-start-symbolic");
+        play.add_css_class("dim-label");
+        let row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+        row.set_margin_top(6);
+        row.set_margin_bottom(6);
+        row.set_margin_start(10);
+        row.set_margin_end(12);
+        row.append(&img);
+        row.append(&txt);
+        row.append(&play);
+        item.set_child(Some(&row));
+    });
+    factory.connect_bind({
+        let covers = covers.clone();
+        move |_, item| {
+            let Some(item) = item.downcast_ref::<gtk::ListItem>() else { return };
+            let Some(obj) = item.item().and_downcast::<glib::BoxedAnyObject>() else { return };
+            let Some(row) = item.child().and_downcast::<gtk::Box>() else { return };
+            let Some(img) = row.first_child().and_downcast::<gtk::Image>() else { return };
+            let Some(txt) = img.next_sibling().and_downcast::<gtk::Box>() else { return };
+            let Some(title) = txt.first_child().and_downcast::<gtk::Label>() else { return };
+            let Some(sub) = title.next_sibling().and_downcast::<gtk::Label>() else { return };
+            let p = obj.borrow::<PlaylistSummary>();
+            title.set_label(&p.title);
+            let vis = if p.is_private { "privée" } else { "publique" };
+            sub.set_label(&format!("{} piste(s) · {}", p.num_tracks, vis));
+            covers.show(&img, p.art_url.as_deref());
+        }
+    });
+    factory.connect_unbind({
+        let covers = covers.clone();
+        move |_, item| {
+            let Some(item) = item.downcast_ref::<gtk::ListItem>() else { return };
+            if let Some(img) = item.child().and_downcast::<gtk::Box>().and_then(|r| r.first_child()).and_downcast::<gtk::Image>() {
+                covers.show(&img, None);
+            }
+        }
+    });
+    let view = gtk::ListView::new(Some(selection), Some(factory));
+    view.set_single_click_activate(true);
+    view.set_show_separators(true);
+
+    let search = gtk::SearchEntry::builder().placeholder_text("Rechercher dans les playlists…").hexpand(true).build();
+    let refresh_btn = gtk::Button::from_icon_name("view-refresh-symbolic");
+    refresh_btn.add_css_class("flat");
+    refresh_btn.set_tooltip_text(Some("Recharger la liste des playlists depuis Bandcamp"));
+    let more_btn = gtk::Button::with_label("Charger plus");
+    more_btn.add_css_class("flat");
+    more_btn.set_visible(false);
+    let top = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    top.append(&search);
+    top.append(&more_btn);
+    top.append(&refresh_btn);
+    let status = gtk::Label::builder().xalign(0.0).build();
+    status.add_css_class("dim-label");
+    status.add_css_class("caption");
+    let scrolled = gtk::ScrolledWindow::builder().vexpand(true).child(&view).build();
+    scrolled.add_css_class("card");
+    let col = gtk::Box::new(gtk::Orientation::Vertical, 8);
+    col.append(&top);
+    col.append(&status);
+    col.append(&scrolled);
+    let clamp = adw::Clamp::builder()
+        .maximum_size(720)
+        .margin_top(12)
+        .margin_bottom(12)
+        .margin_start(12)
+        .margin_end(12)
+        .child(&col)
+        .build();
+
+    let root = gtk::Stack::new();
+    root.add_named(&login_page, Some("login"));
+    root.add_named(&clamp, Some("content"));
+    root.set_visible_child_name("login");
+
+    let pv = Rc::new(PlaylistView {
+        root,
+        store,
+        filter,
+        filtered,
+        view,
+        search,
+        refresh_btn,
+        more_btn,
+        status,
+        query,
+        next_cursor: Rc::new(RefCell::new(None)),
+        syncing: Cell::new(false),
+    });
+    pv.search.connect_search_changed({
+        let pv = pv.clone();
+        move |s| {
+            *pv.query.borrow_mut() = library::fold(s.text().trim());
+            pv.filter.changed(gtk::FilterChange::Different);
+            if pv.filtered.n_items() > 0 {
+                pv.view.scroll_to(0, gtk::ListScrollFlags::NONE, None);
+            }
+            update_playlist_status(&pv);
+        }
+    });
+    pv
+}
+
 const COVER_SIZE: i32 = 200;
 
 /// Bloc d'infos de l'onglet Lecteur : pochette, titre, artiste, date, tags, lien, « À propos ».
@@ -635,10 +816,12 @@ fn build_ui(app: &adw::Application) {
     let state = Rc::new(State::default());
     let col_view = build_list_page(ListKind::Collection, covers.clone(), { let t = ev_tx.clone(); move || { let _ = t.try_send(Event::ShowLogin); } });
     let wish_view = build_list_page(ListKind::Wishlist, covers.clone(), { let t = ev_tx.clone(); move || { let _ = t.try_send(Event::ShowLogin); } });
+    let pl_view = build_playlist_page(covers.clone(), { let t = ev_tx.clone(); move || { let _ = t.try_send(Event::ShowLogin); } });
     let view_stack = adw::ViewStack::new();
     view_stack.add_titled_with_icon(&player_page, Some("player"), "Lecteur", "media-playback-start-symbolic");
     view_stack.add_titled_with_icon(&col_view.root, Some("collection"), "Collection", "folder-music-symbolic");
     view_stack.add_titled_with_icon(&wish_view.root, Some("wishlist"), "Souhaits", "starred-symbolic");
+    view_stack.add_titled_with_icon(&pl_view.root, Some("playlists"), "Playlists", "media-playlist-symbolic");
     let switcher = adw::ViewSwitcher::builder().stack(&view_stack).policy(adw::ViewSwitcherPolicy::Wide).build();
     let switcher_box = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     switcher_box.set_halign(gtk::Align::Center);
@@ -733,6 +916,29 @@ fn build_ui(app: &adw::Application) {
             });
         })
     };
+    // --- Chargement d'une playlist (privée ou publique) : même affichage qu'un album,
+    // chaque piste garde sa pochette et son album dans la barre de lecture.
+    let load_playlist: Rc<dyn Fn(String)> = {
+        let load_btn = load_btn.clone();
+        let ev_tx = ev_tx.clone();
+        let state = state.clone();
+        Rc::new(move |url: String| {
+            load_btn.set_sensitive(false);
+            let Some(id) = state.identity.borrow().clone() else {
+                load_btn.set_sensitive(true);
+                let _ = ev_tx.try_send(Event::ShowLogin);
+                return;
+            };
+            let ev_tx = ev_tx.clone();
+            thread::spawn(move || {
+                let r = Account::new(&id)
+                    .playlist(&url)
+                    .map(|pl| pl.into_album())
+                    .map_err(|e| format!("{e:#}"));
+                let _ = ev_tx.send_blocking(Event::Tracks(r));
+            });
+        })
+    };
     let submit_entry = {
         let (entry, f) = (entry.clone(), load_url.clone());
         move || {
@@ -787,6 +993,45 @@ fn build_ui(app: &adw::Application) {
             }
         });
     }
+
+    // --- Playlists du compte connecté (privées + publiques)
+    let request_playlists: Rc<dyn Fn(bool)> = {
+        let (state, ev_tx, pv) = (state.clone(), ev_tx.clone(), pl_view.clone());
+        Rc::new(move |append| {
+            if pv.syncing.get() {
+                return;
+            }
+            let (Some(id), Some(fan)) = (state.identity.borrow().clone(), state.fan.borrow().clone()) else { return };
+            let cursor = if append { pv.next_cursor.borrow().clone() } else { None };
+            if append && cursor.is_none() {
+                return;
+            }
+            pv.syncing.set(true);
+            pv.refresh_btn.set_sensitive(false);
+            update_playlist_status(&pv);
+            let ev_tx = ev_tx.clone();
+            thread::spawn(move || {
+                let acc = Account::new(&id);
+                let r = acc
+                    .playlists(fan.id, cursor.as_deref(), 50)
+                    .map(|(p, _)| p)
+                    .map_err(|e| format!("{e:#}"));
+                let _ = ev_tx.send_blocking(Event::Playlists { page: r, append });
+            });
+        })
+    };
+    pl_view.refresh_btn.connect_clicked({ let r = request_playlists.clone(); move |_| r(false) });
+    pl_view.more_btn.connect_clicked({ let r = request_playlists.clone(); move |_| r(true) });
+    pl_view.view.connect_activate({
+        let (pv, load_playlist) = (pl_view.clone(), load_playlist.clone());
+        move |_, pos| {
+            let Some(obj) = pv.filtered.item(pos).and_downcast::<glib::BoxedAnyObject>() else { return };
+            let url = obj.borrow::<PlaylistSummary>().url.clone();
+            if !url.is_empty() {
+                load_playlist(url);
+            }
+        }
+    });
 
     // --- Compte : bouton d'en-tête (connexion / déconnexion) et vérification au démarrage
     account_btn.connect_clicked({
@@ -964,7 +1209,11 @@ fn build_ui(app: &adw::Application) {
                     }
                     rows.borrow_mut().clear();
                     for (i, t) in new_tracks.iter().enumerate() {
-                        let subtitle = format!("{} · {}", t.artist, fmt_duration(t.duration_secs));
+                        let subtitle = if t.album.is_empty() {
+                            format!("{} · {}", t.artist, fmt_duration(t.duration_secs))
+                        } else {
+                            format!("{} — {} · {}", t.artist, t.album, fmt_duration(t.duration_secs))
+                        };
                         let row = adw::ActionRow::builder()
                             .title(glib::markup_escape_text(&t.title))
                             .subtitle(glib::markup_escape_text(&subtitle))
@@ -999,6 +1248,9 @@ fn build_ui(app: &adw::Application) {
                     if let Some(t) = tr.get(idx) {
                         now_title.set_label(&t.title);
                         now_sub.set_label(&format!("{} — {}", t.artist, t.album));
+                        // Pochette de la piste en cours (dans une playlist, elle peut différer de l'album).
+                        let art = t.art_url.clone().or_else(|| album_art.borrow().clone());
+                        covers.show(&now_cover, art.as_deref());
                         progress.set_range(0.0, t.duration_secs.max(1.0));
                         progress.set_value(0.0);
                         elapsed.set_label("0:00");
@@ -1012,7 +1264,7 @@ fn build_ui(app: &adw::Application) {
                             if let Ok(id) = TrackId::try_from(format!("/io/github/bcplayer/track/{idx}")) {
                                 md = md.trackid(id);
                             }
-                            if let Some(u) = album_art.borrow().clone() {
+                            if let Some(u) = t.art_url.clone().or_else(|| album_art.borrow().clone()) {
                                 md = md.art_url(u);
                             }
                             let _ = m.set_metadata(md.build()).await;
@@ -1077,6 +1329,12 @@ fn build_ui(app: &adw::Application) {
                         lv.root.set_visible_child_name("login");
                         update_status(lv);
                     }
+                    pl_view.store.remove_all();
+                    pl_view.syncing.set(false);
+                    *pl_view.next_cursor.borrow_mut() = None;
+                    pl_view.more_btn.set_visible(false);
+                    pl_view.root.set_visible_child_name("login");
+                    update_playlist_status(&pl_view);
                     account_btn.set_tooltip_text(Some("Se connecter à Bandcamp"));
                 }
                 Event::Account(Ok((fan, id))) => {
@@ -1089,6 +1347,9 @@ fn build_ui(app: &adw::Application) {
                         lv.root.set_visible_child_name("content");
                         request(lv.kind, false);
                     }
+                    pl_view.store.remove_all();
+                    pl_view.root.set_visible_child_name("content");
+                    request_playlists(false);
                 }
                 Event::Account(Err(msg)) => {
                     toasts.add_toast(adw::Toast::new(&msg));
@@ -1117,6 +1378,30 @@ fn build_ui(app: &adw::Application) {
                     if let Err(msg) = result {
                         toasts.add_toast(adw::Toast::new(&msg));
                     }
+                }
+                Event::Playlists { page, append } => {
+                    // Message tardif d'une session déjà fermée : on l'ignore.
+                    if state.identity.borrow().is_none() {
+                        continue;
+                    }
+                    match page {
+                        Ok(p) => {
+                            let items: Vec<glib::BoxedAnyObject> =
+                                p.items.clone().into_iter().map(glib::BoxedAnyObject::new).collect();
+                            if append {
+                                let at = pl_view.store.n_items();
+                                pl_view.store.splice(at, 0, &items);
+                            } else {
+                                pl_view.store.splice(0, pl_view.store.n_items(), &items);
+                            }
+                            *pl_view.next_cursor.borrow_mut() = p.next_cursor.clone();
+                            pl_view.more_btn.set_visible(p.next_cursor.is_some());
+                        }
+                        Err(msg) => toasts.add_toast(adw::Toast::new(&msg)),
+                    }
+                    pl_view.syncing.set(false);
+                    pl_view.refresh_btn.set_sensitive(true);
+                    update_playlist_status(&pl_view);
                 }
                 Event::Cover(url, bytes) => covers.arrived(url, bytes),
             }

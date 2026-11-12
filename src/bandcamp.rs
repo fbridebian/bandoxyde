@@ -20,6 +20,9 @@ pub struct Track {
     pub stream_url: String,
     /// Clé du flux retenu (ex. "mp3-128", "mp3-v0").
     pub quality: String,
+    /// Pochette de la piste (dans une playlist, chaque piste peut avoir la sienne) ;
+    /// sinon celle de l'album.
+    pub art_url: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -92,7 +95,7 @@ fn join_location(current: &str, loc: &str) -> String {
     if loc.starts_with('/') { format!("{base}{loc}") } else { format!("{base}/{loc}") }
 }
 
-fn fetch_page(url: &str, identity: Option<&str>) -> Result<String> {
+pub fn fetch_page(url: &str, identity: Option<&str>) -> Result<String> {
     let agent = ureq::AgentBuilder::new().redirects(0).build();
     let mut current = url.to_string();
     for _ in 0..6 {
@@ -128,7 +131,7 @@ pub fn download(url: &str) -> Result<Vec<u8>> {
 
 /// Extrait la valeur d'un attribut HTML (entre guillemets doubles) et décode
 /// les entités courantes. Suffisant pour `data-tralbum`, dont le JSON est échappé.
-fn extract_attr(html: &str, name: &str) -> Option<String> {
+pub fn extract_attr(html: &str, name: &str) -> Option<String> {
     let needle = format!("{name}=\"");
     let start = html.find(&needle)? + needle.len();
     let len = html[start..].find('"')?;
@@ -140,6 +143,12 @@ fn extract_attr(html: &str, name: &str) -> Option<String> {
             .replace("&gt;", ">")
             .replace("&amp;", "&"), // en dernier, pour ne pas double-décoder
     )
+}
+
+/// Comme `extract_attr`, mais en cherchant après `anchor` (ex. `id="PlaylistPage"`).
+pub fn extract_attr_after(html: &str, anchor: &str, name: &str) -> Option<String> {
+    let pos = html.find(anchor)?;
+    extract_attr(&html[pos..], name)
 }
 
 /// Date de sortie.
@@ -379,6 +388,7 @@ pub fn parse_album(html: &str, page_url: &str) -> Result<Album> {
                 duration_secs: t.duration.unwrap_or(0.0),
                 stream_url: url,
                 quality,
+                art_url: info.art_url.clone(),
             })
         })
         .collect();

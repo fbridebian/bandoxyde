@@ -1,4 +1,4 @@
-use bcplayer::{account::{Account, ListKind}, bandcamp, player, secrets};
+use bcplayer::{account::{Account, ListKind}, bandcamp, player, playlists, secrets};
 use anyhow::{bail, Result};
 use player::Player;
 use std::io::{BufRead, IsTerminal};
@@ -27,10 +27,53 @@ fn announce(p: &Player) {
 }
 
 fn play(url: String) -> Result<()> {
-
     println!("Chargement de {url} …");
     let identity = secrets::load();
     let album = bandcamp::fetch_album_auth(&url, identity.as_deref())?;
+    run_player(album)
+}
+
+/// Lit une playlist (privée ou publique) du compte connecté.
+fn play_playlist(url: String) -> Result<()> {
+    println!("Chargement de la playlist {url} …");
+    let pl = match secrets::load() {
+        // Avec le cookie : playlists privées aussi. Sans cookie : playlists publiques seulement.
+        Some(id) => Account::new(&id).playlist(&url)?,
+        None => playlists::parse_playlist_page(&bandcamp::fetch_page(&url, None)?, &url)?,
+    };
+    println!("« {} » — {} ({} piste(s) écoutable(s))", pl.title, pl.curator, pl.tracks.len());
+    run_player(pl.into_album())
+}
+
+/// Liste les playlists (privées + publiques) du compte connecté.
+fn playlists_cmd(count: u32) -> Result<()> {
+    let identity = match secrets::load() {
+        Some(i) => i,
+        None => bail!("aucun cookie enregistré : lance d'abord `bcplayer login`"),
+    };
+    let acc = Account::new(&identity);
+    let (fan, _) = acc.fan()?;
+    println!("Playlists de {} (fan_id {}) :", fan.username, fan.id);
+    let (page, _raw) = acc.playlists(fan.id, None, count)?;
+    if page.items.is_empty() {
+        println!("(aucune playlist)");
+    }
+    for it in &page.items {
+        println!(
+            "- {} [{}] {} piste(s)\n    {}",
+            it.title,
+            if it.is_private { "privée" } else { "publique" },
+            it.num_tracks,
+            it.url
+        );
+    }
+    if page.next_cursor.is_some() {
+        println!("(page suivante disponible)");
+    }
+    Ok(())
+}
+
+fn run_player(album: bandcamp::Album) -> Result<()> {
     let tracks = album.tracks;
     println!("« {} » — {}", album.info.title, album.info.artist);
     let meta = album.info.meta_line();
@@ -110,6 +153,10 @@ const USAGE: &str = "usage :
   bcplayer <url d'album ou de morceau>   lire un album
   bcplayer login [--force]               enregistrer le cookie « identity » (trousseau du système)
   bcplayer account [--debug] [--count N] afficher le compte, la collection et les souhaits
+  bcplayer playlists [--count N]          lister les playlists (privées + publiques) du compte connecté
+  bcplayer playlist <url>                 lire une playlist
+  bcplayer playlists [--count N]          lister les playlists (privées + publiques) du compte connecté
+  bcplayer playlist <url>                 lire une playlist
   bcplayer logout                        supprimer le cookie enregistré
   bcplayer info <url>                    infos détectées sur une page (diagnostic)";
 
@@ -225,6 +272,19 @@ fn main() -> Result<()> {
                 .and_then(|n| n.parse().ok())
                 .unwrap_or(10);
             account(debug, count)
+        }
+        Some("playlists") => {
+            let count = args
+                .iter()
+                .position(|a| a == "--count")
+                .and_then(|i| args.get(i + 1))
+                .and_then(|n| n.parse().ok())
+                .unwrap_or(50);
+            playlists_cmd(count)
+        }
+        Some("playlist") => {
+            let Some(url) = args.get(1) else { bail!("usage : bcplayer playlist <url>") };
+            play_playlist(url.to_string())
         }
         Some(url) => play(url.to_string()),
     }
