@@ -476,7 +476,7 @@ fn login(force: bool, form: bool) -> Result<()> {
                 }
             }
             Ok(out) if out.needs_captcha => bail!(
-                "Bandcamp demande un captcha après ces échecs : connecte-toi une fois dans ton navigateur, puis réessaie (ou copie le cookie « identity »)"
+                "Bandcamp exige un reCAPTCHA pour ce client non-navigateur : le login par formulaire est bloqué ici. Utilise plutôt `bcplayer login` (méthode cookie « identity » copiée du navigateur)."
             ),
             Ok(out) => bail!("connexion refusée : {}", out.error.unwrap_or_else(|| "identifiants invalides".into())),
             Err(e) => return Err(e),

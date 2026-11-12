@@ -1158,7 +1158,7 @@ fn show_login(window: &adw::ApplicationWindow, ev_tx: async_channel::Sender<Even
                         let msg = if out.needs_twofactor {
                             "Un code 2FA est demandé : saisis-le dans le champ prévu, puis réessaie.".to_string()
                         } else if out.needs_captcha {
-                            "Captcha demandé par Bandcamp après ces échecs : connecte-toi une fois dans ton navigateur, puis réessaie.".to_string()
+                            "reCAPTCHA exigé par Bandcamp pour ce client non-navigateur : passe en méthode « Cookie » (en haut) et colle le cookie « identity » copié du navigateur.".to_string()
                         } else {
                             format!("Connexion refusée : {}", out.error.unwrap_or_else(|| "identifiants invalides".into()))
                         };

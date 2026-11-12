@@ -22,8 +22,9 @@ pub struct LoginOutcome {
     pub identity: Option<String>,
     /// La réponse signale qu'un code 2FA est demandé (`login.twofactor` en erreur).
     pub needs_twofactor: bool,
-    /// Captcha demandé après des échecs (`login.captcha`) : se connecter une fois dans
-    /// un navigateur, puis réessayer.
+    /// reCAPTCHA Enterprise exigé (`login.captcha`) : Bandcamp estampille les clients
+    /// non-navigateurs ; le jeton demandé ne peut être produit que par un vrai navigateur,
+    /// le formulaire est alors bloqué (utiliser le cookie « identity » à la place).
     pub needs_captcha: bool,
     /// Message d'erreur lisible (identifiants invalides…).
     pub error: Option<String>,
@@ -104,7 +105,14 @@ pub fn login_form(username: &str, password: &str, twofactor: Option<&str>) -> Re
     // 1. Page de login -> jeton CSRF + cookies de session. Le POST doit les renvoyer
     //    (vérifié en live : sans le cookie de session, /login_cb répond 400 « oops »).
     let page_resp = bandcamp::call_with_retry(
-        || bandcamp::agent().get("https://bandcamp.com/login").set("User-Agent", bandcamp::USER_AGENT).call(),
+        || {
+            bandcamp::agent()
+                .get("https://bandcamp.com/login")
+                .set("User-Agent", bandcamp::USER_AGENT)
+                .set("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+                .set("Accept-Language", "fr-FR,fr;q=0.9,en;q=0.8")
+                .call()
+        },
         true,
     )?;
     let cookie_hdr = page_resp
@@ -134,6 +142,8 @@ pub fn login_form(username: &str, password: &str, twofactor: Option<&str>) -> Re
                 .post("https://bandcamp.com/login_cb")
                 .set("User-Agent", bandcamp::USER_AGENT)
                 .set("Accept", "application/json")
+                .set("Accept-Language", "fr-FR,fr;q=0.9,en;q=0.8")
+                .set("Origin", "https://bandcamp.com")
                 .set("Content-Type", "application/x-www-form-urlencoded")
                 .set("Referer", "https://bandcamp.com/login")
                 .set("X-CSRF-TOKEN", &csrf)
