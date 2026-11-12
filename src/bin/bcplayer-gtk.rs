@@ -1499,9 +1499,9 @@ fn build_ui(app: &adw::Application) {
     let cur_pos = Rc::new(Cell::new(0.0_f64));
     let album_art: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
     let playing = Rc::new(Cell::new(false));
-    /// Par position de file : (pochette, page source) — pour l'affichage par morceau.
+    // Par position de file : (pochette, page source) — pour l'affichage par morceau.
     let queue_extras: Rc<RefCell<Vec<(Option<String>, Option<String>)>>> = Rc::new(RefCell::new(vec![]));
-    /// Vrai tant que la file vient d'une playlist (en-tête du Lecteur mis à jour par morceau).
+    // Vrai tant que la file vient d'une playlist (en-tête du Lecteur mis à jour par morceau).
     let playing_playlist = Rc::new(Cell::new(false));
 
     let window_ev = window.clone();
