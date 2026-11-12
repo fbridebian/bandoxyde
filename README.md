@@ -56,8 +56,10 @@ Test MPRIS : `playerctl -p io.github.bcplayer status` · `playerctl -p io.github
   de sa page `/music`, ou repli par recherche filtrée sur le nom du band si la page redirige)) ;
   sinon discover avec filtres
   genre / tri (nouveautés, recommandés, best-sellers) / tag / **lieu** / **période** et « Charger plus ».
-  Le paramètre serveur `w` de discover n'étant pas fiable (seules 0/90/365 acceptées), la **période
-  est filtrée côté client** sur la date de sortie de chaque item.
+  Le serveur ignorant `l=` (et `w` n'acceptant que 0/90/365), **lieu et période sont filtrées côté
+  client** ; quand un filtre est actif, l'appli balaie automatiquement jusqu'à 5 pages pour afficher
+  des résultats significatifs. Le **nom de l'artiste est cliquable dans l'en-tête du lecteur** :
+  cela ouvre l'onglet Explorer avec la liste de ses albums.
   Lieu et période sont filtrés côté client (les paramètres serveur ne sont pas fiables) sur `location_text`
   et la date de sortie de chaque item. Un clic sur un résultat le charge dans le lecteur (hors ligne
   s'il a déjà été téléchargé).

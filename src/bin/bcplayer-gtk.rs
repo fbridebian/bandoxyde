@@ -8,7 +8,7 @@
 use adw::prelude::*;
 use bcplayer::account::{Account, Fan, Item, ListKind};
 use bcplayer::bandcamp::{self, Album, AlbumInfo, Track};
-use bcplayer::player::Player;
+use bcplayer::player::{Player, RepeatMode};
 use bcplayer::library::{self, Msg};
 use bcplayer::discover::{self, DiscoverParams, GENRES, SORTS, TIME_WINDOWS};
 use bcplayer::local;
@@ -16,7 +16,7 @@ use bcplayer::offline;
 use bcplayer::playlists::{PlaylistPage, PlaylistSummary};
 use bcplayer::{covers, infocache, secrets};
 use gtk::glib;
-use mpris_server::{Metadata, PlaybackStatus, Player as MprisPlayer, Time, TrackId};
+use mpris_server::{LoopStatus, Metadata, PlaybackStatus, Player as MprisPlayer, Time, TrackId};
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::rc::Rc;
@@ -27,6 +27,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const APP_ID: &str = "io.github.bcplayer";
 
+#[derive(Clone)]
 enum Cmd {
     Load(Vec<Track>),
     Play(usize),
@@ -36,6 +37,10 @@ enum Cmd {
     Prev,
     Seek(f64),
     Volume(f32),
+    ToggleShuffle,
+    CycleRepeat,
+    SetShuffle(bool),
+    SetRepeat(RepeatMode),
 }
 
 enum Event {
@@ -45,6 +50,8 @@ enum Event {
     Position(f64),
     Seeked(f64),
     Volume(f64),
+    /// État shuffle/répétition (boutons de la barre + MPRIS).
+    Modes(bool, RepeatMode),
     Ended,
     Error(String),
     /// Compte vérifié : (fan, identité + cookie gardé en mémoire, persisté sur disque ?).
@@ -128,6 +135,22 @@ fn audio_thread(cmd_rx: mpsc::Receiver<Cmd>, ev_tx: async_channel::Sender<Event>
                             send(Event::Seeked(player.position()));
                         }
                         Cmd::Volume(v) => player.set_volume(v),
+                        Cmd::ToggleShuffle => {
+                            let on = player.toggle_shuffle();
+                            send(Event::Modes(on, player.repeat()));
+                        }
+                        Cmd::CycleRepeat => {
+                            let r = player.cycle_repeat();
+                            send(Event::Modes(player.shuffle(), r));
+                        }
+                        Cmd::SetShuffle(on) => {
+                            player.set_shuffle(on);
+                            send(Event::Modes(on, player.repeat()));
+                        }
+                        Cmd::SetRepeat(r) => {
+                            player.set_repeat(r);
+                            send(Event::Modes(player.shuffle(), r));
+                        }
                     }
                     Ok(())
                 })();
@@ -137,8 +160,9 @@ fn audio_thread(cmd_rx: mpsc::Receiver<Cmd>, ev_tx: async_channel::Sender<Event>
             }
             Err(mpsc::RecvTimeoutError::Timeout) => {
                 if player.finished() {
-                    // Enchaînement automatique des pistes, en sautant les flux illisibles.
-                    match player.next_skipping_errors() {
+                    // Enchaînement automatique des pistes (repeat One = rejoue la piste),
+                    // en sautant les flux illisibles.
+                    match player.next_auto_skipping_errors() {
                         Ok(true) => {
                             for s in player.drain_skipped() {
                                 send(Event::Error(format!("Piste sautée (flux illisible) : {s}")));
@@ -1293,6 +1317,14 @@ fn build_ui(app: &adw::Application) {
     let prev_btn = icon_button("media-skip-backward-symbolic");
     let play_btn = icon_button("media-playback-start-symbolic");
     let next_btn = icon_button("media-skip-forward-symbolic");
+    let shuffle_btn = gtk::ToggleButton::new();
+    shuffle_btn.set_icon_name("media-playlist-shuffle-symbolic");
+    shuffle_btn.add_css_class("flat");
+    shuffle_btn.set_tooltip_text(Some("Lecture aléatoire (Ctrl+S)"));
+    let repeat_btn = gtk::ToggleButton::new();
+    repeat_btn.set_icon_name("media-playlist-repeat-symbolic");
+    repeat_btn.add_css_class("flat");
+    repeat_btn.set_tooltip_text(Some("Répéter : désactivé (Ctrl+R)"));
     let add_now_btn = icon_button("list-add-symbolic");
     add_now_btn.set_tooltip_text(Some("Ajouter le morceau en cours à une playlist locale"));
     let mute_btn = icon_button("audio-volume-high-symbolic");
@@ -1307,6 +1339,8 @@ fn build_ui(app: &adw::Application) {
     controls_row.append(&prev_btn);
     controls_row.append(&play_btn);
     controls_row.append(&next_btn);
+    controls_row.append(&shuffle_btn);
+    controls_row.append(&repeat_btn);
     controls_row.append(&add_now_btn);
     controls_row.append(&mute_btn);
     controls_row.append(&volume);
@@ -1477,6 +1511,32 @@ fn build_ui(app: &adw::Application) {
                     }
                 });
                 row.add_suffix(&ren_btn);
+                let pl_up = gtk::Button::from_icon_name("go-up-symbolic");
+                pl_up.add_css_class("flat");
+                pl_up.set_tooltip_text(Some("Monter cette playlist"));
+                pl_up.connect_clicked({
+                    let (ev_tx, name) = (ev_tx.clone(), pl.name.clone());
+                    move |_| {
+                        let r = local::move_playlist(&name, local::MoveDir::Up)
+                            .map(|_| format!("« {name} » montée"))
+                            .map_err(|e| format!("{e:#}"));
+                        let _ = ev_tx.try_send(Event::Local(r));
+                    }
+                });
+                row.add_suffix(&pl_up);
+                let pl_down = gtk::Button::from_icon_name("go-down-symbolic");
+                pl_down.add_css_class("flat");
+                pl_down.set_tooltip_text(Some("Descendre cette playlist"));
+                pl_down.connect_clicked({
+                    let (ev_tx, name) = (ev_tx.clone(), pl.name.clone());
+                    move |_| {
+                        let r = local::move_playlist(&name, local::MoveDir::Down)
+                            .map(|_| format!("« {name} » descendue"))
+                            .map_err(|e| format!("{e:#}"));
+                        let _ = ev_tx.try_send(Event::Local(r));
+                    }
+                });
+                row.add_suffix(&pl_down);
                 for e in &pl.entries {
                     let erow = adw::ActionRow::builder()
                         .title(&e.title)
@@ -1499,6 +1559,32 @@ fn build_ui(app: &adw::Application) {
                             let _ = ev_tx.try_send(Event::Local(r));
                         }
                     });
+                    let up = gtk::Button::from_icon_name("go-up-symbolic");
+                    up.add_css_class("flat");
+                    up.set_tooltip_text(Some("Monter cette entrée"));
+                    up.connect_clicked({
+                        let (ev_tx, name, url) = (ev_tx.clone(), pl.name.clone(), e.url.clone());
+                        move |_| {
+                            let r = local::move_entry(&name, &url, local::MoveDir::Up)
+                                .map(|_| "Entrée montée".to_string())
+                                .map_err(|e| format!("{e:#}"));
+                            let _ = ev_tx.try_send(Event::Local(r));
+                        }
+                    });
+                    erow.add_suffix(&up);
+                    let down = gtk::Button::from_icon_name("go-down-symbolic");
+                    down.add_css_class("flat");
+                    down.set_tooltip_text(Some("Descendre cette entrée"));
+                    down.connect_clicked({
+                        let (ev_tx, name, url) = (ev_tx.clone(), pl.name.clone(), e.url.clone());
+                        move |_| {
+                            let r = local::move_entry(&name, &url, local::MoveDir::Down)
+                                .map(|_| "Entrée descendue".to_string())
+                                .map_err(|e| format!("{e:#}"));
+                            let _ = ev_tx.try_send(Event::Local(r));
+                        }
+                    });
+                    erow.add_suffix(&down);
                     erow.add_suffix(&rm);
                     row.add_row(&erow);
                 }
@@ -1669,6 +1755,27 @@ fn build_ui(app: &adw::Application) {
     play_btn.connect_clicked({ let tx = tx.clone(); move |_| { let _ = tx.send(Cmd::Toggle); } });
     next_btn.connect_clicked({ let tx = tx.clone(); move |_| { let _ = tx.send(Cmd::Next); } });
     prev_btn.connect_clicked({ let tx = tx.clone(); move |_| { let _ = tx.send(Cmd::Prev); } });
+    shuffle_btn.connect_clicked({ let tx = tx.clone(); move |_| { let _ = tx.send(Cmd::ToggleShuffle); } });
+    repeat_btn.connect_clicked({ let tx = tx.clone(); move |_| { let _ = tx.send(Cmd::CycleRepeat); } });
+
+    // Raccourcis clavier : Ctrl+S = shuffle, Ctrl+R = cycler la répétition.
+    {
+        let keys = gtk::ShortcutController::new();
+        keys.set_scope(gtk::ShortcutScope::Global);
+        let mk = |key: gtk::gdk::Key, cmd: Cmd| {
+            let tx = cmd_tx.clone();
+            gtk::Shortcut::new(
+                Some(gtk::KeyvalTrigger::new(key, gtk::gdk::ModifierType::CONTROL_MASK)),
+                Some(gtk::CallbackAction::new(move |_, _| {
+                    let _ = tx.send(cmd.clone());
+                    glib::Propagation::Proceed
+                })),
+            )
+        };
+        keys.add_shortcut(mk(gtk::gdk::Key::s, Cmd::ToggleShuffle));
+        keys.add_shortcut(mk(gtk::gdk::Key::r, Cmd::CycleRepeat));
+        window.add_controller(keys);
+    }
 
     // --- Volume (curseur + mute) : un seul point d'entrée, `value_changed`
     let pre_mute = Rc::new(Cell::new(1.0_f64));
@@ -2108,6 +2215,22 @@ fn build_ui(app: &adw::Application) {
                     let volume = volume.clone();
                     move |_, v| volume.set_value(v.clamp(0.0, 1.0))
                 });
+                // L'applet/bureau peut changer shuffle/répétition : on reflète dans le lecteur.
+                p.connect_set_shuffle({
+                    let tx = tx.clone();
+                    move |_, on| { let _ = tx.send(Cmd::SetShuffle(on)); }
+                });
+                p.connect_set_loop_status({
+                    let tx = tx.clone();
+                    move |_, ls| {
+                        let r = match ls {
+                            LoopStatus::None => RepeatMode::Off,
+                            LoopStatus::Track => RepeatMode::One,
+                            LoopStatus::Playlist => RepeatMode::All,
+                        };
+                        let _ = tx.send(Cmd::SetRepeat(r));
+                    }
+                });
                 glib::spawn_future_local(p.run());
                 Some(p)
             }
@@ -2268,6 +2391,25 @@ fn build_ui(app: &adw::Application) {
                 Event::Volume(v) => {
                     if let Some(m) = &mpris {
                         let _ = m.set_volume(v).await;
+                    }
+                }
+                Event::Modes(shuffle, repeat) => {
+                    shuffle_btn.set_active(shuffle);
+                    repeat_btn.set_active(repeat != RepeatMode::Off);
+                    repeat_btn.set_icon_name(match repeat {
+                        RepeatMode::One => "media-playlist-repeat-song-symbolic",
+                        _ => "media-playlist-repeat-symbolic",
+                    });
+                    repeat_btn.set_tooltip_text(Some(&format!("{} (Ctrl+R)", repeat.label())));
+                    if let Some(m) = &mpris {
+                        let _ = m.set_shuffle(shuffle).await;
+                        let _ = m
+                            .set_loop_status(match repeat {
+                                RepeatMode::Off => LoopStatus::None,
+                                RepeatMode::All => LoopStatus::Playlist,
+                                RepeatMode::One => LoopStatus::Track,
+                            })
+                            .await;
                     }
                 }
                 Event::Ended => {

@@ -198,6 +198,68 @@ pub fn remove_entry(name: &str, selector: &str) -> Result<bool> {
     remove_entry_in(&config_base()?, name, selector)
 }
 
+/// Direction de déplacement pour `move_entry` / `move_playlist`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MoveDir {
+    Up,
+    Down,
+}
+
+/// Index d'une entrée à partir du sélecteur (URL exacte ou n° 1-based, `#` facultatif).
+fn resolve_entry_index(entries: &[LocalEntry], selector: &str) -> Option<usize> {
+    let sel = selector.trim().trim_start_matches('#');
+    if let Ok(n) = sel.parse::<usize>() {
+        n.checked_sub(1).filter(|i| *i < entries.len())
+    } else {
+        entries.iter().position(|e| e.url == sel)
+    }
+}
+
+fn move_entry_in(base: &Path, name: &str, selector: &str, dir: MoveDir) -> Result<Option<usize>> {
+    let mut db = load_in(base)?;
+    let Some(pl) = db.playlists.iter_mut().find(|p| p.name == name.trim()) else {
+        return Ok(None);
+    };
+    let Some(i) = resolve_entry_index(&pl.entries, selector) else {
+        return Ok(None);
+    };
+    let j = match dir {
+        MoveDir::Up if i > 0 => i - 1,
+        MoveDir::Down if i + 1 < pl.entries.len() => i + 1,
+        _ => return Ok(Some(i)), // déjà en butée
+    };
+    pl.entries.swap(i, j);
+    save_in(base, &db)?;
+    Ok(Some(j))
+}
+
+/// Déplace une entrée d'un cran (haut/bas) dans sa playlist. `Ok(Some(i))` = nouvelle position (0-based),
+/// `Ok(None)` = playlist ou entrée introuvable.
+pub fn move_entry(name: &str, selector: &str, dir: MoveDir) -> Result<Option<usize>> {
+    move_entry_in(&config_base()?, name, selector, dir)
+}
+
+fn move_playlist_in(base: &Path, name: &str, dir: MoveDir) -> Result<Option<usize>> {
+    let name = clean_name(name)?;
+    let mut db = load_in(base)?;
+    let Some(i) = db.playlists.iter().position(|p| p.name == name) else {
+        return Ok(None);
+    };
+    let j = match dir {
+        MoveDir::Up if i > 0 => i - 1,
+        MoveDir::Down if i + 1 < db.playlists.len() => i + 1,
+        _ => return Ok(Some(i)),
+    };
+    db.playlists.swap(i, j);
+    save_in(base, &db)?;
+    Ok(Some(j))
+}
+
+/// Déplace une playlist d'un cran (haut/bas) dans la liste des playlists locales.
+pub fn move_playlist(name: &str, dir: MoveDir) -> Result<Option<usize>> {
+    move_playlist_in(&config_base()?, name, dir)
+}
+
 fn remove_playlist_in(base: &Path, name: &str) -> Result<bool> {
     let name = clean_name(name)?;
     let mut db = load_in(base)?;
@@ -464,6 +526,30 @@ mod tests {
         assert!(!remove_playlist_in(&base, "mes favoris").unwrap());
         assert!(remove_playlist_in(&base, "deja-la").unwrap());
         assert!(load_in(&base).unwrap().playlists.is_empty());
+
+        // Réordonnancement : entrées d'une playlist, puis playlists elles-mêmes.
+        create_in(&base, "p1").unwrap();
+        create_in(&base, "p2").unwrap();
+        add_entry_in(&base, "p1", entry("https://a.bandcamp.com/album/a"), true).unwrap();
+        add_entry_in(&base, "p1", entry("https://a.bandcamp.com/album/b"), true).unwrap();
+        add_entry_in(&base, "p1", entry("https://a.bandcamp.com/album/c"), true).unwrap();
+        // entrée : haut/bas par n° et par URL, butées
+        assert_eq!(move_entry_in(&base, "p1", "3", MoveDir::Up).unwrap(), Some(1));
+        assert_eq!(move_entry_in(&base, "p1", "https://a.bandcamp.com/album/c", MoveDir::Down).unwrap(), Some(2));
+        assert_eq!(move_entry_in(&base, "p1", "1", MoveDir::Up).unwrap(), Some(0)); // butée haut
+        assert_eq!(move_entry_in(&base, "p1", "3", MoveDir::Down).unwrap(), Some(2)); // butée bas
+        assert!(move_entry_in(&base, "p1", "99", MoveDir::Up).unwrap().is_none());
+        assert!(move_entry_in(&base, "absente", "1", MoveDir::Up).unwrap().is_none());
+        let p1 = get_in(&base, "p1").unwrap();
+        let urls: Vec<&str> = p1.entries.iter().map(|e| e.url.as_str()).collect();
+        assert_eq!(urls, ["https://a.bandcamp.com/album/a", "https://a.bandcamp.com/album/b", "https://a.bandcamp.com/album/c"]);
+        // playlists : p2 monte au-dessus de p1
+        assert_eq!(move_playlist_in(&base, "p2", MoveDir::Up).unwrap(), Some(0));
+        assert_eq!(load_in(&base).unwrap().playlists[0].name, "p2");
+        assert_eq!(move_playlist_in(&base, "p2", MoveDir::Up).unwrap(), Some(0)); // butée
+        assert!(move_playlist_in(&base, "absente", MoveDir::Down).unwrap().is_none());
+        remove_playlist_in(&base, "p1").unwrap();
+        remove_playlist_in(&base, "p2").unwrap();
 
         // Fichier illisible = erreur, jamais écrasé silencieusement.
         fs::write(db_path_in(&base), b"pas du json").unwrap();

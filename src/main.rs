@@ -8,7 +8,7 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
-const HELP: &str = "Commandes : [Entrée/p] pause  n suivant  b précédent  + / - volume  l liste  l <texte> chercher dans la liste  <numéro> aller à la piste  q quitter";
+const HELP: &str = "Commandes : [Entrée/p] pause  n suivant  b précédent  s aléatoire  r répéter  + / - volume  l liste  l <texte> chercher dans la liste  <numéro> aller à la piste  q quitter";
 
 fn fmt_duration(secs: f64) -> String {
     let s = secs as u64;
@@ -192,7 +192,39 @@ fn local_cmd(args: &[String]) -> Result<()> {
             let album = local::load_as_album(name, identity.as_deref())?;
             run_player(album)
         }
-        other => bail!("action inconnue « {other} » : list | new | add | rm | del | play"),
+        "move" => {
+            // Déplace une entrée : local move <nom> <url ou n°> <haut|bas>
+            let (Some(name), Some(sel), Some(dir)) = (args.get(1), args.get(2), args.get(3)) else {
+                bail!("usage : bcplayer local move <nom> <url ou n°> <haut|bas>")
+            };
+            let d = match dir.as_str() {
+                "haut" | "up" => local::MoveDir::Up,
+                "bas" | "down" => local::MoveDir::Down,
+                _ => bail!("direction attendue : haut|bas"),
+            };
+            match local::move_entry(name, sel, d)? {
+                Some(i) => println!("Entrée déplacée en position {}.", i + 1),
+                None => println!("Aucune entrée correspondante dans « {name} »."),
+            }
+            Ok(())
+        }
+        "move-pl" => {
+            // Déplace une playlist dans la liste : local move-pl <nom> <haut|bas>
+            let (Some(name), Some(dir)) = (args.get(1), args.get(2)) else {
+                bail!("usage : bcplayer local move-pl <nom> <haut|bas>")
+            };
+            let d = match dir.as_str() {
+                "haut" | "up" => local::MoveDir::Up,
+                "bas" | "down" => local::MoveDir::Down,
+                _ => bail!("direction attendue : haut|bas"),
+            };
+            match local::move_playlist(name, d)? {
+                Some(i) => println!("Playlist « {name} » déplacée en position {}.", i + 1),
+                None => println!("Playlist « {name} » introuvable."),
+            }
+            Ok(())
+        }
+        other => bail!("action inconnue « {other} » : list | new | add | rm | del | play | rename | move | move-pl"),
     }
 }
 
@@ -371,6 +403,14 @@ fn run_player(album: bandcamp::Album) -> Result<()> {
                     player.previous()?;
                     announce(&player);
                 }
+                "s" => {
+                    let on = player.toggle_shuffle();
+                    println!("Lecture aléatoire : {}", if on { "activée" } else { "désactivée" });
+                }
+                "r" => {
+                    let r = player.cycle_repeat();
+                    println!("Répétition : {}", r.label());
+                }
                 "+" => println!("Volume : {:.0} %", player.change_volume(0.1) * 100.0),
                 "-" => println!("Volume : {:.0} %", player.change_volume(-0.1) * 100.0),
                 "l" => list_queue(&player, ""),
@@ -388,7 +428,7 @@ fn run_player(album: bandcamp::Album) -> Result<()> {
                 player.prefetch_next(); // relance si le pré-chargement a échoué
                 // Passage automatique à la piste suivante (en sautant les flux illisibles).
                 if player.finished() {
-                    match player.next_skipping_errors() {
+                    match player.next_auto_skipping_errors() {
                         Ok(true) => {
                             for s in player.drain_skipped() {
                                 println!("Piste sautée (flux illisible) : {s}");
@@ -443,6 +483,8 @@ const USAGE: &str = "usage :
   bcplayer local del <nom>                supprimer une playlist locale
   bcplayer local play <nom>               lire une playlist locale
   bcplayer local rename <old> <new>       renommer une playlist locale
+  bcplayer local move <nom> <url|n°> <haut|bas>   déplacer une entrée dans la playlist
+  bcplayer local move-pl <nom> <haut|bas>         déplacer une playlist dans la liste
   bcplayer download <url> [dossier]       télécharger un album en mp3 (dossier par défaut : ~/.local/share/bcplayer/music)
   bcplayer download-dir [dossier]         voir / définir le dossier de téléchargement mp3 par défaut
   bcplayer offline [--max N]              pré-télécharger pochettes + infos de la collection (hors ligne)

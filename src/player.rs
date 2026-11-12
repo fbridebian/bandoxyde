@@ -9,6 +9,71 @@ use std::io::Cursor;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+/// Mode de répétition en fin de file / de piste.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RepeatMode {
+    Off,
+    All,
+    One,
+}
+
+impl RepeatMode {
+    pub fn cycle(self) -> Self {
+        match self {
+            Self::Off => Self::All,
+            Self::All => Self::One,
+            Self::One => Self::Off,
+        }
+    }
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Off => "répétition désactivée",
+            Self::All => "répéter toute la file",
+            Self::One => "répéter le morceau en cours",
+        }
+    }
+}
+
+/// Petit PRNG (xorshift64*) : évite d'ajouter une dépendance pour un simple shuffle.
+fn rand_below(n: usize) -> usize {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::time::{SystemTime, UNIX_EPOCH};
+    static SEED: AtomicU64 = AtomicU64::new(0);
+    if n == 0 {
+        return 0;
+    }
+    let mut x = SEED.load(Ordering::Relaxed);
+    if x == 0 {
+        x = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(0x9E37_79B9_7F4A_7C15) | 1;
+    }
+    x ^= x >> 12;
+    x ^= x << 25;
+    x ^= x >> 27;
+    SEED.store(x, Ordering::Relaxed);
+    ((x.wrapping_mul(0x2545_F491_4F6C_DD1D) >> 32) as usize) % n
+}
+
+/// Prochain index (sans boucler) : shuffle -> aléatoire (≠ courant), sinon current+1.
+fn pick_next(n: usize, current: usize, shuffle: bool) -> Option<usize> {
+    if n == 0 {
+        return None;
+    }
+    if shuffle {
+        if n == 1 {
+            return None;
+        }
+        let mut i = rand_below(n - 1);
+        if i >= current {
+            i += 1; // décale pour exclure `current`
+        }
+        Some(i)
+    } else if current + 1 < n {
+        Some(current + 1)
+    } else {
+        None
+    }
+}
+
 /// Octets d'une piste : fichier mp3 local (hors ligne) s'il existe, sinon flux téléchargé.
 fn track_bytes(t: &Track) -> Result<Arc<[u8]>> {
     if let Some(p) = &t.local_file {
@@ -37,6 +102,12 @@ pub struct Player {
     skipped: Vec<String>,
     /// Position de départ du sink actuel (non nulle après un déplacement).
     base: Duration,
+    /// Lecture aléatoire (shuffle).
+    shuffle: bool,
+    /// Mode de répétition.
+    repeat: RepeatMode,
+    /// Prochaine piste prévue (préchargée) : mise à jour à chaque `play_index`.
+    pending_next: Option<usize>,
 }
 
 impl Player {
@@ -46,7 +117,23 @@ impl Player {
             .context("aucune sortie audio disponible")?;
         let stream_rate = device.default_output_config().context("configuration audio illisible")?.sample_rate().0;
         let (_stream, handle) = OutputStream::try_from_device(&device).context("ouverture de la sortie audio impossible")?;
-        Ok(Self { _stream, handle, device, stream_rate, sink: None, queue, current: 0, volume: 1.0, bytes: None, prefetched: Arc::new(Mutex::new(None)), skipped: Vec::new(), base: Duration::ZERO })
+        Ok(Self {
+            _stream,
+            handle,
+            device,
+            stream_rate,
+            sink: None,
+            queue,
+            current: 0,
+            volume: 1.0,
+            bytes: None,
+            prefetched: Arc::new(Mutex::new(None)),
+            skipped: Vec::new(),
+            base: Duration::ZERO,
+            shuffle: false,
+            repeat: RepeatMode::Off,
+            pending_next: None,
+        })
     }
 
     /// Remplace la file (sans lancer la lecture).
@@ -54,6 +141,7 @@ impl Player {
         self.stop();
         self.queue = queue;
         self.current = 0;
+        self.pending_next = None;
     }
 
     pub fn stop(&mut self) {
@@ -99,6 +187,7 @@ impl Player {
         };
         self.bytes = Some(bytes);
         self.current = index;
+        self.pending_next = pick_next(self.queue.len(), index, self.shuffle);
         let r = self.start_at(Duration::ZERO, false); // remplace (et stoppe) l'ancien sink
         self.prefetch_next();
         r
@@ -106,7 +195,8 @@ impl Player {
 
     /// Pré-télécharge la piste suivante en arrière-plan (évite le blanc entre deux pistes).
     pub fn prefetch_next(&self) {
-        let expected = self.current + 1;
+        let expected = self.pending_next.or_else(|| pick_next(self.queue.len(), self.current, self.shuffle));
+        let Some(expected) = expected else { return };
         let Some(next) = self.queue.get(expected).cloned() else { return };
         if let Ok(p) = self.prefetched.lock() {
             if p.as_ref().is_some_and(|(i, _)| *i == expected) {
@@ -196,13 +286,60 @@ impl Player {
         self.sink.as_ref().map_or(false, |s| s.is_paused())
     }
 
+    pub fn shuffle(&self) -> bool {
+        self.shuffle
+    }
+
+    pub fn set_shuffle(&mut self, on: bool) {
+        self.shuffle = on;
+        self.pending_next = pick_next(self.queue.len(), self.current, on);
+        self.prefetch_next();
+    }
+
+    pub fn toggle_shuffle(&mut self) -> bool {
+        self.set_shuffle(!self.shuffle);
+        self.shuffle
+    }
+
+    pub fn repeat(&self) -> RepeatMode {
+        self.repeat
+    }
+
+    pub fn set_repeat(&mut self, r: RepeatMode) {
+        self.repeat = r;
+    }
+
+    pub fn cycle_repeat(&mut self) -> RepeatMode {
+        self.repeat = self.repeat.cycle();
+        self.repeat
+    }
+
+    /// Prochain index avec bouclage si repeat = All (shuffle : l'aléatoire boucle de lui-même).
+    fn peek_next_wrapped(&self) -> Option<usize> {
+        pick_next(self.queue.len(), self.current, self.shuffle).or_else(|| {
+            if self.repeat == RepeatMode::All && !self.queue.is_empty() && !self.shuffle {
+                Some(0)
+            } else {
+                None
+            }
+        })
+    }
+
+    /// Piste suivante (bouton « suivant ») : shuffle-aware ; boucle en fin de file si repeat = All.
     pub fn next(&mut self) -> Result<bool> {
-        if self.current + 1 < self.queue.len() {
-            self.play_index(self.current + 1)?;
-            Ok(true)
-        } else {
-            Ok(false)
+        let i = self.pending_next.take().or_else(|| self.peek_next_wrapped());
+        let Some(i) = i else { return Ok(false) };
+        self.play_index(i)?;
+        Ok(true)
+    }
+
+    /// Enchaînement automatique en fin de piste, en sautant les flux illisibles :
+    /// repeat One rejoue le morceau en cours, sinon on avance (avec bouclage si repeat = All).
+    pub fn next_auto_skipping_errors(&mut self) -> Result<bool> {
+        if self.repeat == RepeatMode::One && !self.queue.is_empty() && self.play_index(self.current).is_ok() {
+            return Ok(true);
         }
+        self.next_skipping_errors()
     }
 
     /// Avance à la piste suivante en sautant celles dont le flux est illisible
@@ -210,13 +347,24 @@ impl Player {
     /// les titres sautés sont ensuite lisibles via `drain_skipped`.
     pub fn next_skipping_errors(&mut self) -> Result<bool> {
         self.skipped.clear();
-        let mut i = self.current + 1;
-        while i < self.queue.len() {
+        let n = self.queue.len();
+        if n == 0 {
+            return Ok(false);
+        }
+        let mut tried: Vec<usize> = Vec::new();
+        loop {
+            let i = match self.pending_next.take().or_else(|| self.peek_next_wrapped()) {
+                Some(i) if !tried.contains(&i) => i,
+                _ => break,
+            };
+            if tried.len() >= n {
+                break; // sécurité anti-boucle (shuffle)
+            }
+            tried.push(i);
             match self.play_index(i) {
                 Ok(()) => return Ok(true),
                 Err(e) => {
                     self.skipped.push(format!("{} ({e:#})", self.queue[i].title));
-                    i += 1;
                 }
             }
         }
@@ -255,5 +403,30 @@ impl Player {
     /// Vrai quand la piste en cours est terminée.
     pub fn finished(&self) -> bool {
         self.sink.as_ref().map_or(false, |s| s.empty())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pick_next_sans_shuffle() {
+        assert_eq!(pick_next(0, 0, false), None);
+        assert_eq!(pick_next(3, 0, false), Some(1));
+        assert_eq!(pick_next(3, 1, false), Some(2));
+        assert_eq!(pick_next(3, 2, false), None); // fin de file
+    }
+
+    #[test]
+    fn pick_next_shuffle_exclut_courant() {
+        for cur in 0..5 {
+            for _ in 0..20 {
+                let i = pick_next(5, cur, true).unwrap();
+                assert_ne!(i, cur);
+                assert!(i < 5);
+            }
+        }
+        assert_eq!(pick_next(1, 0, true), None); // file d'une piste : rien après
     }
 }
