@@ -160,10 +160,20 @@ pub fn parse_search(raw: &str) -> Result<Vec<SearchHit>> {
     Ok(out)
 }
 
-/// Albums d'un artiste : la grille `#music-grid` de sa page publique (sans cookie).
+/// Albums d'un artiste (sans cookie) :
+/// 1. la grille `#music-grid` de sa page `/music` (liens directs) ;
+/// 2. repli : recherche globale filtrée aux albums de ce nom de band — certaines pages
+///    artiste redirigent (303) vers un album vedette, sans grille.
 pub fn artist_albums(url: &str, artist: &str) -> Result<Vec<SearchHit>> {
-    let html = bandcamp::fetch_page(url, None)?;
-    Ok(parse_artist_albums(&html, url, artist))
+    let music_url = format!("{}/music", url.trim_end_matches('/'));
+    if let Ok(html) = bandcamp::fetch_page(&music_url, None) {
+        let hits = parse_artist_albums(&html, &music_url, artist);
+        if !hits.is_empty() {
+            return Ok(hits);
+        }
+    }
+    let a = crate::library::fold(artist);
+    Ok(search(artist, "")?.into_iter().filter(|h| h.kind == 'a' && crate::library::fold(&h.band) == a).collect())
 }
 
 /// Analyse le `#music-grid` d'une page artiste :
@@ -349,9 +359,14 @@ mod tests {
         if std::env::var_os("BCPLAYER_LIVE").is_none() {
             return;
         }
+        // Page /music normale : grille #music-grid.
         let hits = artist_albums("https://noah390.bandcamp.com/", "Noah").unwrap();
         assert!(!hits.is_empty());
         assert!(hits.iter().all(|h| h.url.contains("/album/")));
+        // Page artiste qui redirige vers un album vedette : repli par recherche filtrée.
+        let hits = artist_albums("https://nosfell.bandcamp.com/", "Nosfell").unwrap();
+        assert!(!hits.is_empty());
+        assert!(hits.iter().all(|h| h.kind == 'a'));
     }
 
     #[test]
