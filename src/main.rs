@@ -1,8 +1,9 @@
-use bcplayer::{account::{Account, ListKind}, bandcamp, infocache, library, local, offline, player, playlists, secrets};
+use bcplayer::{account::{Account, ListKind}, bandcamp, discover, infocache, library, local, offline, player, playlists, secrets};
 use anyhow::{bail, Result};
 use player::Player;
 use std::io::{BufRead, IsTerminal};
 use std::path::PathBuf;
+use std::time::{SystemTime, UNIX_EPOCH};
 use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
@@ -210,6 +211,109 @@ fn local_list() -> Result<()> {
     Ok(())
 }
 
+/// Recherche globale Bandcamp : `bcplayer search <texte...> [a|t|b]`
+/// (a = albums, t = morceaux, b = artistes ; rien = tout).
+fn search_cmd(args: &[String]) -> Result<()> {
+    let mut parts: Vec<&str> = args.iter().map(String::as_str).collect();
+    let mut filter = "";
+    if let Some(last) = parts.last() {
+        if matches!(*last, "a" | "t" | "b") {
+            filter = last;
+            parts.pop();
+        }
+    }
+    let query = parts.join(" ");
+    if query.trim().is_empty() {
+        bail!("usage : bcplayer search <texte> [a|t|b]");
+    }
+    let hits = discover::search(query.trim(), filter)?;
+    if hits.is_empty() {
+        println!("(aucun résultat pour « {query} »)");
+        return Ok(());
+    }
+    println!("{} résultat(s) pour « {query} » :", hits.len());
+    for h in &hits {
+        let band = if h.band.is_empty() { String::new() } else { format!(" — {}", h.band) };
+        println!("- [{}] {}{}\n    {}", discover::kind_label(h.kind), h.name, band, h.url);
+    }
+    Ok(())
+}
+
+/// Discover Bandcamp : `bcplayer discover [genre] [--sort new|rec|top] [--tag x] [--loc texte] [--days N] [--page N]`
+/// Les filtres --loc et --days sont appliqués côté client (location_text / date de sortie).
+fn discover_cmd(args: &[String]) -> Result<()> {
+    let mut p = discover::DiscoverParams::default();
+    let mut loc = String::new();
+    let mut days: u32 = 0;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--sort" => {
+                i += 1;
+                p.sort = args.get(i).cloned().unwrap_or_else(|| "top".into());
+            }
+            "--tag" => {
+                i += 1;
+                p.tag = args.get(i).cloned().unwrap_or_default();
+            }
+            "--page" => {
+                i += 1;
+                p.page = args.get(i).and_then(|s| s.parse().ok()).unwrap_or(0);
+            }
+            "--days" => {
+                i += 1;
+                days = args.get(i).and_then(|s| s.parse().ok()).unwrap_or(0);
+            }
+            "--loc" => {
+                i += 1;
+                let mut parts = vec![];
+                while i < args.len() && !args[i].starts_with("--") {
+                    parts.push(args[i].as_str());
+                    i += 1;
+                }
+                loc = parts.join(" ");
+                continue;
+            }
+            other if !other.starts_with("--") && p.genre == "all" => {
+                p.genre = other.to_string();
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    let page = discover::discover(&p)?;
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
+    let shown = page
+        .items
+        .iter()
+        .filter(|it| discover::item_matches(it, &loc, days, now))
+        .collect::<Vec<_>>();
+    println!(
+        "Discover — genre « {} », tri « {} »{} : {} affiché(s) sur {} (page {})",
+        p.genre,
+        p.sort,
+        if loc.is_empty() { String::new() } else { format!(", lieu « {loc} »") },
+        shown.len(),
+        page.total,
+        page.page
+    );
+    for it in shown {
+        let mut extra = vec![];
+        if let Some(l) = &it.location {
+            extra.push(l.clone());
+        }
+        if let Some(r) = &it.released {
+            extra.push(r.french());
+        }
+        let extra = if extra.is_empty() { String::new() } else { format!(" ({})", extra.join(", ")) };
+        println!("- {} — {}{}\n    {}", it.title, it.artist, extra, it.url);
+    }
+    if p.page == 0 && page.total > page.items.len() as u64 {
+        println!("(page suivante : --page 1)");
+    }
+    Ok(())
+}
+
 fn run_player(album: bandcamp::Album) -> Result<()> {
     let tracks = album.tracks;
     println!("« {} » — {}", album.info.title, album.info.artist);
@@ -329,6 +433,8 @@ const USAGE: &str = "usage :
   bcplayer local rename <old> <new>       renommer une playlist locale
   bcplayer download <url> [dossier]       télécharger un album en mp3 (dossier par défaut : ~/.local/share/bcplayer/music)
   bcplayer offline [--max N]              pré-télécharger pochettes + infos de la collection (hors ligne)
+  bcplayer search <texte> [a|t|b]         recherche globale Bandcamp (albums/morceaux/artistes)
+  bcplayer discover [genre] [--sort new|rec|top] [--tag x] [--loc texte] [--days N] [--page N]
   bcplayer logout                        supprimer le cookie enregistré
   bcplayer info <url>                    infos détectées sur une page (diagnostic)";
 
@@ -463,6 +569,8 @@ fn main() -> Result<()> {
             let Some(url) = args.get(1) else { bail!("usage : bcplayer download <url> [dossier]") };
             download_cmd(url, args.get(2).map(String::as_str))
         }
+        Some("search") => search_cmd(&args[1..]),
+        Some("discover") => discover_cmd(&args[1..]),
         Some("offline") => {
             let max = args
                 .iter()

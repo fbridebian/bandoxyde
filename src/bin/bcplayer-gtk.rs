@@ -10,6 +10,7 @@ use bcplayer::account::{Account, Fan, Item, ListKind};
 use bcplayer::bandcamp::{self, Album, AlbumInfo, Track};
 use bcplayer::player::Player;
 use bcplayer::library::{self, Msg};
+use bcplayer::discover::{self, DiscoverParams, GENRES, SORTS, TIME_WINDOWS};
 use bcplayer::local;
 use bcplayer::offline;
 use bcplayer::playlists::{PlaylistPage, PlaylistSummary};
@@ -64,6 +65,8 @@ enum Event {
     Local(Result<String, String>),
     /// Message simple affiché en toast (ex. téléchargement terminé).
     Toast(Result<String, String>),
+    /// Résultats de l'onglet Explorer (recherche globale ou discover) : lignes + total serveur.
+    Explorer { mode: XMode, page: u32, result: Result<(Vec<XRow>, u64), String>, append: bool },
     ShowLogin,
 }
 
@@ -769,6 +772,172 @@ fn add_local_popover(parent: &gtk::Button, url: String, ev_tx: async_channel::Se
     pop
 }
 
+/// Ligne affichée dans l'onglet Explorer (résultat de recherche ou item discover).
+#[derive(Clone)]
+struct XRow {
+    title: String,
+    sub: String,
+    url: String,
+    art: Option<String>,
+    /// 'a' album, 't' morceau, 'b' artiste (un clic sur un artiste relance une recherche).
+    kind: char,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum XMode {
+    Search,
+    Discover,
+}
+
+/// Onglet « Explorer » : recherche globale Bandcamp + discover (genre/tri/tag/lieu/période).
+struct ExplorerView {
+    page: gtk::ScrolledWindow,
+    search: gtk::SearchEntry,
+    filters: gtk::Box,
+    genre: adw::ComboRow,
+    sort: adw::ComboRow,
+    time: adw::ComboRow,
+    tag: gtk::Entry,
+    loc: gtk::Entry,
+    refresh_btn: gtk::Button,
+    more_btn: gtk::Button,
+    status: gtk::Label,
+    store: gtk::gio::ListStore,
+    view: gtk::ListView,
+}
+
+fn combo_of_labels(labels: &[&str]) -> adw::ComboRow {
+    let model = gtk::StringList::new(labels);
+    adw::ComboRow::builder().model(&model).build()
+}
+
+fn build_explorer_page(covers: Rc<CoverCache>) -> Rc<ExplorerView> {
+    let search = gtk::SearchEntry::builder()
+        .placeholder_text("Rechercher sur Bandcamp…")
+        .hexpand(true)
+        .build();
+
+    let genre = combo_of_labels(&GENRES.iter().map(|(_, l)| *l).collect::<Vec<_>>());
+    genre.set_tooltip_text(Some("Genre"));
+    let sort = combo_of_labels(&SORTS.iter().map(|(_, l)| *l).collect::<Vec<_>>());
+    sort.set_tooltip_text(Some("Tri"));
+    sort.set_selected(2); // best-sellers
+    let time = combo_of_labels(&TIME_WINDOWS.iter().map(|(_, l)| *l).collect::<Vec<_>>());
+    time.set_tooltip_text(Some("Période"));
+    let row1 = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    row1.append(&genre);
+    row1.append(&sort);
+    row1.append(&time);
+
+    let tag = gtk::Entry::builder().placeholder_text("Tag…").width_request(110).build();
+    let loc = gtk::Entry::builder().placeholder_text("Lieu…").width_request(120).build();
+    let refresh_btn = gtk::Button::from_icon_name("view-refresh-symbolic");
+    refresh_btn.add_css_class("flat");
+    refresh_btn.set_tooltip_text(Some("Relancer la recherche discover"));
+    let row2 = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    row2.append(&tag);
+    row2.append(&loc);
+    row2.append(&refresh_btn);
+    let filters = gtk::Box::new(gtk::Orientation::Vertical, 6);
+    filters.append(&row1);
+    filters.append(&row2);
+
+    let status = gtk::Label::builder().xalign(0.0).build();
+    status.add_css_class("dim-label");
+    status.add_css_class("caption");
+    let more_btn = gtk::Button::with_label("Charger plus");
+    more_btn.add_css_class("flat");
+    more_btn.set_halign(gtk::Align::Center);
+    more_btn.set_visible(false);
+
+    // Liste de résultats (search ou discover, même modèle de lignes).
+    let store = gtk::gio::ListStore::new::<glib::BoxedAnyObject>();
+    let selection = gtk::NoSelection::new(Some(store.clone()));
+    let factory = gtk::SignalListItemFactory::new();
+    factory.connect_setup(|_, item| {
+        let Some(item) = item.downcast_ref::<gtk::ListItem>() else { return };
+        let img = gtk::Image::from_icon_name(PLACEHOLDER_ICON);
+        img.set_pixel_size(48);
+        let title = gtk::Label::builder().xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).build();
+        let sub = gtk::Label::builder().xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).build();
+        sub.add_css_class("dim-label");
+        sub.add_css_class("caption");
+        let txt = gtk::Box::new(gtk::Orientation::Vertical, 2);
+        txt.set_hexpand(true);
+        txt.set_valign(gtk::Align::Center);
+        txt.append(&title);
+        txt.append(&sub);
+        let row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+        row.set_margin_top(6);
+        row.set_margin_bottom(6);
+        row.set_margin_start(10);
+        row.set_margin_end(12);
+        row.append(&img);
+        row.append(&txt);
+        item.set_child(Some(&row));
+    });
+    factory.connect_bind({
+        let covers = covers.clone();
+        move |_, item| {
+            let Some(item) = item.downcast_ref::<gtk::ListItem>() else { return };
+            let Some(obj) = item.item().and_downcast::<glib::BoxedAnyObject>() else { return };
+            let Some(row_box) = item.child().and_downcast::<gtk::Box>() else { return };
+            let Some(img) = row_box.first_child().and_downcast::<gtk::Image>() else { return };
+            let Some(txt) = img.next_sibling().and_downcast::<gtk::Box>() else { return };
+            let Some(title) = txt.first_child().and_downcast::<gtk::Label>() else { return };
+            let Some(sub) = title.next_sibling().and_downcast::<gtk::Label>() else { return };
+            let r = obj.borrow::<XRow>();
+            title.set_label(&r.title);
+            sub.set_label(&r.sub);
+            covers.show(&img, r.art.as_deref());
+        }
+    });
+    factory.connect_unbind({
+        let covers = covers.clone();
+        move |_, item| {
+            let Some(item) = item.downcast_ref::<gtk::ListItem>() else { return };
+            if let Some(img) = item.child().and_downcast::<gtk::Box>().and_then(|r| r.first_child()).and_downcast::<gtk::Image>() {
+                covers.show(&img, None);
+            }
+        }
+    });
+    let view = gtk::ListView::new(Some(selection), Some(factory));
+    view.set_single_click_activate(true);
+    view.set_show_separators(true);
+    let scrolled = gtk::ScrolledWindow::builder().vexpand(true).child(&view).build();
+
+    let col = gtk::Box::new(gtk::Orientation::Vertical, 8);
+    col.append(&search);
+    col.append(&filters);
+    col.append(&status);
+    col.append(&more_btn);
+    col.append(&scrolled);
+    let clamp = adw::Clamp::builder()
+        .maximum_size(720)
+        .margin_top(12)
+        .margin_bottom(12)
+        .margin_start(12)
+        .margin_end(12)
+        .child(&col)
+        .build();
+    let page = gtk::ScrolledWindow::builder().vexpand(true).child(&clamp).build();
+    Rc::new(ExplorerView {
+        page,
+        search,
+        filters,
+        genre,
+        sort,
+        time,
+        tag,
+        loc,
+        refresh_btn,
+        more_btn,
+        status,
+        store,
+        view,
+    })
+}
+
 const COVER_SIZE: i32 = 200;
 
 /// Bloc d'infos de l'onglet Lecteur : pochette, titre, artiste, date, tags, lien, « À propos ».
@@ -1004,12 +1173,14 @@ fn build_ui(app: &adw::Application) {
     let wish_view = build_list_page(ListKind::Wishlist, covers.clone(), { let t = ev_tx.clone(); move || { let _ = t.try_send(Event::ShowLogin); } });
     let pl_view = build_playlist_page(covers.clone(), { let t = ev_tx.clone(); move || { let _ = t.try_send(Event::ShowLogin); } });
     let local_view = Rc::new(build_local_page());
+    let xv = build_explorer_page(covers.clone());
     let view_stack = adw::ViewStack::new();
     view_stack.add_titled_with_icon(&player_page, Some("player"), "Lecteur", "media-playback-start-symbolic");
     view_stack.add_titled_with_icon(&col_view.root, Some("collection"), "Collection", "folder-music-symbolic");
     view_stack.add_titled_with_icon(&wish_view.root, Some("wishlist"), "Souhaits", "starred-symbolic");
     view_stack.add_titled_with_icon(&pl_view.root, Some("playlists"), "Playlists", "media-playlist-symbolic");
     view_stack.add_titled_with_icon(&local_view.page, Some("local"), "Local", "view-list-symbolic");
+    view_stack.add_titled_with_icon(&xv.page, Some("explorer"), "Explorer", "system-search-symbolic");
     let switcher = adw::ViewSwitcher::builder().stack(&view_stack).policy(adw::ViewSwitcherPolicy::Wide).build();
     let switcher_box = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     switcher_box.set_halign(gtk::Align::Center);
@@ -1086,7 +1257,7 @@ fn build_ui(app: &adw::Application) {
     let window = adw::ApplicationWindow::builder()
         .application(app)
         .title("Bandcamp")
-        .default_width(560)
+        .default_width(620)
         .default_height(700)
         .content(&toolbar)
         .build();
@@ -1540,6 +1711,148 @@ fn build_ui(app: &adw::Application) {
         }
     });
 
+    // --- Onglet Explorer : recherche globale + discover (requêtes en arrière-plan)
+    let x_state: Rc<RefCell<(u32, u64)>> = Rc::new(RefCell::new((0, 0))); // (page discover courante, total serveur)
+    let request_discover: Rc<dyn Fn(u32, bool)> = {
+        let (ev_tx, xv) = (ev_tx.clone(), xv.clone());
+        Rc::new(move |page, append| {
+            let gi = xv.genre.selected() as usize;
+            let si = xv.sort.selected() as usize;
+            let ti = xv.time.selected() as usize;
+            let p = DiscoverParams {
+                genre: GENRES.get(gi).map(|(s, _)| s.to_string()).unwrap_or_else(|| "all".into()),
+                sort: SORTS.get(si).map(|(s, _)| s.to_string()).unwrap_or_else(|| "top".into()),
+                page,
+                tag: xv.tag.text().trim().to_string(),
+                window_days: TIME_WINDOWS.get(ti).map(|(d, _)| *d).unwrap_or(0),
+            };
+            let loc = xv.loc.text().trim().to_string();
+            let days = p.window_days;
+            let ev_tx = ev_tx.clone();
+            thread::spawn(move || {
+                let r = discover::discover(&p).map(|pg| {
+                    let now = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
+                    let rows: Vec<XRow> = pg
+                        .items
+                        .iter()
+                        .filter(|it| discover::item_matches(it, &loc, days, now))
+                        .map(|it| {
+                            let mut sub = it.artist.clone();
+                            for extra in [&it.genre, &it.location] {
+                                if let Some(e) = extra {
+                                    if !sub.is_empty() {
+                                        sub.push_str(" · ");
+                                    }
+                                    sub.push_str(e);
+                                }
+                            }
+                            if let Some(r) = &it.released {
+                                if !sub.is_empty() {
+                                    sub.push_str(" · ");
+                                }
+                                sub.push_str(&r.french());
+                            }
+                            XRow {
+                                title: it.title.clone(),
+                                sub,
+                                url: it.url.clone(),
+                                art: it.art_url.clone(),
+                                kind: if it.url.contains("/track/") { 't' } else { 'a' },
+                            }
+                        })
+                        .collect();
+                    (rows, pg.total)
+                });
+                let _ = ev_tx.send_blocking(Event::Explorer {
+                    mode: XMode::Discover,
+                    page,
+                    result: r.map_err(|e| format!("{e:#}")),
+                    append,
+                });
+            });
+        })
+    };
+    let request_search: Rc<dyn Fn(String)> = {
+        let ev_tx = ev_tx.clone();
+        Rc::new(move |q: String| {
+            let ev_tx = ev_tx.clone();
+            thread::spawn(move || {
+                let r = discover::search(&q, "").map(|hits| {
+                    let rows: Vec<XRow> = hits
+                        .into_iter()
+                        .map(|h| XRow {
+                            title: h.name,
+                            sub: format!("{} · {}", h.band, discover::kind_label(h.kind)),
+                            url: h.url,
+                            art: h.art_url,
+                            kind: h.kind,
+                        })
+                        .collect();
+                    let total = rows.len() as u64;
+                    (rows, total)
+                });
+                let _ = ev_tx.send_blocking(Event::Explorer {
+                    mode: XMode::Search,
+                    page: 0,
+                    result: r.map_err(|e| format!("{e:#}")),
+                    append: false,
+                });
+            });
+        })
+    };
+    // Recherche : debounce 300 ms ; champ vide = retour au discover.
+    let search_gen = Rc::new(Cell::new(0_u32));
+    xv.search.connect_search_changed({
+        let (search_gen, request_search, request_discover) =
+            (search_gen.clone(), request_search.clone(), request_discover.clone());
+        move |s| {
+            let id = search_gen.get().wrapping_add(1);
+            search_gen.set(id);
+            let text = s.text().to_string();
+            let (rs, rd, gen) = (request_search.clone(), request_discover.clone(), search_gen.clone());
+            glib::timeout_add_local_once(Duration::from_millis(300), move || {
+                if gen.get() == id {
+                    if text.trim().is_empty() {
+                        rd(0, false);
+                    } else {
+                        rs(text);
+                    }
+                }
+            });
+        }
+    });
+    // Filtres discover : combos = relance page 0 ; champs texte = Entrée ; bouton refresh.
+    for combo in [&xv.genre, &xv.sort, &xv.time] {
+        combo.connect_notify_local(Some("selected"), {
+            let rd = request_discover.clone();
+            move |_, _| rd(0, false)
+        });
+    }
+    xv.tag.connect_activate({ let rd = request_discover.clone(); move |_| rd(0, false) });
+    xv.loc.connect_activate({ let rd = request_discover.clone(); move |_| rd(0, false) });
+    xv.refresh_btn.connect_clicked({ let rd = request_discover.clone(); move |_| rd(0, false) });
+    xv.more_btn.connect_clicked({
+        let (rd, x_state) = (request_discover.clone(), x_state.clone());
+        move |_| {
+            let (page, _) = *x_state.borrow();
+            rd(page + 1, true);
+        }
+    });
+    // Clic sur une ligne : album/morceau -> lecture ; artiste -> nouvelle recherche sur son nom.
+    xv.view.connect_activate({
+        let (xv, load_url) = (xv.clone(), load_url.clone());
+        move |_, pos| {
+            let Some(obj) = xv.store.item(pos).and_downcast::<glib::BoxedAnyObject>() else { return };
+            let row = obj.borrow::<XRow>();
+            if row.kind == 'b' {
+                xv.search.set_text(&row.title);
+            } else if !row.url.is_empty() {
+                load_url(row.url.clone());
+            }
+        }
+    });
+    request_discover(0, false);
+
     // --- Téléchargement de l'album affiché en mp3 (hors ligne), dossier au choix
     let downloading = Rc::new(Cell::new(false));
     album_header.dl_btn.connect_clicked({
@@ -1910,6 +2223,28 @@ fn build_ui(app: &adw::Application) {
                         Err(m) => format!("Erreur : {m}"),
                     };
                     toasts.add_toast(adw::Toast::new(&msg));
+                }
+                Event::Explorer { mode, page, result, append } => {
+                    xv.filters.set_visible(mode == XMode::Discover);
+                    match result {
+                        Ok((rows, total)) => {
+                            let wrap = |items: Vec<XRow>| items.into_iter().map(glib::BoxedAnyObject::new).collect::<Vec<_>>();
+                            if append {
+                                let at = xv.store.n_items();
+                                xv.store.splice(at, 0, &wrap(rows));
+                            } else {
+                                xv.store.splice(0, xv.store.n_items(), &wrap(rows));
+                            }
+                            *x_state.borrow_mut() = (page, total);
+                            let n = xv.store.n_items();
+                            xv.status.set_label(&match mode {
+                                XMode::Search => format!("{n} résultat(s)"),
+                                XMode::Discover => format!("{n} affiché(s) sur {total}"),
+                            });
+                            xv.more_btn.set_visible(mode == XMode::Discover && (n as u64) < total);
+                        }
+                        Err(msg) => toasts.add_toast(adw::Toast::new(&msg)),
+                    }
                 }
                 Event::Local(result) => {
                     rebuild_local();

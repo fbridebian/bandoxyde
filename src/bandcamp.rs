@@ -162,6 +162,29 @@ pub fn fetch_page(url: &str, identity: Option<&str>) -> Result<String> {
     bail!("trop de redirections")
 }
 
+/// GET JSON vers une API bandcamp.com (sans cookie ; ex. discover). Pool + timeout de l'agent partagé.
+pub fn get_json(url: &str) -> Result<String> {
+    Ok(agent()
+        .get(url)
+        .set("User-Agent", USER_AGENT)
+        .set("Accept", "application/json")
+        .call()
+        .context("requête API bandcamp.com échouée")?
+        .into_string()?)
+}
+
+/// POST JSON vers une API bandcamp.com (sans cookie ; ex. recherche globale).
+pub fn post_json(url: &str, body: &str) -> Result<String> {
+    Ok(agent()
+        .post(url)
+        .set("User-Agent", USER_AGENT)
+        .set("Accept", "application/json")
+        .set("Content-Type", "application/json")
+        .send_string(body)
+        .context("requête API bandcamp.com échouée")?
+        .into_string()?)
+}
+
 /// Télécharge un flux audio en mémoire (mp3 128k : quelques Mo).
 pub fn download(url: &str) -> Result<Vec<u8>> {
     let mut buf = Vec::new();

@@ -2,6 +2,7 @@
 pub mod account;
 pub mod bandcamp;
 pub mod covers;
+pub mod discover;
 pub mod infocache;
 pub mod library;
 pub mod local;

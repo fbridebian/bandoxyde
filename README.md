@@ -51,6 +51,12 @@ Test MPRIS : `playerctl -p io.github.bcplayer status` · `playerctl -p io.github
   popover pour choisir la playlist ou en créer une. Stockage : `~/.config/bcplayer/local_playlists.json`
   (droits 0600). Les entrées sont des URL de pages Bandcamp : à la lecture, chaque page est
   rechargée (les URL de flux signées expirent), la piste garde son album d'origine pour l'en-tête.
+- **Explorer** (sans connexion) : champ de recherche globale Bandcamp (albums, morceaux, artistes ;
+  debounce 300 ms ; un clic sur un artiste relance la recherche sur son nom) ; sinon discover avec filtres
+  genre / tri (nouveautés, recommandés, best-sellers) / tag / **lieu** / **période** et « Charger plus ».
+  Lieu et période sont filtrés côté client (les paramètres serveur ne sont pas fiables) sur `location_text`
+  et la date de sortie de chaque item. Un clic sur un résultat le charge dans le lecteur (hors ligne
+  s'il a déjà été téléchargé).
 - **Collection** et **Souhaits** : visibles une fois connecté (bouton avatar en haut à gauche, ou « Se connecter » dans l'onglet).
   - Les listes sont gardées sur disque (`~/.cache/bcplayer/library/`, droits 0600) : affichage instantané au lancement,
     puis seules les nouveautés sont récupérées (pages de 100, repli automatique à 20 si Bandcamp refuse).
@@ -95,6 +101,9 @@ Test MPRIS : `playerctl -p io.github.bcplayer status` · `playerctl -p io.github
     bcplayer local rename <old> <new>   # renommer une playlist locale
     bcplayer download <url> [dossier]   # télécharger un album en mp3 (hors ligne)
     bcplayer offline [--max N]          # pré-télécharger pochettes + infos de la collection (hors ligne)
+    bcplayer search <texte> [a|t|b]     # recherche globale Bandcamp (a=albums, t=morceaux, b=artistes)
+    bcplayer discover [genre] [--sort new|rec|top] [--tag x] [--loc texte] [--days N] [--page N]
+                                        # discover Bandcamp, filtres lieu/période côté client
 
 Le cookie est stocké dans le trousseau du système (Secret Service : GNOME Keyring, KWallet, KeePassXC…).
 Sans trousseau actif, repli sur `~/.config/bcplayer/identity` (droits 0600). Il n'est jamais affiché ni journalisé.
@@ -121,6 +130,8 @@ Pendant la lecture, `pw-top` (PipeWire) montre la fréquence réellement utilis�
 - `src/local.rs`  : playlists locales (JSON 0600 dans `~/.config/bcplayer/`, entrées = URL de pages)
 - `src/offline.rs` : téléchargement mp3 hors ligne (`~/.local/share/bcplayer/music` par défaut) + index
   + relecture depuis le disque quand une URL a déjà été téléchargée
+- `src/discover.rs` : recherche globale (`bcsearch_public_api/1/autocomplete_elastic`) + discover
+  (`discover/2/get`) de Bandcamp, sans cookie ; filtres lieu/période côté client
 - `src/infocache.rs` : cache disque des infos d'album (`~/.cache/bcplayer/albums/`, fraîcheur 7 jours)
 - `src/player.rs`  : lecteur + file d'attente (rodio/symphonia), indépendant de l'interface
 - `src/main.rs`    : CLI minimale
@@ -128,6 +139,6 @@ Pendant la lecture, `pw-top` (PipeWire) montre la fréquence réellement utilis�
 
 ## Suite prévue
 3. Lecture aléatoire (shuffle) + rejouer, raccourcis clavier dans l'UI
-4. Discover / recherche globale dans le catalogue Bandcamp (à la manière de camper)
+4. Réordonner les entrées d'une playlist locale (haut/bas)
 
 Note : le Cargo.lock fige quelques dépendances pour compiler avec Cargo 1.75 ; avec un Rust récent, tu peux le supprimer.
