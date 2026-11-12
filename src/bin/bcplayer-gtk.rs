@@ -54,6 +54,9 @@ enum Event {
     Cover(String, Vec<u8>),
     /// Page de la liste des playlists (privées + publiques) du compte connecté.
     Playlists { page: Result<PlaylistPage, String>, append: bool },
+    /// Infos complètes de l'album de la piste en cours (lecture de playlist) :
+    /// ne met à jour que l'en-tête, pas la file d'attente.
+    AlbumInfo { url: String, result: Result<AlbumInfo, String> },
     ShowLogin,
 }
 
@@ -1140,6 +1143,8 @@ fn build_ui(app: &adw::Application) {
     let rows: Rc<RefCell<Vec<(adw::ActionRow, gtk::Label)>>> = Rc::new(RefCell::new(vec![]));
     let cur_pos = Rc::new(Cell::new(0.0_f64));
     let album_art: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
+    // URL de la page dont l'en-tête affiche actuellement les infos (album ou playlist).
+    let header_url = Rc::new(RefCell::new(String::new()));
     let playing = Rc::new(Cell::new(false));
 
     let window_ev = window.clone();
@@ -1200,6 +1205,7 @@ fn build_ui(app: &adw::Application) {
                 Event::Tracks(Ok(album)) => {
                     let Album { info, tracks: new_tracks } = album;
                     set_album(&album_header, &info, &covers);
+                    *header_url.borrow_mut() = info.url.clone();
                     covers.show(&now_cover, info.art_url.as_deref());
                     *album_art.borrow_mut() = info.art_url.clone();
                     load_btn.set_sensitive(true);
@@ -1251,6 +1257,22 @@ fn build_ui(app: &adw::Application) {
                         // Pochette de la piste en cours (dans une playlist, elle peut différer de l'album).
                         let art = t.art_url.clone().or_else(|| album_art.borrow().clone());
                         covers.show(&now_cover, art.as_deref());
+                        // En lecture de playlist, l'en-tête reprend les infos complètes de l'album
+                        // de la piste en cours (date de sortie, tags, à propos, crédits, lien),
+                        // comme en lecture d'album direct.
+                        if let Some(au) = t.album_url.clone() {
+                            if au != *header_url.borrow() {
+                                *header_url.borrow_mut() = au.clone();
+                                let identity = state.identity.borrow().clone();
+                                let ev_tx = ev_tx_loop.clone();
+                                thread::spawn(move || {
+                                    let r = bandcamp::fetch_album_auth(&au, identity.as_deref())
+                                        .map(|a| a.info)
+                                        .map_err(|e| format!("{e:#}"));
+                                    let _ = ev_tx.send_blocking(Event::AlbumInfo { url: au, result: r });
+                                });
+                            }
+                        }
                         progress.set_range(0.0, t.duration_secs.max(1.0));
                         progress.set_value(0.0);
                         elapsed.set_label("0:00");
@@ -1377,6 +1399,16 @@ fn build_ui(app: &adw::Application) {
                     update_status(lv);
                     if let Err(msg) = result {
                         toasts.add_toast(adw::Toast::new(&msg));
+                    }
+                }
+                Event::AlbumInfo { url, result } => {
+                    // Une autre piste est passée entre-temps : on ignore.
+                    if url != *header_url.borrow() {
+                        continue;
+                    }
+                    match result {
+                        Ok(info) => set_album(&album_header, &info, &covers),
+                        Err(msg) => toasts.add_toast(adw::Toast::new(&msg)),
                     }
                 }
                 Event::Playlists { page, append } => {

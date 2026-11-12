@@ -35,10 +35,12 @@ Test MPRIS : `playerctl -p io.github.bcplayer status` · `playerctl -p io.github
   et transmise à MPRIS (applet du bureau).
 - **Playlists** : visibles une fois connecté. Liste les playlists du compte **privées et publiques**
   (badge « privée »/« publique », recherche, « Charger plus » pour la pagination).
-  Un clic charge la playlist dans le lecteur : l'en-tête affiche la playlist (pochette, titre,
-  nombre de pistes, durée) et, **pendant la lecture, la barre du bas montre la pochette propre à
-  chaque piste** (dans une compilation, elle diffère de celle de l'album) ainsi que
-  « artiste — album » du morceau en cours ; la pochette de la piste est aussi envoyée à MPRIS.
+  Un clic charge la playlist dans le lecteur : l'en-tête affiche d'abord la playlist (pochette,
+  titre, nombre de pistes, durée), puis **dès qu'une piste démarre, il reprend les infos complètes
+  de son album** (pochette, date de sortie, tags, « À propos », crédits, lien Bandcamp) — les mêmes
+  qu'en lecture d'album direct ; la file d'attente reste celle de la playlist. La barre du bas
+  montre la pochette propre à chaque piste et « artiste — album » du morceau en cours, et la
+  pochette de la piste est aussi envoyée à MPRIS.
 - **Collection** et **Souhaits** : visibles une fois connecté (bouton avatar en haut à gauche, ou « Se connecter » dans l'onglet).
   - Les listes sont gardées sur disque (`~/.cache/bcplayer/library/`, droits 0600) : affichage instantané au lancement,
     puis seules les nouveautés sont récupérées (pages de 100, repli automatique à 20 si Bandcamp refuse).

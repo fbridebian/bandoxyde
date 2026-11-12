@@ -115,7 +115,11 @@ pub fn parse_playlist_page(html: &str, page_url: &str) -> Result<Playlist> {
         // Sans streamUrl, la piste n'est pas écoutable en streaming : on la saute
         // (même comportement que pour un album dont une piste serait "achat seul").
         let Some(stream_url) = text(t, "streamUrl") else { continue };
-        let album_title = t.get("album").and_then(|a| text(a, "title")).unwrap_or_default();
+        let album = t.get("album");
+        let album_title = album.and_then(|a| text(a, "title")).unwrap_or_default();
+        let album_url = album
+            .and_then(|a| text(a, "url"))
+            .filter(|u| u.starts_with("https://"));
         tracks.push(Track {
             number: (i + 1) as u32,
             title: text(t, "title").unwrap_or_else(|| "(sans titre)".into()),
@@ -125,6 +129,7 @@ pub fn parse_playlist_page(html: &str, page_url: &str) -> Result<Playlist> {
             stream_url,
             quality: "mp3-128".to_string(),
             art_url: t.get("artId").and_then(art_url_from_id),
+            album_url,
         });
     }
     if tracks.is_empty() {
@@ -238,6 +243,7 @@ mod tests {
         assert_eq!(t.stream_url, "https://t4.bcbits.com/stream/abc/mp3-128/2342618892?p=0");
         assert_eq!(t.quality, "mp3-128");
         assert_eq!(t.art_url.as_deref(), Some("https://f4.bcbits.com/img/a3967595550_9.jpg"));
+        assert_eq!(t.album_url.as_deref(), Some("https://zzward.bandcamp.com/album/x"));
     }
 
     #[test]

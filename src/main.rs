@@ -36,12 +36,26 @@ fn play(url: String) -> Result<()> {
 /// Lit une playlist (privée ou publique) du compte connecté.
 fn play_playlist(url: String) -> Result<()> {
     println!("Chargement de la playlist {url} …");
-    let pl = match secrets::load() {
+    let identity = secrets::load();
+    let pl = match &identity {
         // Avec le cookie : playlists privées aussi. Sans cookie : playlists publiques seulement.
-        Some(id) => Account::new(&id).playlist(&url)?,
+        Some(id) => Account::new(id).playlist(&url)?,
         None => playlists::parse_playlist_page(&bandcamp::fetch_page(&url, None)?, &url)?,
     };
     println!("« {} » — {} ({} piste(s) écoutable(s))", pl.title, pl.curator, pl.tracks.len());
+    // Infos de l'album de la première piste (comme en lecture d'album direct).
+    if let Some(au) = pl.tracks.first().and_then(|t| t.album_url.clone()) {
+        if let Ok(album) = bandcamp::fetch_album_auth(&au, identity.as_deref()) {
+            let i = &album.info;
+            let meta = i.meta_line();
+            if !meta.is_empty() {
+                println!("Album : {} — {} ({meta})", i.title, i.artist);
+            }
+            if !i.tags.is_empty() {
+                println!("Tags : {}", i.tags.join(", "));
+            }
+        }
+    }
     run_player(pl.into_album())
 }
 

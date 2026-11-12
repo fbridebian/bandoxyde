@@ -23,6 +23,11 @@ pub struct Track {
     /// Pochette de la piste (dans une playlist, chaque piste peut avoir la sienne) ;
     /// sinon celle de l'album.
     pub art_url: Option<String>,
+    /// Page de l'album d'origine (renseigné pour les pistes de playlist) : permet
+    /// d'afficher dans l'en-tête les mêmes infos qu'en lecture d'album direct
+    /// (date de sortie, tags, à propos, crédits, lien). `None` pour un album chargé
+    /// directement (les infos sont déjà celles de la page).
+    pub album_url: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -389,6 +394,7 @@ pub fn parse_album(html: &str, page_url: &str) -> Result<Album> {
                 stream_url: url,
                 quality,
                 art_url: info.art_url.clone(),
+                album_url: None, // l'album est déjà affiché en entier
             })
         })
         .collect();
