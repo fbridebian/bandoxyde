@@ -1,9 +1,11 @@
 //! Connexion par formulaire Bandcamp (`POST /login_cb`) : obtient un cookie `identity`
 //! neuf sans passer par les outils de développement du navigateur.
 //!
-//! - GET  /login      -> jeton CSRF (`<meta name="csrf-token">`)
+//! - GET  /login      -> jeton CSRF (`<meta name="csrf-token">`) **et cookies de session**
+//!                       (à renvoyer au POST : sans eux, /login_cb répond 400 « oops »)
 //! - POST /login_cb   -> form `user.name` / `login.password` / `login.twofactor`…
-//!                       + header `X-CSRF-TOKEN` ; succès = JSON `{ok:true}` + `Set-Cookie: identity=…`
+//!                       + headers `X-CSRF-TOKEN` et `Cookie` ; succès = JSON `{ok:true}`
+//!                       + `Set-Cookie: identity=…`
 //!
 //! Le mot de passe n'est jamais stocké ni journalisé : seul le cookie de session est
 //! conservé (par l'appelant, via `secrets::save`). Endpoint non documenté : même
@@ -38,11 +40,16 @@ pub fn csrf_token(login_page_html: &str) -> Option<String> {
     bandcamp::extract_attr_after(login_page_html, "name=\"csrf-token\"", "content")
 }
 
+/// Extrait la paire `nom=valeur` d'un header `Set-Cookie` (partie avant le premier `;`).
+fn cookie_pair(set_cookie: &str) -> Option<String> {
+    let first = set_cookie.split(';').next()?.trim();
+    (!first.is_empty()).then(|| first.to_string())
+}
+
 /// Extrait la valeur du cookie `identity` d'un header `Set-Cookie`.
 pub fn identity_from_set_cookie(set_cookie: &str) -> Option<String> {
-    let first = set_cookie.split(';').next()?.trim();
-    let value = first.strip_prefix("identity=")?;
-    let value = value.trim().trim_matches('"');
+    let pair = cookie_pair(set_cookie)?;
+    let value = pair.strip_prefix("identity=")?.trim().trim_matches('"');
     (!value.is_empty()).then(|| value.to_string())
 }
 
@@ -94,11 +101,23 @@ pub fn login_form(username: &str, password: &str, twofactor: Option<&str>) -> Re
     if username.trim().is_empty() || password.is_empty() {
         bail!("identifiant et mot de passe requis");
     }
-    // 1. Page de login -> jeton CSRF.
-    let page = bandcamp::fetch_page("https://bandcamp.com/login", None)?;
+    // 1. Page de login -> jeton CSRF + cookies de session. Le POST doit les renvoyer
+    //    (vérifié en live : sans le cookie de session, /login_cb répond 400 « oops »).
+    let page_resp = bandcamp::call_with_retry(
+        || bandcamp::agent().get("https://bandcamp.com/login").set("User-Agent", bandcamp::USER_AGENT).call(),
+        true,
+    )?;
+    let cookie_hdr = page_resp
+        .all("set-cookie")
+        .iter()
+        .filter_map(|c| cookie_pair(c))
+        .collect::<Vec<_>>()
+        .join("; ");
+    let page = page_resp.into_string()?;
     let csrf = csrf_token(&page).context("jeton CSRF introuvable sur la page de login (format changé ?)")?;
 
-    // 2. POST /login_cb (champs tels que envoyés par le formulaire web).
+    // 2. POST /login_cb : champs tels que envoyés par le formulaire web (bundle login_2016),
+    //    avec le jeton CSRF en header et les cookies de session du GET.
     let tf = twofactor.unwrap_or("").trim();
     let pairs: Vec<(&str, &str)> = vec![
         ("user.name", username.trim()),
@@ -113,11 +132,12 @@ pub fn login_form(username: &str, password: &str, twofactor: Option<&str>) -> Re
         || {
             bandcamp::agent()
                 .post("https://bandcamp.com/login_cb")
-                .set("User-Agent", "Mozilla/5.0 (X11; Linux x86_64; rv:128.0) Gecko/20100101 Firefox/128.0")
+                .set("User-Agent", bandcamp::USER_AGENT)
                 .set("Accept", "application/json")
                 .set("Content-Type", "application/x-www-form-urlencoded")
                 .set("Referer", "https://bandcamp.com/login")
                 .set("X-CSRF-TOKEN", &csrf)
+                .set("Cookie", &cookie_hdr)
                 .send_string(&body)
         },
         true,
@@ -153,6 +173,16 @@ mod tests {
     }
 
     #[test]
+    fn cookie_pair_extraction() {
+        assert_eq!(
+            cookie_pair("csrf_token=abc%3D; domain=.bandcamp.com; path=/; secure; HttpOnly"),
+            Some("csrf_token=abc%3D".to_string())
+        );
+        assert_eq!(cookie_pair("BACKENDID3=flexo-1; path=/; Secure"), Some("BACKENDID3=flexo-1".to_string()));
+        assert_eq!(cookie_pair(""), None);
+    }
+
+    #[test]
     fn set_cookie_parsing() {
         assert_eq!(
             identity_from_set_cookie("identity=7%09abc123; Path=/; Domain=.bandcamp.com; Secure; HttpOnly"),
@@ -185,11 +215,18 @@ mod tests {
 
     #[test]
     fn live_login_page_has_csrf() {
-        // Lancé seulement avec BCPLAYER_LIVE=1 : la page /login expose bien le jeton CSRF.
+        // Lancé seulement avec BCPLAYER_LIVE=1 : /login expose le jeton CSRF et pose les
+        // cookies de session indispensables au POST /login_cb (sinon celui-ci répond 400).
         if std::env::var_os("BCPLAYER_LIVE").is_none() {
             return;
         }
-        let page = bandcamp::fetch_page("https://bandcamp.com/login", None).unwrap();
+        let resp = bandcamp::call_with_retry(
+            || bandcamp::agent().get("https://bandcamp.com/login").set("User-Agent", bandcamp::USER_AGENT).call(),
+            true,
+        )
+        .unwrap();
+        assert!(!resp.all("set-cookie").is_empty());
+        let page = resp.into_string().unwrap();
         assert!(csrf_token(&page).is_some());
     }
 }

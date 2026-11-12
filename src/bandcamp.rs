@@ -11,7 +11,7 @@ use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-const USER_AGENT: &str = "Mozilla/5.0 (X11; Linux x86_64; rv:128.0) Gecko/20100101 Firefox/128.0";
+pub(crate) const USER_AGENT: &str = "Mozilla/5.0 (X11; Linux x86_64; rv:128.0) Gecko/20100101 Firefox/128.0";
 
 static AGENT: OnceLock<ureq::Agent> = OnceLock::new();
 
@@ -82,6 +82,16 @@ pub(crate) fn call_with_retry(
                 }
                 eprintln!("[http] {code} reçu, nouvelle tentative dans {wait:?}");
                 std::thread::sleep(wait);
+            }
+            Err(ureq::Error::Status(code, resp)) => {
+                // Erreur HTTP non retentée (400, 403…) : inclure un extrait du corps
+                // (souvent un JSON d'erreur Bandcamp) pour le diagnostic.
+                let mut r = resp.into_reader();
+                let mut buf = Vec::new();
+                let _ = r.by_ref().take(300).read_to_end(&mut buf);
+                let snippet: String = String::from_utf8_lossy(&buf).trim().chars().take(300).collect();
+                let msg = if snippet.is_empty() { format!("HTTP {code}") } else { format!("HTTP {code} : {snippet}") };
+                return Err(anyhow!(msg)).context("requête échouée");
             }
             Err(e) => return Err(anyhow::Error::from(e)).context("requête échouée"),
         }

@@ -112,7 +112,8 @@ Dépendance supplémentaire : libdbus (paquet `dbus` sur Arch, déjà présent).
 
 Deux modes de connexion, en CLI comme dans la boîte de dialogue GTK (liste « méthode ») : coller le cookie
 « identity » copié du navigateur, ou **formulaire** (identifiant + mot de passe, code 2FA demandé si Bandcamp
-l'exige — `POST /login_cb` avec jeton CSRF, le cookie `identity` est extrait de la réponse). La case
+l'exige — `POST /login_cb` avec jeton CSRF **et les cookies de session posés par le `GET /login`**
+(obligatoires : sans eux Bandcamp répond 400), le cookie `identity` est extrait de la réponse). La case
 « Ne pas enregistrer ce compte » ouvre une **session éphémère** : le cookie reste en mémoire, rien n'est écrit
 sur disque, et la déconnexion est implicite à la fermeture.
 
