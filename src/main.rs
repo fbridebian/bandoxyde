@@ -59,7 +59,7 @@ fn play_playlist(name: &str) -> Result<()> {
     if tracks.is_empty() {
         bail!("aucune piste récupérable dans cette playlist");
     }
-    run_queue(tracks, &format!("Playlist « {} » ({} élément(s))", pl.name, pl.entries.len()))
+    run_queue(tracks.into_iter().map(|(t, _)| t).collect(), &format!("Playlist « {} » ({} élément(s))", pl.name, pl.entries.len()))
 }
 
 fn run_queue(tracks: Vec<Track>, heading: &str) -> Result<()> {

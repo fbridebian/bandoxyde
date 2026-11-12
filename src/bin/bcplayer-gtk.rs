@@ -462,7 +462,7 @@ fn build_list_page(kind: ListKind, covers: Rc<CoverCache>, on_login: impl Fn() +
 /// État partagé de l'interface pour les playlists (et les boîtes de dialogue).
 struct UiCtx {
     /// Fenêtre principale, tant qu'elle existe (parent des dialogues).
-    window: RefCell<Option<adw::ApplicationWindow>>,
+    window: Rc<RefCell<Option<adw::ApplicationWindow>>>,
     toasts: adw::ToastOverlay,
     state: Rc<State>,
     playlists: Rc<RefCell<Vec<Playlist>>>,
@@ -650,7 +650,7 @@ fn add_to_playlist_dialog(ctx: &Rc<UiCtx>, entry: PlaylistEntry) {
         let (ctx2, id, entry, dialog) = (ctx.clone(), pl.id.clone(), entry.clone(), dialog.clone());
         row.connect_activated(move |_| {
             playlists_add_entry(&ctx2, &id, entry.clone());
-            dialog.force_close();
+            dialog.close();
         });
         existing.append(&row);
     }
@@ -680,7 +680,7 @@ fn add_to_playlist_dialog(ctx: &Rc<UiCtx>, entry: PlaylistEntry) {
             }
             let id = playlists_create(&ctx, &name);
             playlists_add_entry(&ctx, &id, entry.clone());
-            dialog.force_close();
+            dialog.close();
         });
     }
     dialog.present();
@@ -705,7 +705,7 @@ fn new_playlist_dialog(ctx: &Rc<UiCtx>) {
                 return;
             }
             playlists_create(&ctx, &name);
-            dialog.force_close();
+            dialog.close();
         });
     }
     dialog.present();
@@ -810,7 +810,7 @@ fn build_playlist_tab(ctx: &Rc<UiCtx>) -> Rc<PlaylistTab> {
 
     new_btn.connect_clicked({
         let ctx = ctx.clone();
-        move |_| new_playlist_dialog(&ctx);
+        move |_| new_playlist_dialog(&ctx)
     });
     back_btn.connect_clicked({
         let ctx = ctx.clone();
@@ -848,7 +848,7 @@ fn build_playlist_tab(ctx: &Rc<UiCtx>) -> Rc<PlaylistTab> {
                 dialog.connect_response(None, move |_, resp| {
                     if resp == "delete" {
                         playlists_delete(&ctx, &id);
-                        dialog.force_close();
+                        dialog.close();
                     }
                 });
             }
