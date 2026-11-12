@@ -1,12 +1,13 @@
-use bcplayer::{account::{Account, ListKind}, bandcamp, infocache, local, player, playlists, secrets};
+use bcplayer::{account::{Account, ListKind}, bandcamp, infocache, library, local, offline, player, playlists, secrets};
 use anyhow::{bail, Result};
 use player::Player;
 use std::io::{BufRead, IsTerminal};
+use std::path::PathBuf;
 use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
-const HELP: &str = "Commandes : [Entrée/p] pause  n suivant  b précédent  + / - volume  l liste  <numéro> aller à la piste  q quitter";
+const HELP: &str = "Commandes : [Entrée/p] pause  n suivant  b précédent  + / - volume  l liste  l <texte> chercher dans la liste  <numéro> aller à la piste  q quitter";
 
 fn fmt_duration(secs: f64) -> String {
     let s = secs as u64;
@@ -27,10 +28,49 @@ fn announce(p: &Player) {
 }
 
 fn play(url: String) -> Result<()> {
+    // Album déjà téléchargé hors ligne ? -> lecture depuis le disque, sans réseau.
+    if let Ok(root) = offline::data_root() {
+        if let Some(album) = offline::try_load_album(&url, &root) {
+            println!("Lecture hors ligne depuis {} ({} piste(s))", root.display(), album.tracks.len());
+            return run_player(album);
+        }
+    }
     println!("Chargement de {url} …");
     let identity = secrets::load();
     let album = bandcamp::fetch_album_auth(&url, identity.as_deref())?;
     run_player(album)
+}
+
+/// Télécharge un album en mp3 : `bcplayer download <url> [dossier]`
+/// (dossier par défaut : répertoire dédié de l'app, ~/.local/share/bcplayer/music).
+fn download_cmd(url: &str, dest: Option<&str>) -> Result<()> {
+    let identity = secrets::load();
+    println!("Chargement de {url} …");
+    let album = bandcamp::fetch_album_auth(url, identity.as_deref())?;
+    let root = match dest {
+        Some(d) => PathBuf::from(d),
+        None => offline::data_root()?,
+    };
+    println!("Téléchargement de « {} » ({} piste(s)) dans {} …", album.info.title, album.tracks.len(), root.display());
+    let dir = offline::download_album(&album, &root, identity.as_deref())?;
+    println!("OK : {} ({} piste(s) mp3)", dir.display(), album.tracks.len());
+    println!("La prochaine lecture de cette URL se fera hors ligne depuis ce dossier.");
+    Ok(())
+}
+
+/// Pré-télécharge pochettes + infos d'album de la collection/souhaits (consultation hors ligne).
+fn offline_cmd(max: usize) -> Result<()> {
+    let identity = match secrets::load() {
+        Some(i) => i,
+        None => bail!("aucun cookie enregistré : lance d'abord `bcplayer login`"),
+    };
+    let acc = Account::new(&identity);
+    let (fan, _) = acc.fan()?;
+    println!("Pré-téléchargement hors ligne pour {} (max {max} éléments par liste) …", fan.username);
+    let n = library::prefetch_offline(Some(&identity), fan.id, max)?;
+    println!("{n} élément(s) parcourus ; caches dans ~/.cache/bcplayer (albums/, covers/).");
+    println!("Sans connexion, les onglets Collection/Souhaits restent consultables.");
+    Ok(())
 }
 
 /// Lit une playlist (privée ou publique) du compte connecté.
@@ -116,6 +156,14 @@ fn local_cmd(args: &[String]) -> Result<()> {
                 entry.url,
                 if added { "" } else { " (déjà présent)" }
             );
+            Ok(())
+        }
+        "rename" | "mv" => {
+            let (Some(old), Some(new)) = (args.get(1), args.get(2)) else {
+                bail!("usage : bcplayer local rename <ancien> <nouveau>")
+            };
+            local::rename(old, new)?;
+            println!("Playlist renommée en « {new} ».");
             Ok(())
         }
         "rm" => {
@@ -209,12 +257,8 @@ fn run_player(album: bandcamp::Album) -> Result<()> {
                 }
                 "+" => println!("Volume : {:.0} %", player.change_volume(0.1) * 100.0),
                 "-" => println!("Volume : {:.0} %", player.change_volume(-0.1) * 100.0),
-                "l" => {
-                    for (i, t) in player.queue().iter().enumerate() {
-                        let mark = if i == player.current_index() { "▶" } else { " " };
-                        println!("{mark} {:>2}. {} ({})", i + 1, t.title, fmt_duration(t.duration_secs));
-                    }
-                }
+                "l" => list_queue(&player, ""),
+                other if other.starts_with("l ") => list_queue(&player, other[2..].trim()),
                 "q" => break,
                 other => match other.parse::<usize>() {
                     Ok(n) if n >= 1 && n <= player.queue().len() => {
@@ -252,6 +296,24 @@ fn run_player(album: bandcamp::Album) -> Result<()> {
     Ok(())
 }
 
+fn list_queue(p: &Player, query: &str) {
+    let q = library::fold(query);
+    let mut shown = 0;
+    for (i, t) in p.queue().iter().enumerate() {
+        let hay = library::fold(&format!("{} {} {}", t.title, t.artist, t.album));
+        if !q.is_empty() && !q.split_whitespace().all(|w| hay.contains(w)) {
+            continue;
+        }
+        let mark = if i == p.current_index() { "▶" } else { " " };
+        let local = if t.local_file.is_some() { " [hors ligne]" } else { "" };
+        println!("{mark} {:>2}. {} ({}){local}", i + 1, t.title, fmt_duration(t.duration_secs));
+        shown += 1;
+    }
+    if !q.is_empty() {
+        println!("({shown} piste(s) sur {} pour « {query} »)", p.queue().len());
+    }
+}
+
 const USAGE: &str = "usage :
   bcplayer <url d'album ou de morceau>   lire un album
   bcplayer login [--force]               enregistrer le cookie « identity » (trousseau du système)
@@ -264,6 +326,9 @@ const USAGE: &str = "usage :
   bcplayer local rm <nom> <url|n°>       retirer une entrée d'une playlist locale
   bcplayer local del <nom>                supprimer une playlist locale
   bcplayer local play <nom>               lire une playlist locale
+  bcplayer local rename <old> <new>       renommer une playlist locale
+  bcplayer download <url> [dossier]       télécharger un album en mp3 (dossier par défaut : ~/.local/share/bcplayer/music)
+  bcplayer offline [--max N]              pré-télécharger pochettes + infos de la collection (hors ligne)
   bcplayer logout                        supprimer le cookie enregistré
   bcplayer info <url>                    infos détectées sur une page (diagnostic)";
 
@@ -394,6 +459,19 @@ fn main() -> Result<()> {
             play_playlist(url.to_string())
         }
         Some("local") => local_cmd(&args[1..]),
+        Some("download") => {
+            let Some(url) = args.get(1) else { bail!("usage : bcplayer download <url> [dossier]") };
+            download_cmd(url, args.get(2).map(String::as_str))
+        }
+        Some("offline") => {
+            let max = args
+                .iter()
+                .position(|a| a == "--max" || a == "--count")
+                .and_then(|i| args.get(i + 1))
+                .and_then(|n| n.parse().ok())
+                .unwrap_or(400);
+            offline_cmd(max)
+        }
         Some(url) => play(url.to_string()),
     }
 }

@@ -2,7 +2,7 @@
 //! plafonné : au-delà de MAX_COVER_FILES entrées, les plus anciennes sont supprimées.
 
 use crate::bandcamp;
-use anyhow::{bail, Result};
+use anyhow::{bail, Context, Result};
 use std::collections::hash_map::DefaultHasher;
 use std::fs;
 use std::hash::{Hash, Hasher};
@@ -40,7 +40,19 @@ fn cache_path(url: &str) -> Option<PathBuf> {
     Some(base.join("bcplayer").join("covers").join(format!("{:016x}", h.finish())))
 }
 
+/// Vrai si la pochette est déjà sur disque (ou locale).
+pub fn is_cached(url: &str) -> bool {
+    if url.starts_with("file://") {
+        return true; // lu directement, pas de cache nécessaire
+    }
+    cache_path(url).map_or(false, |p| p.exists())
+}
+
 pub fn fetch(url: &str) -> Result<Vec<u8>> {
+    // Pochette d'un album téléchargé hors ligne : fichier local.
+    if let Some(p) = url.strip_prefix("file://") {
+        return fs::read(p).with_context(|| format!("lecture de {p} impossible"));
+    }
     if !url.starts_with("https://") {
         bail!("URL de pochette non sécurisée");
     }

@@ -9,6 +9,15 @@ use std::io::Cursor;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+/// Octets d'une piste : fichier mp3 local (hors ligne) s'il existe, sinon flux téléchargé.
+fn track_bytes(t: &Track) -> Result<Arc<[u8]>> {
+    if let Some(p) = &t.local_file {
+        let bytes = std::fs::read(p).with_context(|| format!("lecture de {} impossible", p.display()))?;
+        return Ok(bytes.into());
+    }
+    Ok(bandcamp::download(&t.stream_url)?.into())
+}
+
 pub struct Player {
     // `_stream` doit rester en vie, sinon le son s'arrête.
     _stream: OutputStream,
@@ -86,7 +95,7 @@ impl Player {
         // la lecture en cours continue au lieu de s'interrompre en silence.
         let bytes: Arc<[u8]> = match self.prefetched.lock().ok().and_then(|mut p| p.take()) {
             Some((i, b)) if i == index => b,
-            _ => bandcamp::download(&track.stream_url)?.into(),
+            _ => track_bytes(&track)?,
         };
         self.bytes = Some(bytes);
         self.current = index;
@@ -98,18 +107,17 @@ impl Player {
     /// Pré-télécharge la piste suivante en arrière-plan (évite le blanc entre deux pistes).
     pub fn prefetch_next(&self) {
         let expected = self.current + 1;
-        let Some(next) = self.queue.get(expected) else { return };
+        let Some(next) = self.queue.get(expected).cloned() else { return };
         if let Ok(p) = self.prefetched.lock() {
             if p.as_ref().is_some_and(|(i, _)| *i == expected) {
                 return;
             }
         }
-        let url = next.stream_url.clone();
         let pf = self.prefetched.clone();
         std::thread::spawn(move || {
-            if let Ok(bytes) = bandcamp::download(&url) {
+            if let Ok(bytes) = track_bytes(&next) {
                 if let Ok(mut p) = pf.lock() {
-                    *p = Some((expected, bytes.into()));
+                    *p = Some((expected, bytes));
                 }
             }
         });

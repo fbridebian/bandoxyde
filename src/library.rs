@@ -87,6 +87,32 @@ fn path(kind: ListKind, fan_id: i64) -> Option<PathBuf> {
     Some(dir()?.join(format!("{}-{fan_id}.json", kind_name(kind))))
 }
 
+/// Pré-télécharge, pour la consultation hors ligne, les infos d'album et les pochettes
+/// des `max` premières entrées de la collection et des souhaits (déjà en cache disque :
+/// rien n'est retéléchargé). Une petite pause entre deux téléchargements réseau
+/// pour rester discret avec Bandcamp. Renvoie le nombre d'éléments parcourus.
+pub fn prefetch_offline(identity: Option<&str>, fan_id: i64, max: usize) -> Result<usize> {
+    let mut n = 0;
+    for kind in [ListKind::Collection, ListKind::Wishlist] {
+        let Some(cached) = load(kind, fan_id) else { continue };
+        for it in cached.items.iter().take(max) {
+            if let Some(u) = &it.url {
+                if !crate::infocache::cached(u) {
+                    crate::infocache::prefetch(u, identity);
+                }
+            }
+            if let Some(a) = &it.art_url {
+                if !crate::covers::is_cached(a) {
+                    let _ = crate::covers::fetch(a);
+                    std::thread::sleep(Duration::from_millis(80));
+                }
+            }
+            n += 1;
+        }
+    }
+    Ok(n)
+}
+
 pub fn load(kind: ListKind, fan_id: i64) -> Option<Cached> {
     let raw = fs::read(path(kind, fan_id)?).ok()?;
     serde_json::from_slice(&raw).ok() // fichier illisible ou ancien format : on repart de zéro

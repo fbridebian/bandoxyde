@@ -7,6 +7,7 @@ use anyhow::{anyhow, bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::io::Read;
+use std::path::PathBuf;
 use std::sync::OnceLock;
 use std::time::Duration;
 
@@ -41,7 +42,7 @@ fn agent_stream() -> &'static ureq::Agent {
     })
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Track {
     pub number: u32,
     pub title: String,
@@ -62,12 +63,17 @@ pub struct Track {
     /// (date de sortie, tags, à propos, crédits, lien). `None` pour un album chargé
     /// directement (les infos sont déjà celles de la page).
     pub album_url: Option<String>,
+    /// Fichier mp3 local (téléchargement hors ligne) : prioritaire sur `stream_url`.
+    #[serde(default)]
+    pub local_file: Option<PathBuf>,
 }
 
 #[derive(Deserialize)]
 struct TrAlbum {
     artist: Option<String>,
     current: Option<Current>,
+    /// Sur une page de morceau : URL (souvent relative) de l'album d'origine.
+    album_url: Option<String>,
     #[serde(default)]
     trackinfo: Vec<TrackInfo>,
     // Champs optionnels lus en `Value` : un type inattendu ne doit jamais empêcher la lecture.
@@ -258,12 +264,16 @@ pub struct AlbumInfo {
     pub credits: Option<String>,
     /// Pochette (URL https).
     pub art_url: Option<String>,
+    /// URL de l'album d'origine quand la page est un morceau (`album_url` racine de
+    /// data-tralbum, rendue absolue). Sert notamment à indexer les téléchargements.
+    #[serde(default)]
+    pub page_album_url: Option<String>,
     /// Nombre de pistes de l'album (y compris celles non écoutables en streaming).
     pub track_count: usize,
     pub duration_secs: f64,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Album {
     pub info: AlbumInfo,
     pub tracks: Vec<Track>,
@@ -419,6 +429,12 @@ fn parse_album_parts(html: &str, page_url: &str) -> Result<(AlbumInfo, Vec<Track
                 .or_else(|| art_id_of(&data.art_id))
                 .map(|id| format!("https://f4.bcbits.com/img/a{id}_16.jpg"))
         });
+    let page_album_url = data
+        .album_url
+        .as_deref()
+        .filter(|u| u.starts_with('/') || u.starts_with("http"))
+        .map(|u| join_location(page_url, u))
+        .filter(|u| u.starts_with("https://"));
     let info = AlbumInfo {
         url: page_url.to_string(),
         title: album.clone(),
@@ -428,6 +444,7 @@ fn parse_album_parts(html: &str, page_url: &str) -> Result<(AlbumInfo, Vec<Track
         about: text_of(&cur.about),
         credits: text_of(&cur.credits),
         art_url,
+        page_album_url,
         track_count,
         duration_secs,
     };
@@ -463,6 +480,7 @@ fn parse_album_parts(html: &str, page_url: &str) -> Result<(AlbumInfo, Vec<Track
                 url: page,
                 art_url: info.art_url.clone(),
                 album_url: None, // l'album est déjà affiché en entier
+                local_file: None,
             })
         })
         .collect();
@@ -528,7 +546,7 @@ mod tests {
         <meta property="og:image" content="https://f4.bcbits.com/img/a123_10.jpg">
         <script type="application/ld+json">{"@type":"MusicAlbum","datePublished":"08 Mar 2024 00:00:00 GMT",
           "image":"https://f4.bcbits.com/img/a999_5.jpg","keywords":["ambient","drone"," experimental "]}</script>
-        <script data-tralbum="{&quot;artist&quot;:&quot;Noah&quot;,&quot;art_id&quot;:456,
+        <script data-tralbum="{&quot;artist&quot;:&quot;Noah&quot;,&quot;art_id&quot;:456,&quot;album_url&quot;:&quot;/album/lacunae&quot;,
           &quot;current&quot;:{&quot;title&quot;:&quot;Lacunae&quot;,&quot;release_date&quot;:&quot;01 Feb 2023 00:00:00 GMT&quot;,
             &quot;about&quot;:&quot;Un album calme.&quot;,&quot;credits&quot;:null,&quot;art_id&quot;:123},
           &quot;trackinfo&quot;:[
@@ -545,6 +563,7 @@ mod tests {
         assert_eq!(i.about.as_deref(), Some("Un album calme."));
         assert_eq!(i.credits, None);
         assert_eq!(i.art_url.as_deref(), Some("https://f4.bcbits.com/img/a123_10.jpg")); // og:image prioritaire
+        assert_eq!(i.page_album_url.as_deref(), Some("https://noah390.bandcamp.com/album/lacunae")); // rendu absolu
         assert_eq!(i.track_count, 2); // y compris le morceau non écoutable
         assert_eq!(a.tracks.len(), 1);
         assert_eq!(i.meta_line(), "1er février 2023 · 2 pistes · 19 min");

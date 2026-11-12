@@ -131,6 +131,7 @@ pub fn parse_playlist_page(html: &str, page_url: &str) -> Result<Playlist> {
             url: text(t, "url").filter(|u| u.starts_with("https://")),
             art_url: t.get("artId").and_then(art_url_from_id),
             album_url,
+            local_file: None,
         });
     }
     if tracks.is_empty() {
@@ -165,6 +166,7 @@ impl Playlist {
             about: self.description.clone(),
             credits: None,
             art_url: self.art_url.clone(),
+            page_album_url: None,
             track_count: self.tracks.len(),
             duration_secs,
         };

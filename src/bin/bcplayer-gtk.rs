@@ -11,12 +11,14 @@ use bcplayer::bandcamp::{self, Album, AlbumInfo, Track};
 use bcplayer::player::Player;
 use bcplayer::library::{self, Msg};
 use bcplayer::local;
+use bcplayer::offline;
 use bcplayer::playlists::{PlaylistPage, PlaylistSummary};
 use bcplayer::{covers, infocache, secrets};
 use gtk::glib;
 use mpris_server::{Metadata, PlaybackStatus, Player as MprisPlayer, Time, TrackId};
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex};
@@ -60,6 +62,8 @@ enum Event {
     AlbumInfo { url: String, result: Result<AlbumInfo, String> },
     /// Changement sur les playlists locales (ajout/suppression/création) ; message pour toast.
     Local(Result<String, String>),
+    /// Message simple affiché en toast (ex. téléchargement terminé).
+    Toast(Result<String, String>),
     ShowLogin,
 }
 
@@ -781,6 +785,8 @@ struct AlbumHeader {
     about_text: gtk::Label,
     /// « + » : ajouter l'album affiché à une playlist locale.
     add_btn: gtk::Button,
+    /// Télécharger l'album affiché en mp3 (lecture hors ligne).
+    dl_btn: gtk::Button,
 }
 
 fn info_label(classes: &[&str]) -> gtk::Label {
@@ -820,10 +826,16 @@ fn build_album_header() -> AlbumHeader {
     add_btn.set_tooltip_text(Some("Ajouter cet album à une playlist locale"));
     add_btn.set_valign(gtk::Align::Start);
     add_btn.set_sensitive(false);
+    let dl_btn = gtk::Button::from_icon_name("folder-download-symbolic");
+    dl_btn.add_css_class("flat");
+    dl_btn.set_tooltip_text(Some("Télécharger l'album en mp3 (lecture hors ligne)"));
+    dl_btn.set_valign(gtk::Align::Start);
+    dl_btn.set_sensitive(false);
     let top = gtk::Box::new(gtk::Orientation::Horizontal, 16);
     top.append(&frame);
     top.append(&texts);
     top.append(&add_btn);
+    top.append(&dl_btn);
 
     let about_text = gtk::Label::builder()
         .xalign(0.0)
@@ -847,7 +859,7 @@ fn build_album_header() -> AlbumHeader {
     root.append(&top);
     root.append(&about_list);
     root.set_visible(false);
-    AlbumHeader { root, cover, title, artist, meta, tags, link, about_list, about_row, about_text, add_btn }
+    AlbumHeader { root, cover, title, artist, meta, tags, link, about_list, about_row, about_text, add_btn, dl_btn }
 }
 
 fn set_album(h: &AlbumHeader, info: &AlbumInfo, covers: &CoverCache) {
@@ -953,8 +965,12 @@ fn build_ui(app: &adw::Application) {
     list.set_placeholder(Some(&placeholder));
 
     let album_header = build_album_header();
+    let queue_search = gtk::SearchEntry::builder()
+        .placeholder_text("Rechercher dans la file…")
+        .build();
     let page_col = gtk::Box::new(gtk::Orientation::Vertical, 16);
     page_col.append(&album_header.root);
+    page_col.append(&queue_search);
     page_col.append(&list);
     let clamp = adw::Clamp::builder()
         .maximum_size(720)
@@ -1082,6 +1098,14 @@ fn build_ui(app: &adw::Application) {
         let state = state.clone();
         Rc::new(move |url: String| {
             load_btn.set_sensitive(false);
+            // Album déjà téléchargé hors ligne ? -> lecture depuis le disque, sans réseau.
+            if let Ok(root) = offline::data_root() {
+                if let Some(album) = offline::try_load_album(&url, &root) {
+                    load_btn.set_sensitive(true);
+                    let _ = ev_tx.send_blocking(Event::Tracks(Ok(album)));
+                    return;
+                }
+            }
             // Le cookie n'est envoyé qu'aux domaines bandcamp.com (voir bandcamp::fetch_page).
             let identity = state.identity.borrow().clone();
             let ev_tx = ev_tx.clone();
@@ -1130,7 +1154,8 @@ fn build_ui(app: &adw::Application) {
 
     // --- Onglet Local : reconstruit depuis le disque à chaque changement
     let rebuild_local: Rc<dyn Fn()> = {
-        let (lv, covers, ev_tx, play_local) = (local_view.clone(), covers.clone(), ev_tx.clone(), play_local.clone());
+        let (lv, covers, ev_tx, play_local, window) =
+            (local_view.clone(), covers.clone(), ev_tx.clone(), play_local.clone(), window.clone());
         Rc::new(move || {
             while let Some(child) = lv.list_box.first_child() {
                 lv.list_box.remove(&child);
@@ -1174,6 +1199,41 @@ fn build_ui(app: &adw::Application) {
                     }
                 });
                 row.add_suffix(&del_btn);
+                let ren_btn = gtk::Button::from_icon_name("document-edit-symbolic");
+                ren_btn.add_css_class("flat");
+                ren_btn.set_tooltip_text(Some("Renommer cette playlist"));
+                ren_btn.connect_clicked({
+                    let (ev_tx, window, old) = (ev_tx.clone(), window.clone(), pl.name.clone());
+                    move |_| {
+                        let entry = gtk::Entry::builder().placeholder_text("Nouveau nom").text(&old).build();
+                        let d = adw::MessageDialog::builder()
+                            .transient_for(&window)
+                            .heading(format!("Renommer « {old} »"))
+                            .extra_child(&entry)
+                            .build();
+                        d.add_responses(&[("cancel", "Annuler"), ("ok", "Renommer")]);
+                        d.set_response_appearance("ok", adw::ResponseAppearance::Suggested);
+                        d.set_default_response(Some("ok"));
+                        d.set_close_response("cancel");
+                        let ev_tx2 = ev_tx.clone();
+                        let old2 = old.clone();
+                        d.connect_response(None, move |_, r| {
+                            if r != "ok" {
+                                return;
+                            }
+                            let new = entry.text().trim().to_string();
+                            if new.is_empty() {
+                                return;
+                            }
+                            let r2 = local::rename(&old2, &new)
+                                .map(|_| format!("Playlist renommée en « {new} »"))
+                                .map_err(|e| format!("{e:#}"));
+                            let _ = ev_tx2.try_send(Event::Local(r2));
+                        });
+                        d.present();
+                    }
+                });
+                row.add_suffix(&ren_btn);
                 for e in &pl.entries {
                     let erow = adw::ActionRow::builder()
                         .title(&e.title)
@@ -1433,6 +1493,8 @@ fn build_ui(app: &adw::Application) {
     let playing = Rc::new(Cell::new(false));
     // Page album/morceau actuellement chargée (vide si playlist) : cible du « + » de l'en-tête.
     let current_page_url = Rc::new(RefCell::new(String::new()));
+    // Pré-téléchargement hors ligne déjà lancé cette session ?
+    let offline_prefetched = Rc::new(Cell::new(false));
 
     // --- « + » barre du bas : ajoute le morceau en cours (sa page /track/… si connue,
     // sinon l'album du morceau) à une playlist locale.
@@ -1461,6 +1523,58 @@ fn build_ui(app: &adw::Application) {
             if local::page_kind(&url).is_some() {
                 add_local_popover(b, url, ev_tx.clone(), state.clone()).popup();
             }
+        }
+    });
+
+    // --- Recherche dans la file de lecture (lignes filtrées, insensible casse/accents)
+    queue_search.connect_search_changed({
+        let (tracks, rows) = (tracks.clone(), rows.clone());
+        move |s| {
+            let q = library::fold(s.text().trim());
+            let tr = tracks.borrow();
+            for (i, (row, _)) in rows.borrow().iter().enumerate() {
+                let Some(t) = tr.get(i) else { continue };
+                let hay = library::fold(&format!("{} {} {}", t.title, t.artist, t.album));
+                row.set_visible(q.is_empty() || q.split_whitespace().all(|w| hay.contains(w)));
+            }
+        }
+    });
+
+    // --- Téléchargement de l'album affiché en mp3 (hors ligne), dossier au choix
+    let downloading = Rc::new(Cell::new(false));
+    album_header.dl_btn.connect_clicked({
+        let (current_page_url, state, ev_tx, window, downloading) =
+            (current_page_url.clone(), state.clone(), ev_tx.clone(), window.clone(), downloading.clone());
+        move |_| {
+            if downloading.get() {
+                return; // un téléchargement est déjà en cours
+            }
+            let url = current_page_url.borrow().clone();
+            if local::page_kind(&url).is_none() {
+                return;
+            }
+            let root = offline::data_root().unwrap_or_else(|_| PathBuf::from("."));
+            let dlg = gtk::FileDialog::builder()
+                .title("Dossier de téléchargement (mp3)")
+                .modal(true)
+                .initial_folder(&gtk::gio::File::for_path(&root))
+                .build();
+            let (ev_tx, state, downloading) = (ev_tx.clone(), state.clone(), downloading.clone());
+            dlg.select_folder(Some(&window), None::<&gtk::gio::Cancellable>, move |res| {
+                let Ok(file) = res else { return };
+                let Some(dest) = file.path() else { return };
+                downloading.set(true);
+                let identity = state.identity.borrow().clone();
+                let ev_tx2 = ev_tx.clone();
+                thread::spawn(move || {
+                    let r = (|| -> anyhow::Result<String> {
+                        let album = bandcamp::fetch_album_auth(&url, identity.as_deref())?;
+                        let dir = offline::download_album(&album, &dest, identity.as_deref())?;
+                        Ok(format!("« {} » téléchargé : {} ({} piste(s) mp3)", album.info.title, dir.display(), album.tracks.len()))
+                    })();
+                    let _ = ev_tx2.send_blocking(Event::Toast(r.map_err(|e| format!("{e:#}"))));
+                });
+            });
         }
     });
 
@@ -1526,6 +1640,7 @@ fn build_ui(app: &adw::Application) {
                     // Page album/morceau chargée (vide si playlist) : active le « + » de l'en-tête.
                     *current_page_url.borrow_mut() = local::page_kind(&info.url).map(|_| info.url.clone()).unwrap_or_default();
                     album_header.add_btn.set_sensitive(!current_page_url.borrow().is_empty());
+                    album_header.dl_btn.set_sensitive(!current_page_url.borrow().is_empty());
                     covers.show(&now_cover, info.art_url.as_deref());
                     *album_art.borrow_mut() = info.art_url.clone();
                     load_btn.set_sensitive(true);
@@ -1739,8 +1854,19 @@ fn build_ui(app: &adw::Application) {
                     lv.syncing.set(false);
                     lv.refresh_btn.set_sensitive(true);
                     update_status(lv);
-                    if let Err(msg) = result {
-                        toasts.add_toast(adw::Toast::new(&msg));
+                    match result {
+                        Err(msg) => toasts.add_toast(adw::Toast::new(&msg)),
+                        Ok(()) => {
+                            // Cache hors ligne : après une synchro réussie, pré-télécharge en
+                            // arrière-plan les infos d'album + pochettes (une fois par session).
+                            if !offline_prefetched.replace(true) {
+                                if let (Some(id), Some(fan)) = (state.identity.borrow().clone(), state.fan.borrow().clone()) {
+                                    thread::spawn(move || {
+                                        let _ = library::prefetch_offline(Some(&id), fan.id, 400);
+                                    });
+                                }
+                            }
+                        }
                     }
                 }
                 Event::AlbumInfo { url, result } => {
@@ -1776,6 +1902,14 @@ fn build_ui(app: &adw::Application) {
                     pl_view.syncing.set(false);
                     pl_view.refresh_btn.set_sensitive(true);
                     update_playlist_status(&pl_view);
+                }
+                Event::Toast(result) => {
+                    downloading.set(false);
+                    let msg = match result {
+                        Ok(m) => m,
+                        Err(m) => format!("Erreur : {m}"),
+                    };
+                    toasts.add_toast(adw::Toast::new(&msg));
                 }
                 Event::Local(result) => {
                     rebuild_local();

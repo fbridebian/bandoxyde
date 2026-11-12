@@ -215,6 +215,30 @@ pub fn remove_playlist(name: &str) -> Result<bool> {
     remove_playlist_in(&config_base()?, name)
 }
 
+fn rename_in(base: &Path, old: &str, new: &str) -> Result<()> {
+    let old = clean_name(old)?;
+    let new = clean_name(new)?;
+    if old == new {
+        return Ok(());
+    }
+    let mut db = load_in(base)?;
+    if !db.playlists.iter().any(|p| p.name == old) {
+        bail!("playlist « {old} » introuvable");
+    }
+    if db.playlists.iter().any(|p| p.name == new) {
+        bail!("la playlist « {new} » existe déjà");
+    }
+    if let Some(pl) = db.playlists.iter_mut().find(|p| p.name == old) {
+        pl.name = new;
+    }
+    save_in(base, &db)
+}
+
+/// Renomme une playlist locale.
+pub fn rename(old: &str, new: &str) -> Result<()> {
+    rename_in(&config_base()?, old, new)
+}
+
 fn get_in(base: &Path, name: &str) -> Result<LocalPlaylist> {
     let db = load_in(base)?;
     db.playlists
@@ -294,6 +318,7 @@ fn assemble(pl: &LocalPlaylist, resolved: &[(&LocalEntry, Result<Album>)]) -> Re
         about,
         credits: None,
         art_url,
+        page_album_url: None,
         track_count: tracks.len(),
         duration_secs,
     };
@@ -301,7 +326,13 @@ fn assemble(pl: &LocalPlaylist, resolved: &[(&LocalEntry, Result<Album>)]) -> Re
 }
 
 /// Recharge la page d'une entrée et estampille ses pistes de l'album d'origine.
+/// Si l'album a été téléchargé hors ligne, il est relu depuis le disque (pas de réseau).
 fn fetch_entry(e: &LocalEntry, identity: Option<&str>) -> Result<Album> {
+    if let Ok(root) = crate::offline::data_root() {
+        if let Some(a) = crate::offline::try_load_album(&e.url, &root) {
+            return Ok(a);
+        }
+    }
     bandcamp::fetch_album_auth(&e.url, identity).map(|mut a| {
         let au = e.album_url.clone().unwrap_or_else(|| e.url.clone());
         for t in &mut a.tracks {
@@ -420,8 +451,18 @@ mod tests {
         assert!(get_in(&base, "faves").unwrap().name == "faves");
         assert!(get_in(&base, "absente").is_err());
 
-        assert!(remove_playlist_in(&base, "faves").unwrap());
-        assert!(!remove_playlist_in(&base, "faves").unwrap());
+        // renommage
+        rename_in(&base, "faves", "mes favoris").unwrap();
+        assert!(get_in(&base, "faves").is_err());
+        assert_eq!(get_in(&base, "mes favoris").unwrap().name, "mes favoris");
+        assert!(rename_in(&base, "mes favoris", "mes favoris").is_ok()); // identique = no-op
+        assert!(rename_in(&base, "absente", "x").is_err());
+        create_in(&base, "deja-la").unwrap();
+        assert!(rename_in(&base, "mes favoris", "deja-la").is_err()); // nom pris
+
+        assert!(remove_playlist_in(&base, "mes favoris").unwrap());
+        assert!(!remove_playlist_in(&base, "mes favoris").unwrap());
+        assert!(remove_playlist_in(&base, "deja-la").unwrap());
         assert!(load_in(&base).unwrap().playlists.is_empty());
 
         // Fichier illisible = erreur, jamais écrasé silencieusement.
@@ -442,6 +483,7 @@ mod tests {
             url: None,
             art_url: Some("https://f4.bcbits.com/img/a1_9.jpg".into()),
             album_url: None,
+            local_file: None,
         }
     }
 
@@ -456,6 +498,7 @@ mod tests {
                 about: None,
                 credits: None,
                 art_url: Some("https://f4.bcbits.com/img/a1_10.jpg".into()),
+                page_album_url: None,
                 track_count: tracks.len(),
                 duration_secs: 60.0 * tracks.len() as f64,
             },

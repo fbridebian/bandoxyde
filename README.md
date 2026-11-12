@@ -31,6 +31,9 @@ Test MPRIS : `playerctl -p io.github.bcplayer status` · `playerctl -p io.github
 ## Interface : onglets
 - **Lecteur** : infos de l'album (pochette, titre, artiste, date de sortie, nombre de pistes et durée, tags, lien vers la page
   Bandcamp, bloc « À propos » repliable avec les crédits) puis file d'attente ; URL à coller en haut.
+  Champ de recherche au-dessus de la file (filtre les lignes, insensible à la casse et aux accents).
+  Boutons dans l'en-tête : « + » (ajouter l'album à une playlist locale) et téléchargement mp3 (dossier au choix,
+  voir « Hors ligne » ci-dessous).
   Tout est facultatif : un champ absent de la page est simplement omis. La pochette est aussi affichée dans la barre du bas
   et transmise à MPRIS (applet du bureau).
 - **Playlists** : visibles une fois connecté. Liste les playlists du compte **privées et publiques**
@@ -42,7 +45,7 @@ Test MPRIS : `playerctl -p io.github.bcplayer status` · `playerctl -p io.github
   montre la pochette propre à chaque piste et « artiste — album » du morceau en cours, et la
   pochette de la piste est aussi envoyée à MPRIS.
 - **Local** : playlists **locales**, sans connexion. Chaque playlist (ligne dépliable) liste ses
-  entrées avec pochette ; boutons ▶ (lire) et 🗑 (supprimer la playlist ou une entrée), et champ
+  entrées avec pochette ; boutons ▶ (lire), ✏ (renommer), 🗑 (supprimer la playlist ou une entrée), et champ
   en haut pour en créer une. Pour ajouter quelque chose : bouton « + » dans l'en-tête de l'album
   chargé (ajoute l'**album**) ou « + » dans la barre du bas (ajoute le **morceau** en cours) →
   popover pour choisir la playlist ou en créer une. Stockage : `~/.config/bcplayer/local_playlists.json`
@@ -61,6 +64,20 @@ Test MPRIS : `playerctl -p io.github.bcplayer status` · `playerctl -p io.github
 - Le cookie n'est envoyé qu'aux domaines bandcamp.com (jamais aux domaines personnels d'artistes, redirections comprises).
   Pour les pages d'album, la meilleure qualité de flux proposée est retenue (`BCPLAYER_DEBUG=1` l'affiche).
 
+## Hors ligne
+- **Téléchargement d'un album en mp3** : bouton dans l'en-tête de l'album (dossier choisi via le sélecteur,
+  par défaut `~/.local/share/bcplayer/music`) ou `bcplayer download <url> [dossier]`. L'album est enregistré
+  sous `<dossier>/<Artiste>/<Album>/NN - Titre.mp3` + `cover.jpg` + `album.json` (infos complètes : date, tags,
+  « À propos », crédits), et un index `<dossier>/index.json` associe les URL de page (album et chaque
+  morceau) au dossier.
+- **Lecture hors ligne automatique** : quand on sélectionne une URL déjà téléchargée (clic dans la
+  collection, URL collée, `bcplayer <url>`, entrée d'une playlist locale), les pistes sont lues depuis le disque
+  (`Track::local_file`), sans réseau ; la pochette vient du `cover.jpg` local. En CLI, `l` marque `[hors ligne]`.
+- **Cache hors-ligne du compte connecté** : les listes (collection/souhaits/playlists) sont déjà en cache disque
+  et restent consultables sans connexion ; après chaque synchro réussie, l'appli pré-télécharge en arrière-plan
+  les infos d'album et les pochettes (jusqu'à 400 éléments par liste, une fois par session). En CLI :
+  `bcplayer offline [--max N]`.
+
 ## Compte Bandcamp en ligne de commande
     bcplayer login            # colle le cookie « identity » (saisie masquée) ; vérifié puis enregistré
     bcplayer account          # nom du compte + 10 derniers éléments de la collection et des souhaits
@@ -75,6 +92,9 @@ Test MPRIS : `playerctl -p io.github.bcplayer status` · `playerctl -p io.github
     bcplayer local rm <nom> <url|n°>  # retirer une entrée
     bcplayer local del <nom>  # supprimer une playlist locale
     bcplayer local play <nom> # lire une playlist locale
+    bcplayer local rename <old> <new>   # renommer une playlist locale
+    bcplayer download <url> [dossier]   # télécharger un album en mp3 (hors ligne)
+    bcplayer offline [--max N]          # pré-télécharger pochettes + infos de la collection (hors ligne)
 
 Le cookie est stocké dans le trousseau du système (Secret Service : GNOME Keyring, KWallet, KeePassXC…).
 Sans trousseau actif, repli sur `~/.config/bcplayer/identity` (droits 0600). Il n'est jamais affiché ni journalisé.
@@ -99,12 +119,15 @@ Pendant la lecture, `pw-top` (PipeWire) montre la fréquence réellement utilis�
 - `src/playlists.rs` : liste (`api/fan_collection/1/playlists`, cookie requis pour les privées) + détail
   (`PlaylistPage[data-blob]` → pistes avec `streamUrl`, pochette et album par piste)
 - `src/local.rs`  : playlists locales (JSON 0600 dans `~/.config/bcplayer/`, entrées = URL de pages)
+- `src/offline.rs` : téléchargement mp3 hors ligne (`~/.local/share/bcplayer/music` par défaut) + index
+  + relecture depuis le disque quand une URL a déjà été téléchargée
 - `src/infocache.rs` : cache disque des infos d'album (`~/.cache/bcplayer/albums/`, fraîcheur 7 jours)
 - `src/player.rs`  : lecteur + file d'attente (rodio/symphonia), indépendant de l'interface
 - `src/main.rs`    : CLI minimale
 - `src/bin/bcplayer-gtk.rs` : interface GTK4/libadwaita (thread audio + canaux Cmd/Event)
 
 ## Suite prévue
-3. Cache hors-ligne connecté
+3. Lecture aléatoire (shuffle) + rejouer, raccourcis clavier dans l'UI
+4. Discover / recherche globale dans le catalogue Bandcamp (à la manière de camper)
 
 Note : le Cargo.lock fige quelques dépendances pour compiler avec Cargo 1.75 ; avec un Rust récent, tu peux le supprimer.

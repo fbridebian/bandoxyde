@@ -92,6 +92,11 @@ pub fn album_info(url: &str, identity: Option<&str>) -> Result<AlbumInfo> {
     Ok(info)
 }
 
+/// Vrai si les infos de cette URL sont déjà en cache (même périmées).
+pub fn cached(url: &str) -> bool {
+    read(url).is_some()
+}
+
 /// Pré-chargement en arrière-plan des infos d'album (si absentes du cache).
 pub fn prefetch(url: &str, identity: Option<&str>) {
     if read(url).is_some() {
@@ -119,6 +124,7 @@ mod tests {
             about: Some("Un album calme.".into()),
             credits: None,
             art_url: Some("https://f4.bcbits.com/img/a123_10.jpg".into()),
+            page_album_url: None,
             track_count: 6,
             duration_secs: 1140.0,
         };
