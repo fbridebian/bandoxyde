@@ -37,10 +37,6 @@ fn path_in(base: &std::path::Path, url: &str) -> PathBuf {
     base.join("bcplayer").join("albums").join(format!("{:016x}.json", h.finish()))
 }
 
-fn path(url: &str) -> Option<PathBuf> {
-    base().map(|b| path_in(&b, url))
-}
-
 fn read_in(base: &std::path::Path, url: &str) -> Option<Entry> {
     let raw = fs::read(path_in(base, url)).ok()?;
     serde_json::from_slice(&raw).ok() // fichier illisible ou ancien format : on repart du réseau

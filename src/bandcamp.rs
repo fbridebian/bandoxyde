@@ -42,6 +42,9 @@ pub struct Track {
     pub stream_url: String,
     /// Clé du flux retenu (ex. "mp3-128", "mp3-v0").
     pub quality: String,
+    /// Page du morceau (`title_link`), si la page en donne une : permet d'ajouter
+    /// juste ce morceau à une playlist locale.
+    pub url: Option<String>,
     /// Pochette de la piste (dans une playlist, chaque piste peut avoir la sienne) ;
     /// sinon celle de l'album.
     pub art_url: Option<String>,
@@ -78,6 +81,7 @@ struct TrackInfo {
     artist: Option<String>,
     track_num: Option<u32>,
     duration: Option<f64>,
+    title_link: Option<String>,
     file: Option<HashMap<String, String>>,
 }
 
@@ -177,6 +181,18 @@ pub fn extract_attr(html: &str, name: &str) -> Option<String> {
 pub fn extract_attr_after(html: &str, anchor: &str, name: &str) -> Option<String> {
     let pos = html.find(anchor)?;
     extract_attr(&html[pos..], name)
+}
+
+/// URL de l'album indiquée à la racine de `data-tralbum` (présente sur les pages
+/// de morceau : `album_url` y pointe vers l'album d'origine, souvent en relatif).
+pub fn page_album_url(html: &str, page_url: &str) -> Option<String> {
+    let raw = extract_attr(html, "data-tralbum")?;
+    let v: serde_json::Value = serde_json::from_str(&raw).ok()?;
+    v.get("album_url")
+        .and_then(|u| u.as_str())
+        .filter(|u| u.starts_with('/') || u.starts_with("http"))
+        .map(|u| join_location(page_url, u))
+        .filter(|u| u.starts_with("https://"))
 }
 
 /// Date de sortie.
@@ -419,6 +435,12 @@ fn parse_album_parts(html: &str, page_url: &str) -> Result<(AlbumInfo, Vec<Track
                 .map(|k| k.to_string())
                 .or_else(|| files.keys().find(|k| k.starts_with("mp3")).cloned())?;
             let url = files.get(&quality)?.clone();
+            // Page du morceau (title_link, souvent relatif) rendue absolue.
+            let page = t
+                .title_link
+                .filter(|l| l.starts_with('/') || l.starts_with("http"))
+                .map(|l| join_location(page_url, &l))
+                .filter(|u| u.starts_with("https://"));
             Some(Track {
                 number: t.track_num.unwrap_or(i as u32 + 1),
                 title: t.title.unwrap_or_else(|| "(sans titre)".into()),
@@ -427,6 +449,7 @@ fn parse_album_parts(html: &str, page_url: &str) -> Result<(AlbumInfo, Vec<Track
                 duration_secs: t.duration.unwrap_or(0.0),
                 stream_url: url,
                 quality,
+                url: page,
                 art_url: info.art_url.clone(),
                 album_url: None, // l'album est déjà affiché en entier
             })

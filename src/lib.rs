@@ -4,6 +4,7 @@ pub mod bandcamp;
 pub mod covers;
 pub mod infocache;
 pub mod library;
+pub mod local;
 pub mod player;
 pub mod playlists;
 pub mod secrets;

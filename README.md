@@ -41,6 +41,13 @@ Test MPRIS : `playerctl -p io.github.bcplayer status` · `playerctl -p io.github
   qu'en lecture d'album direct ; la file d'attente reste celle de la playlist. La barre du bas
   montre la pochette propre à chaque piste et « artiste — album » du morceau en cours, et la
   pochette de la piste est aussi envoyée à MPRIS.
+- **Local** : playlists **locales**, sans connexion. Chaque playlist (ligne dépliable) liste ses
+  entrées avec pochette ; boutons ▶ (lire) et 🗑 (supprimer la playlist ou une entrée), et champ
+  en haut pour en créer une. Pour ajouter quelque chose : bouton « + » dans l'en-tête de l'album
+  chargé (ajoute l'**album**) ou « + » dans la barre du bas (ajoute le **morceau** en cours) →
+  popover pour choisir la playlist ou en créer une. Stockage : `~/.config/bcplayer/local_playlists.json`
+  (droits 0600). Les entrées sont des URL de pages Bandcamp : à la lecture, chaque page est
+  rechargée (les URL de flux signées expirent), la piste garde son album d'origine pour l'en-tête.
 - **Collection** et **Souhaits** : visibles une fois connecté (bouton avatar en haut à gauche, ou « Se connecter » dans l'onglet).
   - Les listes sont gardées sur disque (`~/.cache/bcplayer/library/`, droits 0600) : affichage instantané au lancement,
     puis seules les nouveautés sont récupérées (pages de 100, repli automatique à 20 si Bandcamp refuse).
@@ -62,6 +69,12 @@ Test MPRIS : `playerctl -p io.github.bcplayer status` · `playerctl -p io.github
     bcplayer info <url>       # infos détectées sur une page (diagnostic : affiche les noms de champs, jamais les valeurs privées)
     bcplayer playlists        # playlists du compte connecté (privées + publiques)
     bcplayer playlist <url>   # lire une playlist (cookie requis si privée ; publique = jouable sans connexion)
+    bcplayer local            # lister les playlists locales
+    bcplayer local new <nom>  # créer une playlist locale
+    bcplayer local add <nom> <url>   # ajouter un morceau (/track/…) ou un album (/album/…) — playlist créée si absente
+    bcplayer local rm <nom> <url|n°>  # retirer une entrée
+    bcplayer local del <nom>  # supprimer une playlist locale
+    bcplayer local play <nom> # lire une playlist locale
 
 Le cookie est stocké dans le trousseau du système (Secret Service : GNOME Keyring, KWallet, KeePassXC…).
 Sans trousseau actif, repli sur `~/.config/bcplayer/identity` (droits 0600). Il n'est jamais affiché ni journalisé.
@@ -80,6 +93,8 @@ Pendant la lecture, `pw-top` (PipeWire) montre la fréquence réellement utilis�
 - `src/bandcamp.rs` : téléchargement + extraction de `data-tralbum` (testé : `cargo test`)
 - `src/playlists.rs` : liste (`api/fan_collection/1/playlists`, cookie requis pour les privées) + détail
   (`PlaylistPage[data-blob]` → pistes avec `streamUrl`, pochette et album par piste)
+- `src/local.rs`  : playlists locales (JSON 0600 dans `~/.config/bcplayer/`, entrées = URL de pages)
+- `src/infocache.rs` : cache disque des infos d'album (`~/.cache/bcplayer/albums/`, fraîcheur 7 jours)
 - `src/player.rs`  : lecteur + file d'attente (rodio/symphonia), indépendant de l'interface
 - `src/main.rs`    : CLI minimale
 - `src/bin/bcplayer-gtk.rs` : interface GTK4/libadwaita (thread audio + canaux Cmd/Event)

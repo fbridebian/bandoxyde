@@ -10,6 +10,7 @@ use bcplayer::account::{Account, Fan, Item, ListKind};
 use bcplayer::bandcamp::{self, Album, AlbumInfo, Track};
 use bcplayer::player::Player;
 use bcplayer::library::{self, Msg};
+use bcplayer::local;
 use bcplayer::playlists::{PlaylistPage, PlaylistSummary};
 use bcplayer::{covers, infocache, secrets};
 use gtk::glib;
@@ -57,6 +58,8 @@ enum Event {
     /// Infos complètes de l'album de la piste en cours (lecture de playlist) :
     /// ne met à jour que l'en-tête, pas la file d'attente.
     AlbumInfo { url: String, result: Result<AlbumInfo, String> },
+    /// Changement sur les playlists locales (ajout/suppression/création) ; message pour toast.
+    Local(Result<String, String>),
     ShowLogin,
 }
 
@@ -607,6 +610,138 @@ fn build_playlist_page(covers: Rc<CoverCache>, on_login: impl Fn() + 'static) ->
     pv
 }
 
+/// Onglet « Local » : playlists locales (disponibles sans connexion Bandcamp).
+struct LocalView {
+    page: gtk::ScrolledWindow,
+    list_box: gtk::ListBox,
+    status: gtk::Label,
+    new_entry: gtk::Entry,
+    create_btn: gtk::Button,
+}
+
+fn build_local_page() -> LocalView {
+    let new_entry = gtk::Entry::builder()
+        .placeholder_text("Nom de la nouvelle playlist…")
+        .hexpand(true)
+        .build();
+    let create_btn = gtk::Button::with_label("Créer");
+    create_btn.add_css_class("suggested-action");
+    let top = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    top.append(&new_entry);
+    top.append(&create_btn);
+    let status = gtk::Label::builder().xalign(0.0).build();
+    status.add_css_class("dim-label");
+    status.add_css_class("caption");
+    let list_box = gtk::ListBox::new();
+    list_box.add_css_class("boxed-list");
+    list_box.set_selection_mode(gtk::SelectionMode::None);
+    let placeholder = gtk::Label::new(Some(
+        "Aucune playlist locale.\nCharge un album ou un morceau, puis « + » pour l\'ajouter ici.",
+    ));
+    placeholder.add_css_class("dim-label");
+    placeholder.set_wrap(true);
+    placeholder.set_margin_top(48);
+    placeholder.set_margin_bottom(48);
+    list_box.set_placeholder(Some(&placeholder));
+    let scrolled = gtk::ScrolledWindow::builder().vexpand(true).child(&list_box).build();
+    let col = gtk::Box::new(gtk::Orientation::Vertical, 8);
+    col.append(&top);
+    col.append(&status);
+    col.append(&scrolled);
+    let clamp = adw::Clamp::builder()
+        .maximum_size(720)
+        .margin_top(12)
+        .margin_bottom(12)
+        .margin_start(12)
+        .margin_end(12)
+        .child(&col)
+        .build();
+    let page = gtk::ScrolledWindow::builder().vexpand(true).child(&clamp).build();
+    LocalView { page, list_box, status, new_entry, create_btn }
+}
+
+/// Popover « ajouter à une playlist locale » : choisir une playlist existante ou en
+/// créer une (champ), puis ajout en arrière-plan (la page est relue pour l\'aperçu).
+fn add_local_popover(parent: &gtk::Button, url: String, ev_tx: async_channel::Sender<Event>, state: Rc<State>) -> gtk::Popover {
+    let pop = gtk::Popover::new();
+    pop.set_parent(parent);
+    pop.set_autohide(true);
+
+    let title = gtk::Label::builder().xalign(0.0).build();
+    title.add_css_class("heading");
+    title.set_label("Ajouter à une playlist locale");
+    let url_lbl = gtk::Label::builder().xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::Middle).build();
+    url_lbl.add_css_class("dim-label");
+    url_lbl.add_css_class("caption");
+    url_lbl.set_label(&url);
+    url_lbl.set_tooltip_text(Some(&url));
+
+    let names: Vec<String> = local::load().map(|db| db.playlists.iter().map(|p| p.name.clone()).collect()).unwrap_or_default();
+    let strs: Vec<&str> = names.iter().map(String::as_str).collect();
+    let model = gtk::StringList::new(&strs);
+    let combo = adw::ComboRow::builder().title("Playlist existante").model(&model).build();
+    if !names.is_empty() {
+        combo.set_selected(0);
+    }
+    let new_entry = gtk::Entry::builder().placeholder_text("…ou nouveau nom").width_request(170).build();
+    let new_row = adw::ActionRow::builder().title("Nouvelle playlist").build();
+    new_row.add_suffix(&new_entry);
+    let rows = gtk::ListBox::new();
+    rows.add_css_class("boxed-list");
+    rows.set_selection_mode(gtk::SelectionMode::None);
+    rows.append(&combo);
+    rows.append(&new_row);
+
+    let add_btn = gtk::Button::with_label("Ajouter");
+    add_btn.add_css_class("suggested-action");
+    add_btn.add_css_class("pill");
+    let btn_row = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    btn_row.set_halign(gtk::Align::End);
+    btn_row.append(&add_btn);
+
+    let content = gtk::Box::new(gtk::Orientation::Vertical, 10);
+    content.set_margin_top(12);
+    content.set_margin_bottom(12);
+    content.set_margin_start(12);
+    content.set_margin_end(12);
+    content.append(&title);
+    content.append(&url_lbl);
+    content.append(&rows);
+    content.append(&btn_row);
+    pop.set_child(Some(&content));
+
+    add_btn.connect_clicked({
+        let (pop, new_entry, combo, names, ev_tx, state, url) =
+            (pop.clone(), new_entry, combo, names, ev_tx, state, url);
+        move |_| {
+            pop.popdown();
+            let typed = new_entry.text().trim().to_string();
+            let name = if !typed.is_empty() {
+                typed
+            } else {
+                let sel = combo.selected();
+                if sel == gtk::INVALID_LIST_POSITION || (sel as usize) >= names.len() {
+                    let _ = ev_tx.try_send(Event::Local(Err("Choisis une playlist ou un nouveau nom.".to_string())));
+                    return;
+                }
+                names[sel as usize].clone()
+            };
+            let identity = state.identity.borrow().clone();
+            let ev_tx2 = ev_tx.clone();
+            let url2 = url.clone();
+            thread::spawn(move || {
+                let r = (|| -> anyhow::Result<String> {
+                    let e = local::entry_from_url(&url2, identity.as_deref())?;
+                    let added = local::add_entry(&name, e, true)?;
+                    Ok(if added { format!("Ajouté à « {name} »") } else { format!("Déjà présent dans « {name} »") })
+                })();
+                let _ = ev_tx2.send_blocking(Event::Local(r.map_err(|e| format!("{e:#}"))));
+            });
+        }
+    });
+    pop
+}
+
 const COVER_SIZE: i32 = 200;
 
 /// Bloc d'infos de l'onglet Lecteur : pochette, titre, artiste, date, tags, lien, « À propos ».
@@ -621,6 +756,8 @@ struct AlbumHeader {
     about_list: gtk::ListBox,
     about_row: adw::ExpanderRow,
     about_text: gtk::Label,
+    /// « + » : ajouter l'album affiché à une playlist locale.
+    add_btn: gtk::Button,
 }
 
 fn info_label(classes: &[&str]) -> gtk::Label {
@@ -655,9 +792,15 @@ fn build_album_header() -> AlbumHeader {
     }
     texts.append(&link);
 
+    let add_btn = gtk::Button::from_icon_name("list-add-symbolic");
+    add_btn.add_css_class("flat");
+    add_btn.set_tooltip_text(Some("Ajouter cet album à une playlist locale"));
+    add_btn.set_valign(gtk::Align::Start);
+    add_btn.set_sensitive(false);
     let top = gtk::Box::new(gtk::Orientation::Horizontal, 16);
     top.append(&frame);
     top.append(&texts);
+    top.append(&add_btn);
 
     let about_text = gtk::Label::builder()
         .xalign(0.0)
@@ -681,7 +824,7 @@ fn build_album_header() -> AlbumHeader {
     root.append(&top);
     root.append(&about_list);
     root.set_visible(false);
-    AlbumHeader { root, cover, title, artist, meta, tags, link, about_list, about_row, about_text }
+    AlbumHeader { root, cover, title, artist, meta, tags, link, about_list, about_row, about_text, add_btn }
 }
 
 fn set_album(h: &AlbumHeader, info: &AlbumInfo, covers: &CoverCache) {
@@ -821,11 +964,13 @@ fn build_ui(app: &adw::Application) {
     let col_view = build_list_page(ListKind::Collection, covers.clone(), { let t = ev_tx.clone(); move || { let _ = t.try_send(Event::ShowLogin); } });
     let wish_view = build_list_page(ListKind::Wishlist, covers.clone(), { let t = ev_tx.clone(); move || { let _ = t.try_send(Event::ShowLogin); } });
     let pl_view = build_playlist_page(covers.clone(), { let t = ev_tx.clone(); move || { let _ = t.try_send(Event::ShowLogin); } });
+    let local_view = Rc::new(build_local_page());
     let view_stack = adw::ViewStack::new();
     view_stack.add_titled_with_icon(&player_page, Some("player"), "Lecteur", "media-playback-start-symbolic");
     view_stack.add_titled_with_icon(&col_view.root, Some("collection"), "Collection", "folder-music-symbolic");
     view_stack.add_titled_with_icon(&wish_view.root, Some("wishlist"), "Souhaits", "starred-symbolic");
     view_stack.add_titled_with_icon(&pl_view.root, Some("playlists"), "Playlists", "media-playlist-symbolic");
+    view_stack.add_titled_with_icon(&local_view.page, Some("local"), "Local", "view-list-symbolic");
     let switcher = adw::ViewSwitcher::builder().stack(&view_stack).policy(adw::ViewSwitcherPolicy::Wide).build();
     let switcher_box = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     switcher_box.set_halign(gtk::Align::Center);
@@ -866,6 +1011,8 @@ fn build_ui(app: &adw::Application) {
     let prev_btn = icon_button("media-skip-backward-symbolic");
     let play_btn = icon_button("media-playback-start-symbolic");
     let next_btn = icon_button("media-skip-forward-symbolic");
+    let add_now_btn = icon_button("list-add-symbolic");
+    add_now_btn.set_tooltip_text(Some("Ajouter le morceau en cours à une playlist locale"));
     let mute_btn = icon_button("audio-volume-high-symbolic");
     let volume = gtk::Scale::with_range(gtk::Orientation::Horizontal, 0.0, 1.0, 0.05);
     volume.set_value(1.0);
@@ -878,6 +1025,7 @@ fn build_ui(app: &adw::Application) {
     controls_row.append(&prev_btn);
     controls_row.append(&play_btn);
     controls_row.append(&next_btn);
+    controls_row.append(&add_now_btn);
     controls_row.append(&mute_btn);
     controls_row.append(&volume);
 
@@ -899,7 +1047,7 @@ fn build_ui(app: &adw::Application) {
     let window = adw::ApplicationWindow::builder()
         .application(app)
         .title("Bandcamp")
-        .default_width(520)
+        .default_width(560)
         .default_height(700)
         .content(&toolbar)
         .build();
@@ -943,6 +1091,118 @@ fn build_ui(app: &adw::Application) {
             });
         })
     };
+    // --- Lecture d'une playlist locale (chaque entrée recharge sa page, en arrière-plan)
+    let play_local: Rc<dyn Fn(String)> = {
+        let (ev_tx, state, load_btn) = (ev_tx.clone(), state.clone(), load_btn.clone());
+        Rc::new(move |name: String| {
+            load_btn.set_sensitive(false);
+            let identity = state.identity.borrow().clone();
+            let ev_tx = ev_tx.clone();
+            thread::spawn(move || {
+                let r = local::load_as_album(&name, identity.as_deref()).map_err(|e| format!("{e:#}"));
+                let _ = ev_tx.send_blocking(Event::Tracks(r));
+            });
+        })
+    };
+
+    // --- Onglet Local : reconstruit depuis le disque à chaque changement
+    let rebuild_local: Rc<dyn Fn()> = {
+        let (lv, covers, ev_tx, play_local) = (local_view.clone(), covers.clone(), ev_tx.clone(), play_local.clone());
+        Rc::new(move || {
+            while let Some(child) = lv.list_box.first_child() {
+                lv.list_box.remove(&child);
+            }
+            let db = match local::load() {
+                Ok(d) => d,
+                Err(e) => {
+                    lv.status.set_label(&format!("Erreur : {e:#}"));
+                    return;
+                }
+            };
+            let total: usize = db.playlists.iter().map(|p| p.entries.len()).sum();
+            lv.status.set_label(&format!(
+                "{} playlist(s) · {} entrée(s) — ~/.config/bcplayer/local_playlists.json",
+                db.playlists.len(),
+                total
+            ));
+            for pl in &db.playlists {
+                let row = adw::ExpanderRow::builder()
+                    .title(&pl.name)
+                    .subtitle(&format!("{} entrée(s)", pl.entries.len()))
+                    .build();
+                let play_btn = gtk::Button::from_icon_name("media-playback-start-symbolic");
+                play_btn.add_css_class("flat");
+                play_btn.set_tooltip_text(Some("Lire cette playlist"));
+                play_btn.connect_clicked({
+                    let (play_local, name) = (play_local.clone(), pl.name.clone());
+                    move |_| play_local(name.clone())
+                });
+                row.add_suffix(&play_btn);
+                let del_btn = gtk::Button::from_icon_name("user-trash-symbolic");
+                del_btn.add_css_class("flat");
+                del_btn.set_tooltip_text(Some("Supprimer cette playlist"));
+                del_btn.connect_clicked({
+                    let (ev_tx, name) = (ev_tx.clone(), pl.name.clone());
+                    move |_| {
+                        let r = local::remove_playlist(&name)
+                            .map(|_| format!("Playlist « {name} » supprimée"))
+                            .map_err(|e| format!("{e:#}"));
+                        let _ = ev_tx.try_send(Event::Local(r));
+                    }
+                });
+                row.add_suffix(&del_btn);
+                for e in &pl.entries {
+                    let erow = adw::ActionRow::builder()
+                        .title(&e.title)
+                        .subtitle(&format!("{} · {}", e.artist, e.kind.label()))
+                        .build();
+                    erow.set_tooltip_text(Some(&e.url));
+                    let img = gtk::Image::from_icon_name(PLACEHOLDER_ICON);
+                    img.set_pixel_size(32);
+                    covers.show(&img, e.art_url.as_deref());
+                    erow.add_prefix(&img);
+                    let rm = gtk::Button::from_icon_name("user-trash-symbolic");
+                    rm.add_css_class("flat");
+                    rm.set_tooltip_text(Some("Retirer de la playlist"));
+                    rm.connect_clicked({
+                        let (ev_tx, name, url) = (ev_tx.clone(), pl.name.clone(), e.url.clone());
+                        move |_| {
+                            let r = local::remove_entry(&name, &url)
+                                .map(|_| format!("Retiré de « {name} »"))
+                                .map_err(|e| format!("{e:#}"));
+                            let _ = ev_tx.try_send(Event::Local(r));
+                        }
+                    });
+                    erow.add_suffix(&rm);
+                    row.add_row(&erow);
+                }
+                lv.list_box.append(&row);
+            }
+        })
+    };
+    rebuild_local();
+
+    // --- Création d'une playlist locale depuis l'onglet Local
+    let create_local: Rc<dyn Fn()> = {
+        let (lv, ev_tx) = (local_view.clone(), ev_tx.clone());
+        Rc::new(move || {
+            let name = lv.new_entry.text().trim().to_string();
+            if name.is_empty() {
+                return;
+            }
+            lv.new_entry.set_text("");
+            let r = local::create(&name)
+                .map(|_| format!("Playlist « {name} » créée"))
+                .map_err(|e| format!("{e:#}"));
+            let _ = ev_tx.try_send(Event::Local(r));
+        })
+    };
+    local_view.create_btn.connect_clicked({
+        let f = create_local.clone();
+        move |_| f()
+    });
+    local_view.new_entry.connect_activate(move |_| create_local());
+
     let submit_entry = {
         let (entry, f) = (entry.clone(), load_url.clone());
         move || {
@@ -1143,10 +1403,43 @@ fn build_ui(app: &adw::Application) {
     let tracks: Rc<RefCell<Vec<Track>>> = Rc::new(RefCell::new(vec![]));
     let rows: Rc<RefCell<Vec<(adw::ActionRow, gtk::Label)>>> = Rc::new(RefCell::new(vec![]));
     let cur_pos = Rc::new(Cell::new(0.0_f64));
+    let now_idx = Rc::new(Cell::new(0_usize));
     let album_art: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
     // URL de la page dont l'en-tête affiche actuellement les infos (album ou playlist).
     let header_url = Rc::new(RefCell::new(String::new()));
     let playing = Rc::new(Cell::new(false));
+    // Page album/morceau actuellement chargée (vide si playlist) : cible du « + » de l'en-tête.
+    let current_page_url = Rc::new(RefCell::new(String::new()));
+
+    // --- « + » barre du bas : ajoute le morceau en cours (sa page /track/… si connue,
+    // sinon l'album du morceau) à une playlist locale.
+    add_now_btn.connect_clicked({
+        let (tracks, now_idx, current_page_url, state, ev_tx) =
+            (tracks.clone(), now_idx.clone(), current_page_url.clone(), state.clone(), ev_tx.clone());
+        move |b| {
+            let t = tracks.borrow().get(now_idx.get()).cloned();
+            let cp = current_page_url.borrow().clone();
+            let url = t
+                .as_ref()
+                .and_then(|t| t.url.clone().filter(|u| u.starts_with("https://")))
+                .or_else(|| t.as_ref().and_then(|t| t.album_url.clone().filter(|u| u.starts_with("https://"))))
+                .or_else(|| (!cp.is_empty()).then_some(cp))
+                .filter(|u| local::page_kind(u).is_some());
+            if let Some(url) = url {
+                add_local_popover(b, url, ev_tx.clone(), state.clone()).popup();
+            }
+        }
+    });
+    // --- « + » de l'en-tête : ajoute l'album affiché à une playlist locale.
+    album_header.add_btn.connect_clicked({
+        let (current_page_url, state, ev_tx) = (current_page_url.clone(), state.clone(), ev_tx.clone());
+        move |b| {
+            let url = current_page_url.borrow().clone();
+            if local::page_kind(&url).is_some() {
+                add_local_popover(b, url, ev_tx.clone(), state.clone()).popup();
+            }
+        }
+    });
 
     let window_ev = window.clone();
     let ev_tx_loop = ev_tx.clone();
@@ -1207,6 +1500,9 @@ fn build_ui(app: &adw::Application) {
                     let Album { info, tracks: new_tracks } = album;
                     set_album(&album_header, &info, &covers);
                     *header_url.borrow_mut() = info.url.clone();
+                    // Page album/morceau chargée (vide si playlist) : active le « + » de l'en-tête.
+                    *current_page_url.borrow_mut() = local::page_kind(&info.url).map(|_| info.url.clone()).unwrap_or_default();
+                    album_header.add_btn.set_sensitive(!current_page_url.borrow().is_empty());
                     covers.show(&now_cover, info.art_url.as_deref());
                     *album_art.borrow_mut() = info.art_url.clone();
                     load_btn.set_sensitive(true);
@@ -1258,6 +1554,7 @@ fn build_ui(app: &adw::Application) {
                     toasts.add_toast(adw::Toast::new(&msg));
                 }
                 Event::Now(idx) => {
+                    now_idx.set(idx);
                     let tr = tracks.borrow();
                     for (j, (_, num)) in rows.borrow().iter().enumerate() {
                         if let Some(t) = tr.get(j) {
@@ -1456,6 +1753,14 @@ fn build_ui(app: &adw::Application) {
                     pl_view.syncing.set(false);
                     pl_view.refresh_btn.set_sensitive(true);
                     update_playlist_status(&pl_view);
+                }
+                Event::Local(result) => {
+                    rebuild_local();
+                    let msg = match result {
+                        Ok(m) => m,
+                        Err(m) => format!("Erreur : {m}"),
+                    };
+                    toasts.add_toast(adw::Toast::new(&msg));
                 }
                 Event::Cover(url, bytes) => covers.arrived(url, bytes),
             }

@@ -128,6 +128,7 @@ pub fn parse_playlist_page(html: &str, page_url: &str) -> Result<Playlist> {
             duration_secs: t.get("duration").and_then(Value::as_f64).unwrap_or(0.0),
             stream_url,
             quality: "mp3-128".to_string(),
+            url: text(t, "url").filter(|u| u.starts_with("https://")),
             art_url: t.get("artId").and_then(art_url_from_id),
             album_url,
         });

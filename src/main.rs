@@ -1,4 +1,4 @@
-use bcplayer::{account::{Account, ListKind}, bandcamp, infocache, player, playlists, secrets};
+use bcplayer::{account::{Account, ListKind}, bandcamp, infocache, local, player, playlists, secrets};
 use anyhow::{bail, Result};
 use player::Player;
 use std::io::{BufRead, IsTerminal};
@@ -86,6 +86,82 @@ fn playlists_cmd(count: u32) -> Result<()> {
     Ok(())
 }
 
+/// Playlists locales : `bcplayer local [list|new|add|rm|del|play] …`.
+fn local_cmd(args: &[String]) -> Result<()> {
+    let identity = secrets::load();
+    let Some(action) = args.first().map(String::as_str) else {
+        return local_list();
+    };
+    match action {
+        "list" | "ls" => local_list(),
+        "new" => {
+            let Some(name) = args.get(1) else { bail!("usage : bcplayer local new <nom>") };
+            local::create(name)?;
+            println!("Playlist locale « {name} » créée.");
+            Ok(())
+        }
+        "add" => {
+            let (Some(name), Some(url)) = (args.get(1), args.get(2)) else {
+                bail!("usage : bcplayer local add <nom> <url d'album ou de morceau>")
+            };
+            println!("Lecture de {url} …");
+            let entry = local::entry_from_url(url, identity.as_deref())?;
+            // La playlist est créée si elle n'existe pas encore.
+            let added = local::add_entry(name, entry.clone(), true)?;
+            println!(
+                "{} « {} » — {} ({}) ajouté à « {name} »{}",
+                if entry.kind == local::EntryKind::Track { "Morceau" } else { "Album" },
+                entry.title,
+                entry.artist,
+                entry.url,
+                if added { "" } else { " (déjà présent)" }
+            );
+            Ok(())
+        }
+        "rm" => {
+            let (Some(name), Some(sel)) = (args.get(1), args.get(2)) else {
+                bail!("usage : bcplayer local rm <nom> <url ou n°>")
+            };
+            if local::remove_entry(name, sel)? {
+                println!("Entrée retirée de « {name} ».");
+            } else {
+                println!("Aucune entrée correspondante dans « {name} ».");
+            }
+            Ok(())
+        }
+        "del" => {
+            let Some(name) = args.get(1) else { bail!("usage : bcplayer local del <nom>") };
+            if local::remove_playlist(name)? {
+                println!("Playlist « {name} » supprimée.");
+            } else {
+                println!("Playlist « {name} » introuvable.");
+            }
+            Ok(())
+        }
+        "play" => {
+            let Some(name) = args.get(1) else { bail!("usage : bcplayer local play <nom>") };
+            let album = local::load_as_album(name, identity.as_deref())?;
+            run_player(album)
+        }
+        other => bail!("action inconnue « {other} » : list | new | add | rm | del | play"),
+    }
+}
+
+fn local_list() -> Result<()> {
+    let db = local::load()?;
+    if db.playlists.is_empty() {
+        println!("(aucune playlist locale — `bcplayer local add <nom> <url>` pour en créer une)");
+        return Ok(());
+    }
+    for pl in &db.playlists {
+        println!("== {} == ({} entrée(s))", pl.name, pl.entries.len());
+        for (i, e) in pl.entries.iter().enumerate() {
+            println!("  {:>2}. [{}] {} — {}\n       {}", i + 1, e.kind.label(), e.title, e.artist, e.url);
+        }
+    }
+    Ok(())
+}
+
 fn run_player(album: bandcamp::Album) -> Result<()> {
     let tracks = album.tracks;
     println!("« {} » — {}", album.info.title, album.info.artist);
@@ -169,6 +245,12 @@ const USAGE: &str = "usage :
   bcplayer account [--debug] [--count N] afficher le compte, la collection et les souhaits
   bcplayer playlists [--count N]          lister les playlists (privées + publiques) du compte connecté
   bcplayer playlist <url>                 lire une playlist
+  bcplayer local                          lister les playlists locales
+  bcplayer local new <nom>                créer une playlist locale
+  bcplayer local add <nom> <url>          ajouter un morceau (/track/…) ou un album (/album/…) — playlist créée si absente
+  bcplayer local rm <nom> <url|n°>       retirer une entrée d'une playlist locale
+  bcplayer local del <nom>                supprimer une playlist locale
+  bcplayer local play <nom>               lire une playlist locale
   bcplayer logout                        supprimer le cookie enregistré
   bcplayer info <url>                    infos détectées sur une page (diagnostic)";
 
@@ -298,6 +380,7 @@ fn main() -> Result<()> {
             let Some(url) = args.get(1) else { bail!("usage : bcplayer playlist <url>") };
             play_playlist(url.to_string())
         }
+        Some("local") => local_cmd(&args[1..]),
         Some(url) => play(url.to_string()),
     }
 }
