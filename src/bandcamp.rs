@@ -4,11 +4,33 @@
 //! `data-tralbum` d'une balise <script>, au format JSON.
 
 use anyhow::{anyhow, bail, Context, Result};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::io::Read;
+use std::sync::OnceLock;
+use std::time::Duration;
 
 const USER_AGENT: &str = "Mozilla/5.0 (X11; Linux x86_64; rv:128.0) Gecko/20100101 Firefox/128.0";
+
+static AGENT: OnceLock<ureq::Agent> = OnceLock::new();
+static AGENT_NOREDIR: OnceLock<ureq::Agent> = OnceLock::new();
+static AGENT_STREAM: OnceLock<ureq::Agent> = OnceLock::new();
+
+/// Agent HTTP partagé pour les pages et l'API : pool de connexions réutilisées + timeout 30 s
+/// (sans timeout, une requête peut bloquer indéfiniment).
+pub fn agent() -> &'static ureq::Agent {
+    AGENT.get_or_init(|| ureq::AgentBuilder::new().timeout(Duration::from_secs(30)).build())
+}
+
+/// Agent sans redirection : elles sont suivies à la main pour garder le contrôle du cookie.
+fn agent_noredir() -> &'static ureq::Agent {
+    AGENT_NOREDIR.get_or_init(|| ureq::AgentBuilder::new().redirects(0).timeout(Duration::from_secs(30)).build())
+}
+
+/// Agent pour les flux audio (gros transferts) : timeout large.
+fn agent_stream() -> &'static ureq::Agent {
+    AGENT_STREAM.get_or_init(|| ureq::AgentBuilder::new().timeout(Duration::from_secs(180)).build())
+}
 
 #[derive(Debug, Clone)]
 pub struct Track {
@@ -101,7 +123,7 @@ fn join_location(current: &str, loc: &str) -> String {
 }
 
 pub fn fetch_page(url: &str, identity: Option<&str>) -> Result<String> {
-    let agent = ureq::AgentBuilder::new().redirects(0).build();
+    let agent = agent_noredir();
     let mut current = url.to_string();
     for _ in 0..6 {
         let mut req = agent.get(&current).set("User-Agent", USER_AGENT);
@@ -124,7 +146,8 @@ pub fn fetch_page(url: &str, identity: Option<&str>) -> Result<String> {
 /// Télécharge un flux audio en mémoire (mp3 128k : quelques Mo).
 pub fn download(url: &str) -> Result<Vec<u8>> {
     let mut buf = Vec::new();
-    ureq::get(url)
+    agent_stream()
+        .get(url)
         .set("User-Agent", USER_AGENT)
         .call()
         .with_context(|| "téléchargement du flux échoué")?
@@ -157,7 +180,7 @@ pub fn extract_attr_after(html: &str, anchor: &str, name: &str) -> Option<String
 }
 
 /// Date de sortie.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Release {
     pub day: u32,
     pub month: u32,
@@ -197,7 +220,7 @@ pub fn parse_release(s: &str) -> Option<Release> {
 }
 
 /// Infos d'album pour l'affichage. Tout est facultatif : une page peut en omettre une partie.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct AlbumInfo {
     pub url: String,
     pub title: String,
@@ -333,8 +356,19 @@ pub fn parse_tracks(html: &str) -> Result<Vec<Track>> {
     parse_album(html, "").map(|a| a.tracks)
 }
 
-/// Analyse une page d'album ou de morceau : infos + pistes écoutables.
-pub fn parse_album(html: &str, page_url: &str) -> Result<Album> {
+/// Infos d'album seules (sans exiger de piste écoutable) — utile en lecture de playlist,
+/// où l'album d'une piste peut n'être pas écoutable en streaming.
+pub fn parse_album_info(html: &str, page_url: &str) -> Result<AlbumInfo> {
+    Ok(parse_album_parts(html, page_url)?.0)
+}
+
+/// Infos d'album d'une page distante (avec le cookie si fourni).
+pub fn fetch_album_info_auth(url: &str, identity: Option<&str>) -> Result<AlbumInfo> {
+    let html = fetch_page(url, identity)?;
+    parse_album_info(&html, url)
+}
+
+fn parse_album_parts(html: &str, page_url: &str) -> Result<(AlbumInfo, Vec<Track>)> {
     let raw = extract_attr(html, "data-tralbum")
         .ok_or_else(|| anyhow!("données data-tralbum introuvables (page non Bandcamp ou format changé ?)"))?;
 
@@ -399,6 +433,12 @@ pub fn parse_album(html: &str, page_url: &str) -> Result<Album> {
         })
         .collect();
 
+    Ok((info, tracks))
+}
+
+/// Analyse une page d'album ou de morceau : infos + pistes écoutables.
+pub fn parse_album(html: &str, page_url: &str) -> Result<Album> {
+    let (info, tracks) = parse_album_parts(html, page_url)?;
     if tracks.is_empty() {
         return Err(anyhow!("aucune piste écoutable trouvée sur cette page"));
     }

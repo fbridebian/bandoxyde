@@ -11,7 +11,7 @@ use bcplayer::bandcamp::{self, Album, AlbumInfo, Track};
 use bcplayer::player::Player;
 use bcplayer::library::{self, Msg};
 use bcplayer::playlists::{PlaylistPage, PlaylistSummary};
-use bcplayer::{covers, secrets};
+use bcplayer::{covers, infocache, secrets};
 use gtk::glib;
 use mpris_server::{Metadata, PlaybackStatus, Player as MprisPlayer, Time, TrackId};
 use std::cell::{Cell, RefCell};
@@ -137,6 +137,7 @@ fn audio_thread(cmd_rx: mpsc::Receiver<Cmd>, ev_tx: async_channel::Sender<Event>
                         }
                     }
                 } else if player.has_sink() && !player.is_paused() {
+                    player.prefetch_next(); // relance si le pré-chargement a échoué
                     send(Event::Position(player.position()));
                 }
             }
@@ -183,7 +184,7 @@ struct State {
 
 const PLACEHOLDER_ICON: &str = "audio-x-generic-symbolic";
 /// Textures de pochettes gardées en mémoire (les autres restent sur disque).
-const MAX_TEXTURES: usize = 150;
+const MAX_TEXTURES: usize = 60; // ~30 Mo de textures au pire (150 ≈ 73 Mo)
 
 /// Pochettes : téléchargées en arrière-plan, décodées à la demande, mémoire plafonnée.
 /// Les lignes du `ListView` sont recyclées : on identifie la pochette attendue par l'URL
@@ -806,8 +807,8 @@ fn build_ui(app: &adw::Application) {
     for _ in 0..3 {
         let (rx, ev_tx) = (cover_rx.clone(), ev_tx.clone());
         thread::spawn(move || loop {
-            let job = rx.lock().unwrap().recv();
-            let Ok(url) = job else { break };
+            let Ok(guard) = rx.lock() else { break };
+            let Ok(url) = guard.recv() else { break };
             if let Ok(bytes) = covers::fetch(&url) {
                 let _ = ev_tx.send_blocking(Event::Cover(url, bytes));
             }
@@ -1235,6 +1236,21 @@ fn build_ui(app: &adw::Application) {
                         rows.borrow_mut().push((row, num));
                     }
                     *tracks.borrow_mut() = new_tracks.clone();
+                    // Pré-chargement des infos d'album des premières pistes distinctes (lecture de playlist).
+                    {
+                        let identity = state.identity.borrow().clone();
+                        let mut seen: HashSet<String> = HashSet::new();
+                        for t in &new_tracks {
+                            if let Some(au) = &t.album_url {
+                                if seen.insert(au.clone()) {
+                                    infocache::prefetch(au, identity.as_deref());
+                                }
+                                if seen.len() >= 3 {
+                                    break;
+                                }
+                            }
+                        }
+                    }
                     let _ = tx.send(Cmd::Load(new_tracks));
                 }
                 Event::Tracks(Err(msg)) => {
@@ -1266,11 +1282,17 @@ fn build_ui(app: &adw::Application) {
                                 let identity = state.identity.borrow().clone();
                                 let ev_tx = ev_tx_loop.clone();
                                 thread::spawn(move || {
-                                    let r = bandcamp::fetch_album_auth(&au, identity.as_deref())
-                                        .map(|a| a.info)
+                                    // Cache disque : instantané si déjà vu, sinon réseau + mise en cache.
+                                    let r = infocache::album_info(&au, identity.as_deref())
                                         .map_err(|e| format!("{e:#}"));
                                     let _ = ev_tx.send_blocking(Event::AlbumInfo { url: au, result: r });
                                 });
+                            }
+                        }
+                        // Pré-chargement des infos de l'album de la piste suivante (cache disque).
+                        if let Some(nt) = tr.get(idx + 1) {
+                            if let Some(nau) = nt.album_url.clone() {
+                                infocache::prefetch(&nau, state.identity.borrow().as_deref());
                             }
                         }
                         progress.set_range(0.0, t.duration_secs.max(1.0));

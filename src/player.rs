@@ -6,7 +6,7 @@ use anyhow::{Context, Result};
 use rodio::cpal::traits::{DeviceTrait, HostTrait};
 use rodio::{cpal, Decoder, OutputStream, OutputStreamHandle, Sink, Source};
 use std::io::Cursor;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 pub struct Player {
@@ -22,6 +22,8 @@ pub struct Player {
     volume: f32,
     /// Données de la piste en cours, gardées pour pouvoir se déplacer sans retélécharger.
     bytes: Option<Arc<[u8]>>,
+    /// Piste suivante pré-téléchargée (index, octets) : évite le blanc entre deux pistes.
+    prefetched: Arc<Mutex<Option<(usize, Arc<[u8]>)>>>,
     /// Position de départ du sink actuel (non nulle après un déplacement).
     base: Duration,
 }
@@ -33,7 +35,7 @@ impl Player {
             .context("aucune sortie audio disponible")?;
         let stream_rate = device.default_output_config().context("configuration audio illisible")?.sample_rate().0;
         let (_stream, handle) = OutputStream::try_from_device(&device).context("ouverture de la sortie audio impossible")?;
-        Ok(Self { _stream, handle, device, stream_rate, sink: None, queue, current: 0, volume: 1.0, bytes: None, base: Duration::ZERO })
+        Ok(Self { _stream, handle, device, stream_rate, sink: None, queue, current: 0, volume: 1.0, bytes: None, prefetched: Arc::new(Mutex::new(None)), base: Duration::ZERO })
     }
 
     /// Remplace la file (sans lancer la lecture).
@@ -80,10 +82,32 @@ impl Player {
         if let Some(old) = self.sink.take() {
             old.stop();
         }
-        let bytes: Arc<[u8]> = bandcamp::download(&track.stream_url)?.into();
+        // Octets déjà pré-téléchargés (piste suivante) : démarrage immédiat.
+        let bytes: Arc<[u8]> = match self.prefetched.lock().unwrap().take() {
+            Some((i, b)) if i == index => b,
+            _ => bandcamp::download(&track.stream_url)?.into(),
+        };
         self.bytes = Some(bytes);
         self.current = index;
-        self.start_at(Duration::ZERO, false)
+        let r = self.start_at(Duration::ZERO, false);
+        self.prefetch_next();
+        r
+    }
+
+    /// Pré-télécharge la piste suivante en arrière-plan (évite le blanc entre deux pistes).
+    pub fn prefetch_next(&self) {
+        let expected = self.current + 1;
+        let Some(next) = self.queue.get(expected) else { return };
+        if self.prefetched.lock().unwrap().as_ref().is_some_and(|(i, _)| *i == expected) {
+            return;
+        }
+        let url = next.stream_url.clone();
+        let pf = self.prefetched.clone();
+        std::thread::spawn(move || {
+            if let Ok(bytes) = bandcamp::download(&url) {
+                *pf.lock().unwrap() = Some((expected, bytes.into()));
+            }
+        });
     }
 
     /// (Re)lance la piste en cours à `start`, éventuellement en pause.

@@ -98,7 +98,7 @@ impl Account {
     }
 
     pub(crate) fn request(&self, method: &str, url: &str, body: Option<String>) -> Result<String> {
-        let req = ureq::request(method, url)
+        let req = crate::bandcamp::agent().request(method, url)
             .set("User-Agent", USER_AGENT)
             .set("Accept", "application/json")
             .set("Cookie", &format!("identity={}", self.identity));

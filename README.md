@@ -48,7 +48,7 @@ Test MPRIS : `playerctl -p io.github.bcplayer status` · `playerctl -p io.github
     quand on achète), ou à la demande avec le bouton ↻.
   - Recherche sur **toute** la liste, sans tenir compte des accents ni de la casse, mots dans n'importe quel ordre.
   - Liste virtualisée : seules les lignes visibles sont construites ; les pochettes ne se téléchargent que pour elles
-    (cache disque `~/.cache/bcplayer/covers`, 150 en mémoire au maximum).
+    (cache disque `~/.cache/bcplayer/covers`, 60 textures en mémoire au maximum, ~30 Mo au pire).
   - Un clic charge l'album dans le lecteur.
   - La déconnexion supprime aussi les listes en cache.
 - Le cookie n'est envoyé qu'aux domaines bandcamp.com (jamais aux domaines personnels d'artistes, redirections comprises).
@@ -71,6 +71,11 @@ Dépendance supplémentaire : libdbus (paquet `dbus` sur Arch, déjà présent).
 `BCPLAYER_DEBUG=1 ./target/release/bcplayer-gtk` affiche sur stderr la fréquence de chaque piste et celle de la sortie.
 Pendant la lecture, `pw-top` (PipeWire) montre la fréquence réellement utilisée par le flux.
 
+## Performances et robustesse
+- Agents HTTP partagés (pool de connexions réutilisées) avec timeout de 30 s (180 s pour les flux audio) : une requête ne peut plus bloquer indéfiniment.
+- Infos d'album mises en cache sur disque (`~/.cache/bcplayer/albums/`, fraîcheur 7 jours, entrées périmées rafraîchies en arrière-plan) : en lecture de playlist, l'en-tête reprend les infos de l'album de la piste **instantanément** dès la deuxième lecture.
+- La piste suivante est pré-téléchargée en arrière-plan (moins de blanc entre deux pistes) ; les infos d'album des pistes à venir sont pré-chargées dans le même cache.
+
 ## Architecture
 - `src/bandcamp.rs` : téléchargement + extraction de `data-tralbum` (testé : `cargo test`)
 - `src/playlists.rs` : liste (`api/fan_collection/1/playlists`, cookie requis pour les privées) + détail
@@ -80,6 +85,6 @@ Pendant la lecture, `pw-top` (PipeWire) montre la fréquence réellement utilis�
 - `src/bin/bcplayer-gtk.rs` : interface GTK4/libadwaita (thread audio + canaux Cmd/Event)
 
 ## Suite prévue
-3. Cache hors-ligne connecté, playlists locales (création/édition)
+3. Cache hors-ligne connecté
 
 Note : le Cargo.lock fige quelques dépendances pour compiler avec Cargo 1.75 ; avec un Rust récent, tu peux le supprimer.

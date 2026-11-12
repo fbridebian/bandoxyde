@@ -44,7 +44,9 @@ pub fn save(identity: &str) -> Result<Stored> {
         return Ok(Stored::Keyring);
     }
     let path = file_path()?;
-    fs::create_dir_all(path.parent().unwrap())?;
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
     let mut f = fs::OpenOptions::new()
         .write(true)
         .create(true)

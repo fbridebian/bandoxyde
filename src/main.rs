@@ -1,4 +1,4 @@
-use bcplayer::{account::{Account, ListKind}, bandcamp, player, playlists, secrets};
+use bcplayer::{account::{Account, ListKind}, bandcamp, infocache, player, playlists, secrets};
 use anyhow::{bail, Result};
 use player::Player;
 use std::io::{BufRead, IsTerminal};
@@ -45,8 +45,7 @@ fn play_playlist(url: String) -> Result<()> {
     println!("« {} » — {} ({} piste(s) écoutable(s))", pl.title, pl.curator, pl.tracks.len());
     // Infos de l'album de la première piste (comme en lecture d'album direct).
     if let Some(au) = pl.tracks.first().and_then(|t| t.album_url.clone()) {
-        if let Ok(album) = bandcamp::fetch_album_auth(&au, identity.as_deref()) {
-            let i = &album.info;
+        if let Ok(i) = infocache::album_info(&au, identity.as_deref()) {
             let meta = i.meta_line();
             if !meta.is_empty() {
                 println!("Album : {} — {} ({meta})", i.title, i.artist);
@@ -147,6 +146,7 @@ fn run_player(album: bandcamp::Album) -> Result<()> {
                 },
             },
             Err(mpsc::RecvTimeoutError::Timeout) => {
+                player.prefetch_next(); // relance si le pré-chargement a échoué
                 // Passage automatique à la piste suivante.
                 if player.finished() {
                     if player.next()? {
@@ -167,8 +167,6 @@ const USAGE: &str = "usage :
   bcplayer <url d'album ou de morceau>   lire un album
   bcplayer login [--force]               enregistrer le cookie « identity » (trousseau du système)
   bcplayer account [--debug] [--count N] afficher le compte, la collection et les souhaits
-  bcplayer playlists [--count N]          lister les playlists (privées + publiques) du compte connecté
-  bcplayer playlist <url>                 lire une playlist
   bcplayer playlists [--count N]          lister les playlists (privées + publiques) du compte connecté
   bcplayer playlist <url>                 lire une playlist
   bcplayer logout                        supprimer le cookie enregistré
