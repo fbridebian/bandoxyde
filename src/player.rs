@@ -2,7 +2,7 @@
 //! la future UI GTK (et MPRIS) pourra l'utiliser telle quelle.
 
 use crate::bandcamp::{self, Track};
-use anyhow::{Context, Result};
+use anyhow::{anyhow, Context, Result};
 use rodio::cpal::traits::{DeviceTrait, HostTrait};
 use rodio::{cpal, Decoder, OutputStream, OutputStreamHandle, Sink, Source};
 use std::io::Cursor;
@@ -24,6 +24,8 @@ pub struct Player {
     bytes: Option<Arc<[u8]>>,
     /// Piste suivante pré-téléchargée (index, octets) : évite le blanc entre deux pistes.
     prefetched: Arc<Mutex<Option<(usize, Arc<[u8]>)>>>,
+    /// Titres des pistes sautées par `next_skipping_errors` (flux illisible), vidés par `drain_skipped`.
+    skipped: Vec<String>,
     /// Position de départ du sink actuel (non nulle après un déplacement).
     base: Duration,
 }
@@ -35,7 +37,7 @@ impl Player {
             .context("aucune sortie audio disponible")?;
         let stream_rate = device.default_output_config().context("configuration audio illisible")?.sample_rate().0;
         let (_stream, handle) = OutputStream::try_from_device(&device).context("ouverture de la sortie audio impossible")?;
-        Ok(Self { _stream, handle, device, stream_rate, sink: None, queue, current: 0, volume: 1.0, bytes: None, prefetched: Arc::new(Mutex::new(None)), base: Duration::ZERO })
+        Ok(Self { _stream, handle, device, stream_rate, sink: None, queue, current: 0, volume: 1.0, bytes: None, prefetched: Arc::new(Mutex::new(None)), skipped: Vec::new(), base: Duration::ZERO })
     }
 
     /// Remplace la file (sans lancer la lecture).
@@ -79,17 +81,16 @@ impl Player {
     /// Joue la piste `index` de la file.
     pub fn play_index(&mut self, index: usize) -> Result<()> {
         let track = self.queue.get(index).context("index hors file")?.clone();
-        if let Some(old) = self.sink.take() {
-            old.stop();
-        }
         // Octets déjà pré-téléchargés (piste suivante) : démarrage immédiat.
-        let bytes: Arc<[u8]> = match self.prefetched.lock().unwrap().take() {
+        // Le téléchargement a lieu AVANT d'arrêter l'ancien morceau : si l'URL a expiré,
+        // la lecture en cours continue au lieu de s'interrompre en silence.
+        let bytes: Arc<[u8]> = match self.prefetched.lock().ok().and_then(|mut p| p.take()) {
             Some((i, b)) if i == index => b,
             _ => bandcamp::download(&track.stream_url)?.into(),
         };
         self.bytes = Some(bytes);
         self.current = index;
-        let r = self.start_at(Duration::ZERO, false);
+        let r = self.start_at(Duration::ZERO, false); // remplace (et stoppe) l'ancien sink
         self.prefetch_next();
         r
     }
@@ -98,14 +99,18 @@ impl Player {
     pub fn prefetch_next(&self) {
         let expected = self.current + 1;
         let Some(next) = self.queue.get(expected) else { return };
-        if self.prefetched.lock().unwrap().as_ref().is_some_and(|(i, _)| *i == expected) {
-            return;
+        if let Ok(p) = self.prefetched.lock() {
+            if p.as_ref().is_some_and(|(i, _)| *i == expected) {
+                return;
+            }
         }
         let url = next.stream_url.clone();
         let pf = self.prefetched.clone();
         std::thread::spawn(move || {
             if let Ok(bytes) = bandcamp::download(&url) {
-                *pf.lock().unwrap() = Some((expected, bytes.into()));
+                if let Ok(mut p) = pf.lock() {
+                    *p = Some((expected, bytes.into()));
+                }
             }
         });
     }
@@ -190,6 +195,33 @@ impl Player {
         } else {
             Ok(false)
         }
+    }
+
+    /// Avance à la piste suivante en sautant celles dont le flux est illisible
+    /// (URL signée expirée…), borné à la taille de la file. `Ok(false)` = fin de file ;
+    /// les titres sautés sont ensuite lisibles via `drain_skipped`.
+    pub fn next_skipping_errors(&mut self) -> Result<bool> {
+        self.skipped.clear();
+        let mut i = self.current + 1;
+        while i < self.queue.len() {
+            match self.play_index(i) {
+                Ok(()) => return Ok(true),
+                Err(e) => {
+                    self.skipped.push(format!("{} ({e:#})", self.queue[i].title));
+                    i += 1;
+                }
+            }
+        }
+        if self.skipped.is_empty() {
+            Ok(false)
+        } else {
+            Err(anyhow!("pistes illisibles : {}", self.skipped.join(" ; ")))
+        }
+    }
+
+    /// Vide la liste des pistes sautées par `next_skipping_errors`.
+    pub fn drain_skipped(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.skipped)
     }
 
     pub fn previous(&mut self) -> Result<()> {

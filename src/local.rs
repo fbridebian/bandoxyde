@@ -7,7 +7,7 @@
 //! entrée est résolue en pistes en rechargeant sa page, comme un album direct.
 
 use crate::bandcamp::{self, Album, AlbumInfo, Track};
-use anyhow::{bail, Context, Result};
+use anyhow::{anyhow, bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -158,7 +158,9 @@ fn add_entry_in(base: &Path, name: &str, entry: LocalEntry, create_if_missing: b
         }
         db.playlists.push(LocalPlaylist { name: name.clone(), entries: vec![], created_at: now() });
     }
-    let pl = db.playlists.iter_mut().find(|p| p.name == name).expect("présente au-dessus");
+    let Some(pl) = db.playlists.iter_mut().find(|p| p.name == name) else {
+        bail!("playlist « {name} » introuvable"); // créée juste au-dessus si absente
+    };
     if pl.entries.iter().any(|e| e.url == entry.url) {
         return Ok(false); // pas de doublon
     }
@@ -298,27 +300,55 @@ fn assemble(pl: &LocalPlaylist, resolved: &[(&LocalEntry, Result<Album>)]) -> Re
     Ok(Album { info, tracks })
 }
 
+/// Recharge la page d'une entrée et estampille ses pistes de l'album d'origine.
+fn fetch_entry(e: &LocalEntry, identity: Option<&str>) -> Result<Album> {
+    bandcamp::fetch_album_auth(&e.url, identity).map(|mut a| {
+        let au = e.album_url.clone().unwrap_or_else(|| e.url.clone());
+        for t in &mut a.tracks {
+            if t.album_url.is_none() {
+                t.album_url = Some(au.clone());
+            }
+        }
+        a
+    })
+}
+
+fn load_as_album_in(base: &Path, name: &str, identity: Option<&str>) -> Result<Album> {
+    let pl = get_in(base, name)?;
+    let entries = pl.entries.clone();
+    let id = identity.map(str::to_string);
+    // Pages rechargées en parallèle borné (4 threads ; l'agent HTTP partagé est thread-safe).
+    let n_threads = 4.min(entries.len().max(1));
+    let chunk = entries.len().div_ceil(n_threads).max(1);
+    let mut results: Vec<Result<Album>> = entries.iter().map(|_| Err(anyhow!("entrée non traitée"))).collect();
+    std::thread::scope(|s| {
+        let mut handles = Vec::new();
+        for (ci, part) in entries.chunks(chunk).enumerate() {
+            let id = id.clone();
+            let base_i = ci * chunk;
+            handles.push(s.spawn(move || {
+                part.iter()
+                    .enumerate()
+                    .map(|(j, e)| (base_i + j, fetch_entry(e, id.as_deref())))
+                    .collect::<Vec<_>>()
+            }));
+        }
+        for h in handles {
+            if let Ok(v) = h.join() {
+                for (i, r) in v {
+                    results[i] = r;
+                }
+            }
+        }
+    });
+    let resolved: Vec<(&LocalEntry, Result<Album>)> = pl.entries.iter().zip(results).collect();
+    assemble(&pl, &resolved)
+}
+
 /// Résout une playlist locale en pistes jouables : chaque entrée recharge sa page
 /// (les URL de flux signées expireraient sinon), avec le cookie si fourni.
 pub fn load_as_album(name: &str, identity: Option<&str>) -> Result<Album> {
-    let pl = get(name)?;
-    let resolved: Vec<(&LocalEntry, Result<Album>)> = pl
-        .entries
-        .iter()
-        .map(|e| {
-            let r = bandcamp::fetch_album_auth(&e.url, identity).map(|mut a| {
-                let au = e.album_url.clone().unwrap_or_else(|| e.url.clone());
-                for t in &mut a.tracks {
-                    if t.album_url.is_none() {
-                        t.album_url = Some(au.clone());
-                    }
-                }
-                a
-            });
-            (e, r)
-        })
-        .collect();
-    assemble(&pl, &resolved)
+    load_as_album_in(&config_base()?, name, identity)
 }
 
 #[cfg(test)]
@@ -473,6 +503,24 @@ mod tests {
         assert!(assemble(&pl, &bad).is_err());
         let empty = LocalPlaylist { name: "v".into(), entries: vec![], created_at: 0 };
         assert!(assemble(&empty, &[]).is_err());
+    }
+
+    #[test]
+    fn live_load_local_playlist() {
+        // Lancé seulement avec BCPLAYER_LIVE=1 : résolution parallèle d'une playlist locale.
+        if std::env::var_os("BCPLAYER_LIVE").is_none() {
+            return;
+        }
+        let base = temp_base();
+        create_in(&base, "mix").unwrap();
+        add_entry_in(&base, "mix", entry_from_url("https://noah390.bandcamp.com/track/lacunae", None).unwrap(), true).unwrap();
+        add_entry_in(&base, "mix", entry_from_url("https://noah390.bandcamp.com/album/lacunae", None).unwrap(), true).unwrap();
+        let a = load_as_album_in(&base, "mix", None).unwrap();
+        assert!(a.tracks.len() >= 2);
+        assert_eq!(a.info.title, "mix");
+        assert!(a.tracks.iter().all(|t| t.album_url.is_some()));
+        assert!(a.tracks.iter().all(|t| t.stream_url.starts_with("https://")));
+        let _ = fs::remove_dir_all(&base);
     }
 
     #[test]

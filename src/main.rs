@@ -193,13 +193,16 @@ fn run_player(album: bandcamp::Album) -> Result<()> {
                     let paused = player.toggle_pause();
                     println!("{}", if paused { "⏸ pause" } else { "▶ lecture" });
                 }
-                "n" => {
-                    if player.next()? {
+                "n" => match player.next_skipping_errors() {
+                    Ok(true) => {
+                        for s in player.drain_skipped() {
+                            println!("Piste sautée (flux illisible) : {s}");
+                        }
                         announce(&player);
-                    } else {
-                        println!("Dernière piste.");
                     }
-                }
+                    Ok(false) => println!("Dernière piste."),
+                    Err(e) => println!("{e:#}"),
+                },
                 "b" => {
                     player.previous()?;
                     announce(&player);
@@ -223,13 +226,23 @@ fn run_player(album: bandcamp::Album) -> Result<()> {
             },
             Err(mpsc::RecvTimeoutError::Timeout) => {
                 player.prefetch_next(); // relance si le pré-chargement a échoué
-                // Passage automatique à la piste suivante.
+                // Passage automatique à la piste suivante (en sautant les flux illisibles).
                 if player.finished() {
-                    if player.next()? {
-                        announce(&player);
-                    } else {
-                        println!("Fin de l'album.");
-                        break;
+                    match player.next_skipping_errors() {
+                        Ok(true) => {
+                            for s in player.drain_skipped() {
+                                println!("Piste sautée (flux illisible) : {s}");
+                            }
+                            announce(&player);
+                        }
+                        Ok(false) => {
+                            println!("Fin de l'album.");
+                            break;
+                        }
+                        Err(e) => {
+                            println!("{e:#}");
+                            break;
+                        }
                     }
                 }
             }

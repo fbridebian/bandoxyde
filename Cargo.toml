@@ -35,3 +35,4 @@ ureq = "2"
 lto = true
 strip = true
 opt-level = "s"
+codegen-units = 1

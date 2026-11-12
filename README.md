@@ -85,9 +85,14 @@ Dépendance supplémentaire : libdbus (paquet `dbus` sur Arch, déjà présent).
 Pendant la lecture, `pw-top` (PipeWire) montre la fréquence réellement utilisée par le flux.
 
 ## Performances et robustesse
-- Agents HTTP partagés (pool de connexions réutilisées) avec timeout de 30 s (180 s pour les flux audio) : une requête ne peut plus bloquer indéfiniment.
+- Agents HTTP partagés (pool de connexions réutilisées) avec timeout de 30 s sur les pages/API. Les flux audio n'ont **pas de plafond global** (un morceau long doit pouvoir durer) mais des timeouts de connexion (10 s) et d'inactivité par lecture (30 s) : un flux bloqué échoue vite, un flux lent mais vivant réussit.
+- Si le téléchargement d'une piste échoue (URL signée expirée…), la lecture en cours n'est pas interrompue ; en enchaînement automatique, les pistes illisibles sont **sautées** (signalées) au lieu d'arrêter toute la file.
 - Infos d'album mises en cache sur disque (`~/.cache/bcplayer/albums/`, fraîcheur 7 jours, entrées périmées rafraîchies en arrière-plan) : en lecture de playlist, l'en-tête reprend les infos de l'album de la piste **instantanément** dès la deuxième lecture.
 - La piste suivante est pré-téléchargée en arrière-plan (moins de blanc entre deux pistes) ; les infos d'album des pistes à venir sont pré-chargées dans le même cache.
+- Lecture d'une playlist locale : les pages de ses entrées sont rechargées en parallèle borné (4 threads).
+- Caches disque plafonnés (éviction des plus anciennes) : pochettes ~1500 fichiers, infos d'album ~2000. Textures en mémoire : 60 max (~30 Mo).
+- Un cache disque illisible ou édité à la main ne fait jamais planter l'appli (repli propre).
+- Release : `lto`, `strip`, `opt-level = "s"`, `codegen-units = 1`.
 
 ## Architecture
 - `src/bandcamp.rs` : téléchargement + extraction de `data-tralbum` (testé : `cargo test`)

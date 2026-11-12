@@ -94,9 +94,10 @@ pub fn load(kind: ListKind, fan_id: i64) -> Option<Cached> {
 
 pub fn save(kind: ListKind, fan_id: i64, cached: &Cached) -> Result<()> {
     let p = path(kind, fan_id).context("dossier de cache introuvable")?;
-    let parent = p.parent().unwrap();
     // Données personnelles (ta collection) : dossier et fichier réservés à ton utilisateur.
-    fs::DirBuilder::new().recursive(true).mode(0o700).create(parent)?;
+    if let Some(parent) = p.parent() {
+        fs::DirBuilder::new().recursive(true).mode(0o700).create(parent)?;
+    }
     let tmp = p.with_extension("json.tmp");
     let mut f = fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&tmp)?;
     f.write_all(&serde_json::to_vec(cached)?)?;

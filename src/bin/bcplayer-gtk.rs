@@ -105,7 +105,11 @@ fn audio_thread(cmd_rx: mpsc::Receiver<Cmd>, ev_tx: async_channel::Sender<Event>
                             send(Event::Ended);
                         }
                         Cmd::Next => {
-                            if player.next()? {
+                            let more = player.next_skipping_errors()?;
+                            for s in player.drain_skipped() {
+                                send(Event::Error(format!("Piste sautée (flux illisible) : {s}")));
+                            }
+                            if more {
                                 send(Event::Now(player.current_index()));
                             }
                         }
@@ -127,9 +131,14 @@ fn audio_thread(cmd_rx: mpsc::Receiver<Cmd>, ev_tx: async_channel::Sender<Event>
             }
             Err(mpsc::RecvTimeoutError::Timeout) => {
                 if player.finished() {
-                    // Enchaînement automatique des pistes.
-                    match player.next() {
-                        Ok(true) => send(Event::Now(player.current_index())),
+                    // Enchaînement automatique des pistes, en sautant les flux illisibles.
+                    match player.next_skipping_errors() {
+                        Ok(true) => {
+                            for s in player.drain_skipped() {
+                                send(Event::Error(format!("Piste sautée (flux illisible) : {s}")));
+                            }
+                            send(Event::Now(player.current_index()));
+                        }
                         Ok(false) => {
                             player.stop();
                             send(Event::Ended);
@@ -213,6 +222,20 @@ impl CoverCache {
 
     fn show(&self, img: &gtk::Image, url: Option<&str>) {
         let Some(url) = url else {
+            // Ligne recyclée : on ne recevra plus la pochette attendue, on se désinscrit.
+            let old = img.widget_name().to_string();
+            if !old.is_empty() {
+                let mut waiting = self.waiting.borrow_mut();
+                if let Some(list) = waiting.get_mut(&old) {
+                    list.retain(|w| match w.upgrade() {
+                        Some(i) => i != *img,
+                        None => false,
+                    });
+                    if list.is_empty() {
+                        waiting.remove(&old);
+                    }
+                }
+            }
             img.set_widget_name("");
             img.set_icon_name(Some(PLACEHOLDER_ICON));
             return;

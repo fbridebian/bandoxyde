@@ -27,9 +27,18 @@ fn agent_noredir() -> &'static ureq::Agent {
     AGENT_NOREDIR.get_or_init(|| ureq::AgentBuilder::new().redirects(0).timeout(Duration::from_secs(30)).build())
 }
 
-/// Agent pour les flux audio (gros transferts) : timeout large.
+/// Agent pour les flux audio (gros transferts) : PAS de plafond global (un morceau
+/// long doit pouvoir dépasser quelques minutes), mais timeouts de connexion et
+/// d'inactivité par lecture — un flux bloqué échoue en ≤ 30 s au lieu de planter.
+/// (`timeout()` d'ureq serait une deadline globale incluant la lecture du corps.)
 fn agent_stream() -> &'static ureq::Agent {
-    AGENT_STREAM.get_or_init(|| ureq::AgentBuilder::new().timeout(Duration::from_secs(180)).build())
+    AGENT_STREAM.get_or_init(|| {
+        ureq::AgentBuilder::new()
+            .timeout_connect(Duration::from_secs(10))
+            .timeout_read(Duration::from_secs(30))
+            .timeout_write(Duration::from_secs(30))
+            .build()
+    })
 }
 
 #[derive(Debug, Clone)]
@@ -211,7 +220,9 @@ impl Release {
     /// « 8 mars 2024 »
     pub fn french(&self) -> String {
         let day = if self.day == 1 { "1er".to_string() } else { self.day.to_string() };
-        format!("{day} {} {}", MOIS[(self.month - 1) as usize], self.year)
+        // `month` peut venir d'un fichier de cache relu tel quel : jamais d'index direct.
+        let month = MOIS.get(self.month.wrapping_sub(1) as usize).copied().unwrap_or("?");
+        format!("{day} {month} {}", self.year)
     }
 }
 
@@ -550,6 +561,14 @@ mod tests {
         assert!(a.info.tags.is_empty());
         assert_eq!(a.info.art_url.as_deref(), Some("https://f4.bcbits.com/img/a77_16.jpg")); // repli sur art_id
         assert_eq!(a.info.meta_line(), "1 piste");
+    }
+
+    #[test]
+    fn release_french_ne_panique_pas_sur_mois_invalide() {
+        // Un cache disque édité à la main ne doit jamais faire planter l'UI.
+        assert_eq!(Release { day: 1, month: 0, year: 2024 }.french(), "1er ? 2024");
+        assert_eq!(Release { day: 5, month: 13, year: 2024 }.french(), "5 ? 2024");
+        assert_eq!(Release { day: 8, month: 3, year: 2024 }.french(), "8 mars 2024");
     }
 
     #[test]

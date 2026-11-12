@@ -1,11 +1,34 @@
-//! Téléchargement des pochettes, avec cache disque (`~/.cache/bcplayer/covers`).
+//! Téléchargement des pochettes, avec cache disque (`~/.cache/bcplayer/covers`),
+//! plafonné : au-delà de MAX_COVER_FILES entrées, les plus anciennes sont supprimées.
 
 use crate::bandcamp;
 use anyhow::{bail, Result};
 use std::collections::hash_map::DefaultHasher;
 use std::fs;
 use std::hash::{Hash, Hasher};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
+
+/// Nombre maximal de pochettes gardées sur disque (~1500 × ~200 Ko ≈ 300 Mo).
+const MAX_COVER_FILES: usize = 1500;
+
+/// Supprime les entrées les plus anciennes (mtime) pour revenir sous `max_files`.
+/// Utilisé aussi par `infocache` pour son propre cache.
+pub(crate) fn evict_oldest(dir: &Path, max_files: usize) {
+    let Ok(rd) = fs::read_dir(dir) else { return };
+    let mut files: Vec<(SystemTime, PathBuf)> = rd
+        .filter_map(|e| e.ok())
+        .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
+        .collect();
+    let excess = files.len().saturating_sub(max_files);
+    if excess == 0 {
+        return;
+    }
+    files.sort_by_key(|(mt, _)| *mt);
+    for (_, p) in files.into_iter().take(excess) {
+        let _ = fs::remove_file(p);
+    }
+}
 
 fn cache_path(url: &str) -> Option<PathBuf> {
     let base = match std::env::var_os("XDG_CACHE_HOME").filter(|v| !v.is_empty()) {
@@ -33,8 +56,38 @@ pub fn fetch(url: &str) -> Result<Vec<u8>> {
     if let Some(p) = &path {
         if let Some(dir) = p.parent() {
             let _ = fs::create_dir_all(dir);
+            let _ = fs::write(p, &bytes); // le cache est facultatif
+            evict_oldest(dir, MAX_COVER_FILES);
         }
-        let _ = fs::write(p, &bytes); // le cache est facultatif
     }
     Ok(bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn eviction_garde_les_plus_recentes() {
+        let d = std::env::temp_dir().join(format!("bcplayer-test-covers-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).unwrap();
+        for i in 0..5_u64 {
+            let p = d.join(format!("f{i}"));
+            fs::write(&p, b"x").unwrap();
+            let t = SystemTime::UNIX_EPOCH + Duration::from_secs(i);
+            fs::File::options().write(true).open(&p).unwrap().set_modified(t).unwrap();
+        }
+        evict_oldest(&d, 3);
+        let mut left: Vec<String> = fs::read_dir(&d)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().to_string())
+            .collect();
+        left.sort();
+        assert_eq!(left, vec!["f2", "f3", "f4"]);
+        evict_oldest(&d, 100); // sous le plafond : rien à faire
+        assert_eq!(fs::read_dir(&d).unwrap().count(), 3);
+        let _ = fs::remove_dir_all(&d);
+    }
 }

@@ -13,6 +13,8 @@ use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const FRESH_SECS: u64 = 7 * 86_400;
+/// Nombre maximal d'entrées gardées sur disque (au-delà, les plus anciennes partent).
+const MAX_ENTRIES: usize = 2000;
 
 #[derive(Serialize, Deserialize)]
 struct Entry {
@@ -55,6 +57,9 @@ fn write_in(base: &std::path::Path, url: &str, info: &AlbumInfo) -> Result<()> {
     let tmp = p.with_extension("json.tmp");
     fs::write(&tmp, serde_json::to_vec(&entry)?)?;
     fs::rename(&tmp, &p)?; // écriture atomique
+    if let Some(dir) = p.parent() {
+        crate::covers::evict_oldest(dir, MAX_ENTRIES); // plafond du cache disque
+    }
     Ok(())
 }
 
