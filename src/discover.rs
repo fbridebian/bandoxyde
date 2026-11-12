@@ -2,7 +2,9 @@
 //! utilisables sans cookie (aucun secret n'y est envoyé) :
 //!
 //! - search   : POST /api/bcsearch_public_api/1/autocomplete_elastic
-//! - discover : GET  /api/discover/2/get?g=&s=&p=&f=all&w=[&t=]
+//! - discover : GET  /api/discover/2/get?g=&s=&p=&f=all[&t=]  (le paramètre `w` du serveur
+//!   n'accepte que 0/90/365 — toute autre valeur renvoie 0 résultat — donc le filtrage
+//!   par période se fait côté client, cf. `item_matches`)
 //!
 //! La localisation et la période ne sont pas des paramètres serveur fiables (testé) :
 //! elles sont filtrées côté client sur `location_text` et `publish_date` de chaque item.
@@ -44,8 +46,9 @@ pub const GENRES: &[(&str, &str)] = &[
 /// Tris discover (slug, libellé).
 pub const SORTS: &[(&str, &str)] = &[("new", "Nouveautés"), ("rec", "Recommandés"), ("top", "Best-sellers")];
 
-/// Fenêtres de temps proposées (jours, libellé). Le paramètre serveur `w` n'agit qu'avec
-/// s=new ; le filtrage précis se fait côté client sur la date de sortie de chaque item.
+/// Fenêtres de temps proposées (jours, libellé). Le paramètre serveur `w` n'est pas fiable
+/// (seules 0/90/365 sont acceptées, les autres donnent 0 résultat) : le filtrage par
+/// période se fait donc côté client sur la date de sortie de chaque item (`item_matches`).
 pub const TIME_WINDOWS: &[(u32, &str)] = &[
     (0, "Depuis toujours"),
     (7, "7 derniers jours"),
@@ -157,6 +160,43 @@ pub fn parse_search(raw: &str) -> Result<Vec<SearchHit>> {
     Ok(out)
 }
 
+/// Albums d'un artiste : la grille `#music-grid` de sa page publique (sans cookie).
+pub fn artist_albums(url: &str, artist: &str) -> Result<Vec<SearchHit>> {
+    let html = bandcamp::fetch_page(url, None)?;
+    Ok(parse_artist_albums(&html, url, artist))
+}
+
+/// Analyse le `#music-grid` d'une page artiste :
+/// `<a href="/album/…"><div class="art"><img src="…"/>…<p class="title">Titre</p>`.
+pub fn parse_artist_albums(html: &str, page_url: &str, artist: &str) -> Vec<SearchHit> {
+    let Some(gi) = html.find("id=\"music-grid\"") else { return vec![] };
+    let mut out: Vec<SearchHit> = vec![];
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut rest = &html[gi..];
+    while let Some(off) = rest.find("<a href=\"/album/") {
+        let seg = &rest[off..];
+        let seg = &seg[..seg.find("</a>").unwrap_or(900).min(seg.len())];
+        let Some(href) = bandcamp::extract_attr(seg, "href") else { break };
+        let url = bandcamp::join_location(page_url, &href);
+        rest = &rest[off + 1..];
+        if !seen.insert(url.clone()) {
+            continue;
+        }
+        let art_url =
+            bandcamp::extract_attr_after(seg, "<img", "src").filter(|s| s.starts_with("https://"));
+        let name = seg
+            .find("<p class=\"title\">")
+            .map(|i| {
+                let t = &seg[i + "<p class=\"title\">".len()..];
+                t.split('<').next().unwrap_or("").trim().to_string()
+            })
+            .filter(|t| !t.is_empty())
+            .unwrap_or_else(|| href.trim_start_matches('/').replace('-', " "));
+        out.push(SearchHit { kind: 'a', name, band: artist.to_string(), url, art_url });
+    }
+    out
+}
+
 // ---------- discover ----------
 
 #[derive(Debug, Clone)]
@@ -202,10 +242,8 @@ pub fn discover(p: &DiscoverParams) -> Result<DiscoverPage> {
     if p.genre != "all" && !p.genre.is_empty() {
         url.push_str(&format!("&g={}", p.genre));
     }
-    // `w` n'est pris en compte par le serveur qu'avec s=new.
-    if p.sort == "new" && p.window_days > 0 {
-        url.push_str(&format!("&w={}", p.window_days));
-    }
+    // Pas de `w` ici : valeurs serveur fiables seulement 0/90/365, sinon total=0.
+    // La période (window_days) est filtrée côté client dans `item_matches`.
     if !p.tag.is_empty() {
         url.push_str(&format!("&t={}", urlencode(&p.tag)));
     }
@@ -281,6 +319,40 @@ pub fn item_matches(it: &DiscoverItem, location_query: &str, max_age_days: u32, 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn artist_albums_parsing() {
+        let html = r##"<div id="music-grid" class="music-grid">
+            <li class="music-grid-item"><a href="/album/lacunae">
+                <div class="art"><img src="https://f4.bcbits.com/img/a4128034778_2.jpg" alt="" /></div>
+                <p class="title">Lacunae</p></a></li>
+            <li class="music-grid-item"><a href="/album/d-executor">
+                <div class="art"><img src="https://f4.bcbits.com/img/a2538068791_2.jpg" /></div>
+                <p class="title">D:EXECUTOR</p></a></li>
+            <li class="music-grid-item"><a href="/album/lacunae">
+                <p class="title">Doublon</p></a></li>
+            <li class="music-grid-item"><a href="/track/un-morceau">
+                <p class="title">Morceau (ignoré)</p></a></li>
+        </div>"##;
+        let hits = parse_artist_albums(html, "https://noah390.bandcamp.com/", "Noah");
+        assert_eq!(hits.len(), 2); // doublon et /track/ exclus
+        assert_eq!(hits[0].url, "https://noah390.bandcamp.com/album/lacunae");
+        assert_eq!(hits[0].name, "Lacunae");
+        assert_eq!(hits[0].art_url.as_deref(), Some("https://f4.bcbits.com/img/a4128034778_2.jpg"));
+        assert!(hits.iter().all(|h| h.kind == 'a' && h.band == "Noah"));
+        assert!(parse_artist_albums("<html></html>", "https://x.bandcamp.com/", "X").is_empty());
+    }
+
+    #[test]
+    fn live_artist_albums() {
+        // Lancé seulement avec BCPLAYER_LIVE=1.
+        if std::env::var_os("BCPLAYER_LIVE").is_none() {
+            return;
+        }
+        let hits = artist_albums("https://noah390.bandcamp.com/", "Noah").unwrap();
+        assert!(!hits.is_empty());
+        assert!(hits.iter().all(|h| h.url.contains("/album/")));
+    }
 
     #[test]
     fn civil_dates_connues() {

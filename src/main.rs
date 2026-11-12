@@ -239,6 +239,18 @@ fn search_cmd(args: &[String]) -> Result<()> {
     Ok(())
 }
 
+/// Albums d'un artiste : `bcplayer artist <url-artiste> [nom]` (grille #music-grid de sa page).
+fn artist_cmd(args: &[String]) -> Result<()> {
+    let Some(url) = args.first() else { bail!("usage : bcplayer artist <url-artiste> [nom]") };
+    let name = args.get(1).map(String::as_str).unwrap_or("artiste");
+    let hits = discover::artist_albums(url, name)?;
+    println!("{} album(s) de « {} » :", hits.len(), name);
+    for h in &hits {
+        println!("- {}\n    {}", h.name, h.url);
+    }
+    Ok(())
+}
+
 /// Discover Bandcamp : `bcplayer discover [genre] [--sort new|rec|top] [--tag x] [--loc texte] [--days N] [--page N]`
 /// Les filtres --loc et --days sont appliqués côté client (location_text / date de sortie).
 fn discover_cmd(args: &[String]) -> Result<()> {
@@ -435,6 +447,7 @@ const USAGE: &str = "usage :
   bcplayer download <url> [dossier]       télécharger un album en mp3 (dossier par défaut : ~/.local/share/bcplayer/music)
   bcplayer offline [--max N]              pré-télécharger pochettes + infos de la collection (hors ligne)
   bcplayer search <texte> [a|t|b]         recherche globale Bandcamp (albums/morceaux/artistes)
+  bcplayer artist <url-artiste> [nom]     liste les albums d'un artiste (sa page Bandcamp)
   bcplayer discover [genre] [--sort new|rec|top] [--tag x] [--loc texte] [--days N] [--page N]
   bcplayer logout                        supprimer le cookie enregistré
   bcplayer info <url>                    infos détectées sur une page (diagnostic)";
@@ -605,6 +618,7 @@ fn main() -> Result<()> {
         }
         Some("search") => search_cmd(&args[1..]),
         Some("discover") => discover_cmd(&args[1..]),
+        Some("artist") => artist_cmd(&args[1..]),
         Some("offline") => {
             let max = args
                 .iter()

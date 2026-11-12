@@ -214,7 +214,7 @@ pub fn inspect(url: &str, identity: Option<&str>) -> Result<(Album, String)> {
     Ok((parse_album(&html, url)?, describe_keys(&html)))
 }
 
-fn join_location(current: &str, loc: &str) -> String {
+pub(crate) fn join_location(current: &str, loc: &str) -> String {
     if loc.starts_with("http://") || loc.starts_with("https://") {
         return loc.to_string();
     }

@@ -1899,6 +1899,35 @@ fn build_ui(app: &adw::Application) {
             });
         })
     };
+    // Artiste : liste de ses albums (grille #music-grid de sa page).
+    let request_artist: Rc<dyn Fn(String, String)> = {
+        let ev_tx = ev_tx.clone();
+        Rc::new(move |url: String, name: String| {
+            let ev_tx = ev_tx.clone();
+            thread::spawn(move || {
+                let r = discover::artist_albums(&url, &name).map(|hits| {
+                    let rows: Vec<XRow> = hits
+                        .into_iter()
+                        .map(|h| XRow {
+                            title: h.name,
+                            sub: format!("{} · album", h.band),
+                            url: h.url,
+                            art: h.art_url,
+                            kind: 'a',
+                        })
+                        .collect();
+                    let total = rows.len() as u64;
+                    (rows, total)
+                });
+                let _ = ev_tx.send_blocking(Event::Explorer {
+                    mode: XMode::Search,
+                    page: 0,
+                    result: r.map_err(|e| format!("{e:#}")),
+                    append: false,
+                });
+            });
+        })
+    };
     // Recherche : debounce 300 ms ; champ vide = retour au discover.
     let search_gen = Rc::new(Cell::new(0_u32));
     xv.search.connect_search_changed({
@@ -1954,18 +1983,21 @@ fn build_ui(app: &adw::Application) {
             rd(page + 1, true);
         }
     });
-    // Clic sur une ligne : album/morceau -> lecture ; artiste -> nouvelle recherche sur son nom.
+    // Clic sur une ligne : album/morceau -> lecture ; artiste -> liste de ses albums.
     xv.view.connect_activate({
-        let (xv, load_url, request_search) = (xv.clone(), load_url.clone(), request_search.clone());
+        let (xv, load_url, request_artist, search_gen) =
+            (xv.clone(), load_url.clone(), request_artist.clone(), search_gen.clone());
         move |_, pos| {
             let Some(obj) = xv.store.item(pos).and_downcast::<glib::BoxedAnyObject>() else { return };
             let row = obj.borrow::<XRow>();
             if row.kind == 'b' {
-                // Artiste : nouvelle recherche sur son nom (set_text seul peut ne pas
-                // émettre search-changed, donc on relance directement).
+                // Artiste : affiche ses albums. Le set_text émet search-changed (debounce
+                // programmé) : on bump la génération pour l'annuler et garder la vue artiste.
                 let q = row.title.clone();
+                let url = row.url.clone();
                 xv.search.set_text(&q);
-                request_search(q);
+                search_gen.set(search_gen.get().wrapping_add(1));
+                request_artist(url, q);
             } else if !row.url.is_empty() {
                 load_url(row.url.clone());
             }
