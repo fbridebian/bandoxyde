@@ -86,6 +86,7 @@ Test MPRIS : `playerctl -p io.github.bcplayer status` · `playerctl -p io.github
 
 ## Compte Bandcamp en ligne de commande
     bcplayer login            # colle le cookie « identity » (saisie masquée) ; vérifié puis enregistré
+    bcplayer login --form     # connexion par formulaire Bandcamp (identifiant + mot de passe, + code 2FA si demandé)
     bcplayer account          # nom du compte + 10 derniers éléments de la collection et des souhaits
     bcplayer account --debug  # idem, avec un extrait des réponses brutes (pour diagnostic)
     bcplayer logout           # supprime le cookie
@@ -109,12 +110,19 @@ Le cookie est stocké dans le trousseau du système (Secret Service : GNOME Keyr
 Sans trousseau actif, repli sur `~/.config/bcplayer/identity` (droits 0600). Il n'est jamais affiché ni journalisé.
 Dépendance supplémentaire : libdbus (paquet `dbus` sur Arch, déjà présent).
 
+Deux modes de connexion, en CLI comme dans la boîte de dialogue GTK (liste « méthode ») : coller le cookie
+« identity » copié du navigateur, ou **formulaire** (identifiant + mot de passe, code 2FA demandé si Bandcamp
+l'exige — `POST /login_cb` avec jeton CSRF, le cookie `identity` est extrait de la réponse). La case
+« Ne pas enregistrer ce compte » ouvre une **session éphémère** : le cookie reste en mémoire, rien n'est écrit
+sur disque, et la déconnexion est implicite à la fermeture.
+
 ## Diagnostic audio
 `BCPLAYER_DEBUG=1 ./target/release/bcplayer-gtk` affiche sur stderr la fréquence de chaque piste et celle de la sortie.
 Pendant la lecture, `pw-top` (PipeWire) montre la fréquence réellement utilisée par le flux.
 
 ## Performances et robustesse
 - Agents HTTP partagés (pool de connexions réutilisées) avec timeout de 30 s sur les pages/API. Les flux audio n'ont **pas de plafond global** (un morceau long doit pouvoir durer) mais des timeouts de connexion (10 s) et d'inactivité par lecture (30 s) : un flux bloqué échoue vite, un flux lent mais vivant réussit.
+- **Anti-429** : limitation de débit côté client (300 ms minimum entre deux requêtes vers bandcamp.com) et retries automatiques sur HTTP 429/503 (respect de `Retry-After` plafonné à 15 s, sinon backoff 2^n, 4 tentatives max) sur les pages, API JSON et formulaires — les rafales de requêtes (clics rapides dans l'Explorer…) ne provoquent plus d'erreur 429 affichée.
 - Si le téléchargement d'une piste échoue (URL signée expirée…), la lecture en cours n'est pas interrompue ; en enchaînement automatique, les pistes illisibles sont **sautées** (signalées) au lieu d'arrêter toute la file.
 - Infos d'album mises en cache sur disque (`~/.cache/bcplayer/albums/`, fraîcheur 7 jours, entrées périmées rafraîchies en arrière-plan) : en lecture de playlist, l'en-tête reprend les infos de l'album de la piste **instantanément** dès la deuxième lecture.
 - La piste suivante est pré-téléchargée en arrière-plan (moins de blanc entre deux pistes) ; les infos d'album des pistes à venir sont pré-chargées dans le même cache.
@@ -132,6 +140,7 @@ Pendant la lecture, `pw-top` (PipeWire) montre la fréquence réellement utilis�
   + relecture depuis le disque quand une URL a déjà été téléchargée
 - `src/discover.rs` : recherche globale (`bcsearch_public_api/1/autocomplete_elastic`) + discover
   (`discover/2/get`) de Bandcamp, sans cookie ; filtres lieu/période côté client
+- `src/login.rs`  : connexion par formulaire (`GET /login` → jeton CSRF → `POST /login_cb`, 2FA), extraction du cookie `identity`
 - `src/infocache.rs` : cache disque des infos d'album (`~/.cache/bcplayer/albums/`, fraîcheur 7 jours)
 - `src/player.rs`  : lecteur + file d'attente (rodio/symphonia), indépendant de l'interface
 - `src/main.rs`    : CLI minimale

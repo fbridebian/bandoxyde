@@ -48,8 +48,8 @@ enum Event {
     Volume(f64),
     Ended,
     Error(String),
-    /// Compte vérifié : identité + cookie (gardé en mémoire pour les requêtes).
-    Account(Result<(Fan, String), String>),
+    /// Compte vérifié : (fan, identité + cookie gardé en mémoire, persisté sur disque ?).
+    Account(Result<(Fan, String, bool), String>),
     /// Aucun cookie enregistré au démarrage.
     NoAccount,
     /// Mise à jour d'une liste (cache, nouveautés…), voir `library::sync`.
@@ -1063,15 +1063,69 @@ fn set_album(h: &AlbumHeader, info: &AlbumInfo, covers: &CoverCache) {
 }
 
 fn show_login(window: &adw::ApplicationWindow, ev_tx: async_channel::Sender<Event>) {
-    let entry = gtk::PasswordEntry::builder()
+    // --- Méthode : cookie copié du navigateur, ou formulaire Bandcamp (POST /login_cb)
+    let method = adw::ComboRow::builder()
+        .title("Méthode")
+        .model(&gtk::StringList::new(&["Cookie « identity » du navigateur", "Identifiant + mot de passe"]))
+        .selected(0)
+        .build();
+
+    let cookie_entry = gtk::PasswordEntry::builder()
         .show_peek_icon(true)
         .placeholder_text("Valeur du cookie « identity »")
         .build();
+    let cookie_hint = gtk::Label::builder()
+        .label("Dans ton navigateur connecté à Bandcamp : outils de développement → Stockage (Firefox) ou Application (Chromium) → Cookies → bandcamp.com → copie la valeur de « identity ».")
+        .wrap(true)
+        .xalign(0.0)
+        .build();
+    cookie_hint.add_css_class("dim-label");
+    cookie_hint.add_css_class("caption");
+    let cookie_page = gtk::Box::new(gtk::Orientation::Vertical, 6);
+    cookie_page.append(&cookie_hint);
+    cookie_page.append(&cookie_entry);
+
+    let user_entry = gtk::Entry::builder().placeholder_text("Email ou nom d'utilisateur").build();
+    let pass_entry = gtk::PasswordEntry::builder().show_peek_icon(true).placeholder_text("Mot de passe").build();
+    let tf_entry = gtk::PasswordEntry::builder()
+        .show_peek_icon(true)
+        .placeholder_text("Code 2FA (si activé, sinon laisser vide)")
+        .build();
+    let form_note = gtk::Label::builder()
+        .label("Le mot de passe n'est ni enregistré ni affiché ; seul le cookie de session résultant est conservé.")
+        .wrap(true)
+        .xalign(0.0)
+        .build();
+    form_note.add_css_class("dim-label");
+    form_note.add_css_class("caption");
+    let form_page = gtk::Box::new(gtk::Orientation::Vertical, 6);
+    form_page.append(&user_entry);
+    form_page.append(&pass_entry);
+    form_page.append(&tf_entry);
+    form_page.append(&form_note);
+
+    let method_stack = gtk::Stack::new();
+    method_stack.add_titled(&cookie_page, Some("cookie"), "Cookie");
+    method_stack.add_titled(&form_page, Some("form"), "Formulaire");
+    method_stack.set_visible_child_name("cookie");
+    method.connect_notify_local(Some("selected"), {
+        let stack = method_stack.clone();
+        move |c, _| stack.set_visible_child_name(if c.selected() == 0 { "cookie" } else { "form" })
+    });
+
+    let ephemeral = gtk::CheckButton::with_label("Ne pas enregistrer sur cet ordinateur (session éphémère)");
+    ephemeral.set_tooltip_text(Some("Le cookie reste en mémoire pour cette session uniquement : rien n'est écrit sur disque."));
+
+    let content = gtk::Box::new(gtk::Orientation::Vertical, 12);
+    content.append(&method);
+    content.append(&method_stack);
+    content.append(&ephemeral);
+
     let dialog = adw::MessageDialog::builder()
         .transient_for(window)
         .heading("Connexion à Bandcamp")
-        .body("Dans ton navigateur connecté à Bandcamp : outils de développement → Stockage (Firefox) ou Application (Chromium) → Cookies → bandcamp.com, puis copie la valeur de « identity ».")
-        .extra_child(&entry)
+        .body("Cookie « identity » copié du navigateur, ou connexion par formulaire (identifiant + mot de passe, code 2FA si demandé).")
+        .extra_child(&content)
         .build();
     dialog.add_responses(&[("cancel", "Annuler"), ("ok", "Se connecter")]);
     dialog.set_response_appearance("ok", adw::ResponseAppearance::Suggested);
@@ -1081,18 +1135,53 @@ fn show_login(window: &adw::ApplicationWindow, ev_tx: async_channel::Sender<Even
         if resp != "ok" {
             return;
         }
-        let id = secrets::clean(&entry.text());
-        if id.is_empty() {
-            return;
+        let persist = !ephemeral.is_active();
+        let form_mode = method.selected() == 1;
+        if form_mode {
+            // Formulaire : POST /login_cb en arrière-plan (jamais de mot de passe persisté).
+            let (u, p, tf) = (user_entry.text().to_string(), pass_entry.text().to_string(), tf_entry.text().to_string());
+            let ev_tx = ev_tx.clone();
+            thread::spawn(move || {
+                let r = (|| -> anyhow::Result<(Fan, String)> {
+                    let out = bcplayer::login::login_form(&u, &p, if tf.trim().is_empty() { None } else { Some(tf.trim()) })?;
+                    let Some(id) = out.identity.clone() else {
+                        let msg = if out.needs_twofactor {
+                            "Un code 2FA est demandé : saisis-le dans le champ prévu, puis réessaie.".to_string()
+                        } else if out.needs_captcha {
+                            "Captcha demandé par Bandcamp après ces échecs : connecte-toi une fois dans ton navigateur, puis réessaie.".to_string()
+                        } else {
+                            format!("Connexion refusée : {}", out.error.unwrap_or_else(|| "identifiants invalides".into()))
+                        };
+                        return Err(anyhow::anyhow!(msg));
+                    };
+                    let (fan, _) = Account::new(&id).fan().map_err(|e| anyhow::anyhow!("Session refusée : {e:#}"))?;
+                    if persist {
+                        secrets::save(&id).map_err(|e| anyhow::anyhow!("{e:#}"))?;
+                    }
+                    Ok((fan, id))
+                })();
+                let _ = ev_tx.send_blocking(Event::Account(r.map(|(fan, id)| (fan, id, persist)).map_err(|e| format!("{e:#}"))));
+            });
+        } else {
+            let id = secrets::clean(&cookie_entry.text());
+            if id.is_empty() {
+                return;
+            }
+            let ev_tx = ev_tx.clone();
+            thread::spawn(move || {
+                let r = Account::new(&id)
+                    .fan()
+                    .map_err(|e| format!("Cookie refusé : {e:#}"))
+                    .and_then(|(fan, _)| {
+                        if persist {
+                            secrets::save(&id).map(|_| fan).map_err(|e| format!("{e:#}"))
+                        } else {
+                            Ok(fan)
+                        }
+                    });
+                let _ = ev_tx.send_blocking(Event::Account(r.map(|fan| (fan, id, persist))));
+            });
         }
-        let ev_tx = ev_tx.clone();
-        thread::spawn(move || {
-            let r = Account::new(&id)
-                .fan()
-                .map_err(|e| format!("Cookie refusé : {e:#}"))
-                .and_then(|(fan, _)| secrets::save(&id).map(|_| fan).map_err(|e| format!("{e:#}")));
-            let _ = ev_tx.send_blocking(Event::Account(r.map(|fan| (fan, id))));
-        });
     });
     dialog.present();
 }
@@ -1584,7 +1673,7 @@ fn build_ui(app: &adw::Application) {
             let ev = match secrets::load() {
                 None => Event::NoAccount,
                 Some(id) => match Account::new(&id).fan() {
-                    Ok((fan, _)) => Event::Account(Ok((fan, id))),
+                    Ok((fan, _)) => Event::Account(Ok((fan, id, true))),
                     Err(e) => Event::Account(Err(format!("Session Bandcamp refusée ({e:#}). Reconnecte-toi."))),
                 },
             };
@@ -1830,6 +1919,23 @@ fn build_ui(app: &adw::Application) {
     }
     xv.tag.connect_activate({ let rd = request_discover.clone(); move |_| rd(0, false) });
     xv.loc.connect_activate({ let rd = request_discover.clone(); move |_| rd(0, false) });
+    for e in [&xv.tag, &xv.loc] {
+        // Changement de texte (même sans Entrée) : relance avec debounce 500 ms.
+        let gen = Rc::new(Cell::new(0_u32));
+        e.connect_changed({
+            let (rd, gen) = (request_discover.clone(), gen.clone());
+            move |_| {
+                let id = gen.get().wrapping_add(1);
+                gen.set(id);
+                let (rd, gen) = (rd.clone(), gen.clone());
+                glib::timeout_add_local_once(Duration::from_millis(500), move || {
+                    if gen.get() == id {
+                        rd(0, false);
+                    }
+                });
+            }
+        });
+    }
     xv.refresh_btn.connect_clicked({ let rd = request_discover.clone(); move |_| rd(0, false) });
     xv.more_btn.connect_clicked({
         let (rd, x_state) = (request_discover.clone(), x_state.clone());
@@ -1840,12 +1946,16 @@ fn build_ui(app: &adw::Application) {
     });
     // Clic sur une ligne : album/morceau -> lecture ; artiste -> nouvelle recherche sur son nom.
     xv.view.connect_activate({
-        let (xv, load_url) = (xv.clone(), load_url.clone());
+        let (xv, load_url, request_search) = (xv.clone(), load_url.clone(), request_search.clone());
         move |_, pos| {
             let Some(obj) = xv.store.item(pos).and_downcast::<glib::BoxedAnyObject>() else { return };
             let row = obj.borrow::<XRow>();
             if row.kind == 'b' {
-                xv.search.set_text(&row.title);
+                // Artiste : nouvelle recherche sur son nom (set_text seul peut ne pas
+                // émettre search-changed, donc on relance directement).
+                let q = row.title.clone();
+                xv.search.set_text(&q);
+                request_search(q);
             } else if !row.url.is_empty() {
                 load_url(row.url.clone());
             }
@@ -2129,7 +2239,7 @@ fn build_ui(app: &adw::Application) {
                     update_playlist_status(&pl_view);
                     account_btn.set_tooltip_text(Some("Se connecter à Bandcamp"));
                 }
-                Event::Account(Ok((fan, id))) => {
+                Event::Account(Ok((fan, id, _persist))) => {
                     account_btn.set_tooltip_text(Some(&format!("Connecté : {}", fan.username)));
                     toasts.add_toast(adw::Toast::new(&format!("Connecté en tant que « {} »", fan.username)));
                     *state.identity.borrow_mut() = Some(id);

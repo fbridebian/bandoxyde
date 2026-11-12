@@ -8,12 +8,67 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::io::Read;
 use std::path::PathBuf;
-use std::sync::OnceLock;
-use std::time::Duration;
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 const USER_AGENT: &str = "Mozilla/5.0 (X11; Linux x86_64; rv:128.0) Gecko/20100101 Firefox/128.0";
 
 static AGENT: OnceLock<ureq::Agent> = OnceLock::new();
+
+/// Interval minimal entre deux requêtes vers bandcamp.com (évite les 429 de rate-limiting).
+const MIN_REQ_INTERVAL: Duration = Duration::from_millis(300);
+static LAST_REQ: OnceLock<Mutex<Option<Instant>>> = OnceLock::new();
+
+/// Attend si la dernière requête est trop récente (sérialise les appels bandcamp.com).
+fn throttle() {
+    let m = LAST_REQ.get_or_init(|| Mutex::new(None));
+    if let Ok(mut g) = m.lock() {
+        if let Some(t) = *g {
+            let wait = MIN_REQ_INTERVAL.saturating_sub(t.elapsed());
+            if !wait.is_zero() {
+                std::thread::sleep(wait);
+            }
+        }
+        *g = Some(Instant::now());
+    }
+}
+
+/// Attente après un 429/503 : header Retry-After (cap 15 s) sinon backoff 2^n s.
+fn retry_wait(resp: &ureq::Response, attempt: u32) -> Duration {
+    resp.header("retry-after")
+        .and_then(|s| s.trim().parse::<u64>().ok())
+        .map(|s| s.min(15))
+        .map(Duration::from_secs)
+        .unwrap_or_else(|| Duration::from_secs((1u64 << attempt.min(4)).min(16)))
+}
+
+/// Exécute `f` (qui reconstruit la requête à chaque essai) avec retry sur 429/503.
+/// `throttle_first` = espacer les requêtes (bandcamp.com ; pas les CDN de flux).
+pub(crate) fn call_with_retry(
+    mut f: impl FnMut() -> std::result::Result<ureq::Response, ureq::Error>,
+    throttle_first: bool,
+) -> Result<ureq::Response> {
+    let mut attempt = 0u32;
+    loop {
+        if throttle_first {
+            throttle();
+        }
+        match f() {
+            Ok(resp) => return Ok(resp),
+            Err(ureq::Error::Status(code @ (429 | 503), resp)) => {
+                attempt += 1;
+                let wait = retry_wait(&resp, attempt);
+                drop(resp);
+                if attempt > 4 {
+                    bail!("trop de requêtes (HTTP {code}), réessaie plus tard");
+                }
+                eprintln!("[http] {code} reçu, nouvelle tentative dans {wait:?}");
+                std::thread::sleep(wait);
+            }
+            Err(e) => return Err(anyhow::Error::from(e)).context("requête échouée"),
+        }
+    }
+}
 static AGENT_NOREDIR: OnceLock<ureq::Agent> = OnceLock::new();
 static AGENT_STREAM: OnceLock<ureq::Agent> = OnceLock::new();
 
@@ -145,13 +200,19 @@ pub fn fetch_page(url: &str, identity: Option<&str>) -> Result<String> {
     let agent = agent_noredir();
     let mut current = url.to_string();
     for _ in 0..6 {
-        let mut req = agent.get(&current).set("User-Agent", USER_AGENT);
-        if let Some(id) = identity {
-            if is_bandcamp_host(&current) {
-                req = req.set("Cookie", &format!("identity={id}"));
-            }
-        }
-        let resp = req.call().context("requête échouée")?;
+        // La requête est reconstruite à chaque essai (retry 429) : `call()` la consomme.
+        let resp = call_with_retry(
+            || {
+                let mut r = agent.get(&current).set("User-Agent", USER_AGENT);
+                if let Some(id) = identity {
+                    if is_bandcamp_host(&current) {
+                        r = r.set("Cookie", &format!("identity={id}"));
+                    }
+                }
+                r.call()
+            },
+            true,
+        )?;
         if (300..400).contains(&resp.status()) {
             let loc = resp.header("Location").context("redirection sans destination")?.to_string();
             current = join_location(&current, &loc);
@@ -164,37 +225,41 @@ pub fn fetch_page(url: &str, identity: Option<&str>) -> Result<String> {
 
 /// GET JSON vers une API bandcamp.com (sans cookie ; ex. discover). Pool + timeout de l'agent partagé.
 pub fn get_json(url: &str) -> Result<String> {
-    Ok(agent()
-        .get(url)
-        .set("User-Agent", USER_AGENT)
-        .set("Accept", "application/json")
-        .call()
-        .context("requête API bandcamp.com échouée")?
-        .into_string()?)
+    let resp = call_with_retry(
+        || {
+            agent()
+                .get(url)
+                .set("User-Agent", USER_AGENT)
+                .set("Accept", "application/json")
+                .call()
+        },
+        true,
+    )?;
+    Ok(resp.into_string()?)
 }
 
 /// POST JSON vers une API bandcamp.com (sans cookie ; ex. recherche globale).
 pub fn post_json(url: &str, body: &str) -> Result<String> {
-    Ok(agent()
-        .post(url)
-        .set("User-Agent", USER_AGENT)
-        .set("Accept", "application/json")
-        .set("Content-Type", "application/json")
-        .send_string(body)
-        .context("requête API bandcamp.com échouée")?
-        .into_string()?)
+    let resp = call_with_retry(
+        || {
+            agent()
+                .post(url)
+                .set("User-Agent", USER_AGENT)
+                .set("Accept", "application/json")
+                .set("Content-Type", "application/json")
+                .send_string(body)
+        },
+        true,
+    )?;
+    Ok(resp.into_string()?)
 }
 
 /// Télécharge un flux audio en mémoire (mp3 128k : quelques Mo).
 pub fn download(url: &str) -> Result<Vec<u8>> {
     let mut buf = Vec::new();
-    agent_stream()
-        .get(url)
-        .set("User-Agent", USER_AGENT)
-        .call()
-        .with_context(|| "téléchargement du flux échoué")?
-        .into_reader()
-        .read_to_end(&mut buf)?;
+    let resp = call_with_retry(|| agent_stream().get(url).set("User-Agent", USER_AGENT).call(), false)
+        .with_context(|| "téléchargement du flux échoué")?;
+    resp.into_reader().read_to_end(&mut buf)?;
     Ok(buf)
 }
 
