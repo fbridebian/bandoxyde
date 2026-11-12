@@ -669,7 +669,7 @@ fn add_to_playlist_dialog(ctx: &Rc<UiCtx>, entry: PlaylistEntry) {
     dialog.set_default_response(Some("ok"));
     dialog.set_close_response("cancel");
     {
-        let (ctx, entry, name_entry, dialog) = (ctx.clone(), entry, name_entry, dialog.clone());
+        let (ctx, entry, name_entry, dlg) = (ctx.clone(), entry, name_entry, dialog.clone());
         dialog.connect_response(None, move |_, resp| {
             if resp != "ok" {
                 return;
@@ -680,7 +680,7 @@ fn add_to_playlist_dialog(ctx: &Rc<UiCtx>, entry: PlaylistEntry) {
             }
             let id = playlists_create(&ctx, &name);
             playlists_add_entry(&ctx, &id, entry.clone());
-            dialog.close();
+            dlg.close();
         });
     }
     dialog.present();
@@ -695,7 +695,7 @@ fn new_playlist_dialog(ctx: &Rc<UiCtx>) {
     dialog.set_default_response(Some("ok"));
     dialog.set_close_response("cancel");
     {
-        let (ctx, name_entry, dialog) = (ctx.clone(), name_entry, dialog.clone());
+        let (ctx, name_entry, dlg) = (ctx.clone(), name_entry, dialog.clone());
         dialog.connect_response(None, move |_, resp| {
             if resp != "ok" {
                 return;
@@ -705,7 +705,7 @@ fn new_playlist_dialog(ctx: &Rc<UiCtx>) {
                 return;
             }
             playlists_create(&ctx, &name);
-            dialog.close();
+            dlg.close();
         });
     }
     dialog.present();
@@ -844,11 +844,11 @@ fn build_playlist_tab(ctx: &Rc<UiCtx>) -> Rc<PlaylistTab> {
             dialog.set_response_appearance("delete", adw::ResponseAppearance::Destructive);
             dialog.set_close_response("cancel");
             {
-                let (ctx, id, dialog) = (ctx.clone(), id, dialog.clone());
+                let (ctx, id, dlg) = (ctx.clone(), id, dialog.clone());
                 dialog.connect_response(None, move |_, resp| {
                     if resp == "delete" {
                         playlists_delete(&ctx, &id);
-                        dialog.close();
+                        dlg.close();
                     }
                 });
             }
