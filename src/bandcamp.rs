@@ -214,6 +214,11 @@ pub fn inspect(url: &str, identity: Option<&str>) -> Result<(Album, String)> {
     Ok((parse_album(&html, url)?, describe_keys(&html)))
 }
 
+/// Origine d'une URL (`schéma://hôte/`) — ex. page racine du domaine d'un artiste.
+pub fn origin_of(url: &str) -> String {
+    join_location(url, "/")
+}
+
 pub(crate) fn join_location(current: &str, loc: &str) -> String {
     if loc.starts_with("http://") || loc.starts_with("https://") {
         return loc.to_string();

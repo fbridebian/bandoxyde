@@ -788,6 +788,36 @@ enum XMode {
     Discover,
 }
 
+/// Quand des filtres lieu/période sont actifs (côté client, le serveur ignore `l=`),
+/// on balaie jusqu'à ce nombre de pages pour obtenir des résultats significatifs.
+const MAX_AUTO_PAGES: u32 = 5;
+
+/// Ligne Explorer à partir d'un item discover.
+fn xrow_from_discover(it: &discover::DiscoverItem) -> XRow {
+    let mut sub = it.artist.clone();
+    for extra in [&it.genre, &it.location] {
+        if let Some(e) = extra {
+            if !sub.is_empty() {
+                sub.push_str(" · ");
+            }
+            sub.push_str(e);
+        }
+    }
+    if let Some(r) = &it.released {
+        if !sub.is_empty() {
+            sub.push_str(" · ");
+        }
+        sub.push_str(&r.french());
+    }
+    XRow {
+        title: it.title.clone(),
+        sub,
+        url: it.url.clone(),
+        art: it.art_url.clone(),
+        kind: if it.url.contains("/track/") { 't' } else { 'a' },
+    }
+}
+
 /// Onglet « Explorer » : recherche globale Bandcamp + discover (genre/tri/tag/lieu/période).
 struct ExplorerView {
     page: gtk::ScrolledWindow,
@@ -948,7 +978,8 @@ struct AlbumHeader {
     root: gtk::Box, // masqué tant qu'aucun album n'est chargé
     cover: gtk::Image,
     title: gtk::Label,
-    artist: gtk::Label,
+    /// Nom de l'artiste : cliquable -> onglet Explorer avec ses albums.
+    artist: gtk::Button,
     meta: gtk::Label,
     tags: gtk::Label,
     link: gtk::Label,
@@ -981,7 +1012,11 @@ fn build_album_header() -> AlbumHeader {
     frame.append(&cover);
 
     let title = info_label(&["title-2"]);
-    let artist = info_label(&["title-4"]);
+    let artist = gtk::Button::with_label("");
+    artist.add_css_class("title-4");
+    artist.add_css_class("flat");
+    artist.set_halign(gtk::Align::Start);
+    artist.set_tooltip_text(Some("Voir les albums de cet artiste (onglet Explorer)"));
     let meta = info_label(&["dim-label"]);
     let tags = info_label(&["dim-label", "caption"]);
     let link = info_label(&[]); // lien texte : s'aligne avec les autres lignes
@@ -990,9 +1025,10 @@ fn build_album_header() -> AlbumHeader {
     let texts = gtk::Box::new(gtk::Orientation::Vertical, 4);
     texts.set_hexpand(true);
     texts.set_valign(gtk::Align::Center);
-    for w in [&title, &artist, &meta, &tags] {
-        texts.append(w);
-    }
+    texts.append(&title);
+    texts.append(&artist);
+    texts.append(&meta);
+    texts.append(&tags);
     texts.append(&link);
 
     let add_btn = gtk::Button::from_icon_name("list-add-symbolic");
@@ -1048,7 +1084,8 @@ fn set_album(h: &AlbumHeader, info: &AlbumInfo, covers: &CoverCache) {
         l.set_visible(!text.is_empty());
     };
     show(&h.title, if info.title.is_empty() { "(sans titre)" } else { &info.title });
-    show(&h.artist, &info.artist);
+    h.artist.set_label(&info.artist);
+    h.artist.set_visible(!info.artist.is_empty());
     show(&h.meta, &info.meta_line());
     show(&h.tags, &info.tags.join(" · "));
     covers.show(&h.cover, info.art_url.as_deref());
@@ -1765,43 +1802,43 @@ fn build_ui(app: &adw::Application) {
             let days = p.window_days;
             let ev_tx = ev_tx.clone();
             thread::spawn(move || {
-                let r = discover::discover(&p).map(|pg| {
-                    let now = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
-                    let rows: Vec<XRow> = pg
-                        .items
-                        .iter()
-                        .filter(|it| discover::item_matches(it, &loc, days, now))
-                        .map(|it| {
-                            let mut sub = it.artist.clone();
-                            for extra in [&it.genre, &it.location] {
-                                if let Some(e) = extra {
-                                    if !sub.is_empty() {
-                                        sub.push_str(" · ");
-                                    }
-                                    sub.push_str(e);
-                                }
-                            }
-                            if let Some(r) = &it.released {
-                                if !sub.is_empty() {
-                                    sub.push_str(" · ");
-                                }
-                                sub.push_str(&r.french());
-                            }
-                            XRow {
-                                title: it.title.clone(),
-                                sub,
-                                url: it.url.clone(),
-                                art: it.art_url.clone(),
-                                kind: if it.url.contains("/track/") { 't' } else { 'a' },
-                            }
-                        })
-                        .collect();
-                    (rows, pg.total)
-                });
+                // Filtres lieu/période appliqués côté client (le serveur ignore `l=`,
+                // et `w` n'accepte que 0/90/365) : si actifs, on balaie plusieurs pages.
+                let filtering = !loc.trim().is_empty() || days > 0;
+                let now = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
+                let mut rows: Vec<XRow> = vec![];
+                let mut total = 0u64;
+                let mut fetched = 0u32;
+                let mut err = None;
+                loop {
+                    let mut pp = p.clone();
+                    pp.page = page + fetched;
+                    match discover::discover(&pp) {
+                        Ok(pg) => {
+                            total = pg.total;
+                            rows.extend(
+                                pg.items.iter().filter(|it| discover::item_matches(it, &loc, days, now)).map(xrow_from_discover),
+                            );
+                        }
+                        Err(e) => {
+                            err = Some(e);
+                            break;
+                        }
+                    }
+                    fetched += 1;
+                    if !filtering || fetched >= MAX_AUTO_PAGES || rows.len() >= 45 {
+                        break;
+                    }
+                }
+                let next = page + fetched; // prochaine page à charger avec « Charger plus »
+                let result = match err {
+                    Some(e) => Err(format!("{e:#}")),
+                    None => Ok((rows, total)),
+                };
                 let _ = ev_tx.send_blocking(Event::Explorer {
                     mode: XMode::Discover,
-                    page,
-                    result: r.map_err(|e| format!("{e:#}")),
+                    page: next,
+                    result,
                     append,
                 });
             });
@@ -1915,8 +1952,10 @@ fn build_ui(app: &adw::Application) {
     xv.more_btn.connect_clicked({
         let (rd, x_state) = (request_discover.clone(), x_state.clone());
         move |_| {
+            // x_state contient la prochaine page non lue (peut être > page demandée
+            // si des filtres ont forcé le balayage de plusieurs pages).
             let (page, _) = *x_state.borrow();
-            rd(page + 1, true);
+            rd(page, true);
         }
     });
     // Clic sur une ligne : album/morceau -> lecture ; artiste -> liste de ses albums.
@@ -1940,6 +1979,29 @@ fn build_ui(app: &adw::Application) {
         }
     });
     request_discover(0, false);
+
+    // Clic sur le nom de l'artiste (en-tête du lecteur) -> onglet Explorer avec ses albums.
+    album_header.artist.connect_clicked({
+        let artist_btn = album_header.artist.clone();
+        let (view_stack, xv, request_artist, search_gen, current_page_url) =
+            (view_stack.clone(), xv.clone(), request_artist.clone(), search_gen.clone(), current_page_url.clone());
+        move |_| {
+            let name = artist_btn.label().map(|s| s.to_string()).unwrap_or_default();
+            if name.trim().is_empty() {
+                return;
+            }
+            let page = current_page_url.borrow().clone();
+            if page.is_empty() {
+                return;
+            }
+            let url = bandcamp::origin_of(&page); // racine du domaine de l'artiste
+            view_stack.set_visible_child_name("explorer");
+            xv.search.set_text(&name);
+            // Annule le debounce de recherche déclenché par le set_text.
+            search_gen.set(search_gen.get().wrapping_add(1));
+            request_artist(url, name);
+        }
+    });
 
     // --- Téléchargement de l'album affiché en mp3 (hors ligne), dossier au choix
     let downloading = Rc::new(Cell::new(false));

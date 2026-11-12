@@ -145,7 +145,8 @@ Pendant la lecture, `pw-top` (PipeWire) montre la fréquence réellement utilis�
 - `src/playlists.rs` : liste (`api/fan_collection/1/playlists`, cookie requis pour les privées) + détail
   (`PlaylistPage[data-blob]` → pistes avec `streamUrl`, pochette et album par piste)
 - `src/local.rs`  : playlists locales (JSON 0600 dans `~/.config/bcplayer/`, entrées = URL de pages)
-- `src/offline.rs` : téléchargement mp3 hors ligne (`~/.local/share/bcplayer/music` par défaut) + index
+- `src/config.rs`  : configuration persistante (`~/.config/bcplayer/config.json`, 0600) — dossier de téléchargement par défaut
+- `src/offline.rs` : téléchargement mp3 hors ligne (`~/.local/share/bcplayer/music` par défaut, surchargeable) + index
   + relecture depuis le disque quand une URL a déjà été téléchargée
 - `src/discover.rs` : recherche globale (`bcsearch_public_api/1/autocomplete_elastic`) + discover
   (`discover/2/get`) de Bandcamp, sans cookie ; filtres lieu/période côté client
