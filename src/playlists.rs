@@ -72,17 +72,38 @@ pub struct Playlist {
     pub entries: Vec<Entry>,
 }
 
-fn file_path() -> Option<PathBuf> {
+fn dir() -> Option<PathBuf> {
     let base = match std::env::var_os("XDG_CONFIG_HOME").filter(|v| !v.is_empty()) {
         Some(x) => PathBuf::from(x),
-        None => PathBuf::from(std::env::var_os("HOME")?),
+        None => PathBuf::from(std::env::var_os("HOME")?).join(".config"),
     };
-    Some(base.join(".config").join("bcplayer").join("playlists.json"))
+    Some(base.join("bcplayer"))
+}
+
+fn file_path() -> Option<PathBuf> {
+    Some(dir()?.join("playlists.json"))
+}
+
+/// Ancien emplacement (bug corrigé) : `<XDG_CONFIG_HOME>/.config/bcplayer/` au lieu
+/// de `<XDG_CONFIG_HOME>/bcplayer/`. Le fichier y est déplacé s'il s'y trouve encore.
+fn migrate_legacy(p: &PathBuf) {
+    let Some(x) = std::env::var_os("XDG_CONFIG_HOME").filter(|v| !v.is_empty()) else { return };
+    let legacy = PathBuf::from(x).join(".config").join("bcplayer").join("playlists.json");
+    if legacy == *p || !legacy.exists() {
+        return;
+    }
+    if let Some(parent) = p.parent() {
+        let _ = fs::DirBuilder::new().recursive(true).mode(0o700).create(parent);
+    }
+    let _ = fs::rename(&legacy, p);
 }
 
 /// Charge toutes les playlists (fichier absent, illisible ou ancien format : liste vide).
 pub fn load_all() -> Vec<Playlist> {
     let Some(p) = file_path() else { return vec![] };
+    if !p.exists() {
+        migrate_legacy(&p);
+    }
     fs::read(p)
         .ok()
         .and_then(|raw| serde_json::from_slice(&raw).ok())
@@ -353,6 +374,16 @@ mod tests {
         assert_eq!(loaded[1].name, "Nocturne");
         assert_eq!(loaded[1].entries.len(), 2);
         assert_eq!(loaded[1].entries[1].track_number, Some(2));
+
+        // Fichier laissé à l'ancien emplacement (chemin doublé) : il est récupéré.
+        let legacy = PathBuf::from(d.clone()).join(".config").join("bcplayer").join("playlists.json");
+        fs::DirBuilder::new().recursive(true).create(legacy.parent().unwrap()).unwrap();
+        fs::rename(&p, &legacy).unwrap();
+        let migrated = load_all();
+        assert_eq!(migrated.len(), 2);
+        assert_eq!(migrated[1].name, "Nocturne");
+        assert!(file_path().unwrap().exists());
+        assert!(!legacy.exists());
 
         assert!(remove_entry(&mut pls, &id1, 0));
         assert!(!remove_entry(&mut pls, &id1, 9));
