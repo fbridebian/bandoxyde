@@ -1,4 +1,4 @@
-use bcplayer::{account::{Account, ListKind}, bandcamp, library, playlists, player, secrets};
+use bcplayer::{account::{self, Account, ListKind}, bandcamp, library, playlists, player, secrets};
 use bcplayer::bandcamp::Track;
 use anyhow::{bail, Context, Result};
 use player::Player;
