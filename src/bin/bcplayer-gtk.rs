@@ -824,7 +824,11 @@ fn build_explorer_page(covers: Rc<CoverCache>) -> Rc<ExplorerView> {
     sort.set_selected(2); // best-sellers
     let time = combo_of_labels(&TIME_WINDOWS.iter().map(|(_, l)| *l).collect::<Vec<_>>());
     time.set_tooltip_text(Some("Période"));
-    let row1 = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    // Un AdwComboRow est un GtkListBoxRow : il lui faut un ListBox (dans un Box,
+    // le popup ne s'ouvre pas et libadwaita émet un warning).
+    let row1 = gtk::ListBox::new();
+    row1.add_css_class("boxed-list");
+    row1.set_selection_mode(gtk::SelectionMode::None);
     row1.append(&genre);
     row1.append(&sort);
     row1.append(&time);
@@ -1116,8 +1120,14 @@ fn show_login(window: &adw::ApplicationWindow, ev_tx: async_channel::Sender<Even
     let ephemeral = gtk::CheckButton::with_label("Ne pas enregistrer sur cet ordinateur (session éphémère)");
     ephemeral.set_tooltip_text(Some("Le cookie reste en mémoire pour cette session uniquement : rien n'est écrit sur disque."));
 
+    // ComboRow = GtkListBoxRow : conteneur ListBox obligatoire (voir row1 de l'Explorer).
+    let method_list = gtk::ListBox::new();
+    method_list.add_css_class("boxed-list");
+    method_list.set_selection_mode(gtk::SelectionMode::None);
+    method_list.append(&method);
+
     let content = gtk::Box::new(gtk::Orientation::Vertical, 12);
-    content.append(&method);
+    content.append(&method_list);
     content.append(&method_stack);
     content.append(&ephemeral);
 
@@ -2285,7 +2295,7 @@ fn build_ui(app: &adw::Application) {
                             if !offline_prefetched.replace(true) {
                                 if let (Some(id), Some(fan)) = (state.identity.borrow().clone(), state.fan.borrow().clone()) {
                                     thread::spawn(move || {
-                                        let _ = library::prefetch_offline(Some(&id), fan.id, 400);
+                                        let _ = library::prefetch_offline(Some(&id), fan.id, 100);
                                     });
                                 }
                             }

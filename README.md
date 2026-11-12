@@ -81,7 +81,7 @@ Test MPRIS : `playerctl -p io.github.bcplayer status` · `playerctl -p io.github
   (`Track::local_file`), sans réseau ; la pochette vient du `cover.jpg` local. En CLI, `l` marque `[hors ligne]`.
 - **Cache hors-ligne du compte connecté** : les listes (collection/souhaits/playlists) sont déjà en cache disque
   et restent consultables sans connexion ; après chaque synchro réussie, l'appli pré-télécharge en arrière-plan
-  les infos d'album et les pochettes (jusqu'à 400 éléments par liste, une fois par session). En CLI :
+  les infos d'album et les pochettes (jusqu'à 100 éléments par liste, une fois par session). En CLI :
   `bcplayer offline [--max N]`.
 
 ## Compte Bandcamp en ligne de commande
@@ -122,7 +122,7 @@ Pendant la lecture, `pw-top` (PipeWire) montre la fréquence réellement utilis�
 
 ## Performances et robustesse
 - Agents HTTP partagés (pool de connexions réutilisées) avec timeout de 30 s sur les pages/API. Les flux audio n'ont **pas de plafond global** (un morceau long doit pouvoir durer) mais des timeouts de connexion (10 s) et d'inactivité par lecture (30 s) : un flux bloqué échoue vite, un flux lent mais vivant réussit.
-- **Anti-429** : limitation de débit côté client (300 ms minimum entre deux requêtes vers bandcamp.com) et retries automatiques sur HTTP 429/503 (respect de `Retry-After` plafonné à 15 s, sinon backoff 2^n, 4 tentatives max) sur les pages, API JSON et formulaires — les rafales de requêtes (clics rapides dans l'Explorer…) ne provoquent plus d'erreur 429 affichée.
+- **Anti-429** : limitation de débit côté client (300 ms minimum entre deux requêtes vers bandcamp.com) et retries automatiques sur HTTP 429/503 (respect de `Retry-After` plafonné à 30 s, sinon backoff 2^n, 6 tentatives max) sur les pages, API JSON et formulaires. Après un 429, **toutes** les requêtes bandcamp.com sont suspendues le temps indiqué : Bandcamp limite aussi le volume (≈100 pages HTML d'affilée avant 429, mesuré), cette pause laisse le compteur se remplir au lieu d'enchaîner les échecs. Le pré-téléchargement hors-ligne (arrière-plan, après synchro) est allégé et espacé (100 éléments par liste, ~1 s entre chaque) pour ne pas saturer.
 - Si le téléchargement d'une piste échoue (URL signée expirée…), la lecture en cours n'est pas interrompue ; en enchaînement automatique, les pistes illisibles sont **sautées** (signalées) au lieu d'arrêter toute la file.
 - Infos d'album mises en cache sur disque (`~/.cache/bcplayer/albums/`, fraîcheur 7 jours, entrées périmées rafraîchies en arrière-plan) : en lecture de playlist, l'en-tête reprend les infos de l'album de la piste **instantanément** dès la deuxième lecture.
 - La piste suivante est pré-téléchargée en arrière-plan (moins de blanc entre deux pistes) ; les infos d'album des pistes à venir sont pré-chargées dans le même cache.

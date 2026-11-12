@@ -18,11 +18,24 @@ static AGENT: OnceLock<ureq::Agent> = OnceLock::new();
 /// Interval minimal entre deux requêtes vers bandcamp.com (évite les 429 de rate-limiting).
 const MIN_REQ_INTERVAL: Duration = Duration::from_millis(300);
 static LAST_REQ: OnceLock<Mutex<Option<Instant>>> = OnceLock::new();
+/// Après un 429/503, toutes les requêtes bandcamp.com sont suspendues jusqu'à cet instant :
+/// Bandcamp limite aussi le volume (≈100 pages HTML avant 429), cette pause laisse le
+/// compteur se remplir au lieu d'enchaîner les échecs.
+static COOLDOWN_UNTIL: OnceLock<Mutex<Option<Instant>>> = OnceLock::new();
 
-/// Attend si la dernière requête est trop récente (sérialise les appels bandcamp.com).
+/// Attend si la dernière requête est trop récente, ou si un 429 récent impose une pause
+/// (sérialise les appels bandcamp.com).
 fn throttle() {
     let m = LAST_REQ.get_or_init(|| Mutex::new(None));
-    if let Ok(mut g) = m.lock() {
+    let cd = COOLDOWN_UNTIL.get_or_init(|| Mutex::new(None));
+    if let (Ok(mut g), Ok(mut c)) = (m.lock(), cd.lock()) {
+        if let Some(until) = *c {
+            let wait = until.saturating_duration_since(Instant::now());
+            if !wait.is_zero() {
+                std::thread::sleep(wait);
+            }
+            *c = None;
+        }
         if let Some(t) = *g {
             let wait = MIN_REQ_INTERVAL.saturating_sub(t.elapsed());
             if !wait.is_zero() {
@@ -33,11 +46,11 @@ fn throttle() {
     }
 }
 
-/// Attente après un 429/503 : header Retry-After (cap 15 s) sinon backoff 2^n s.
+/// Attente après un 429/503 : header Retry-After (cap 30 s) sinon backoff 2^n s.
 fn retry_wait(resp: &ureq::Response, attempt: u32) -> Duration {
     resp.header("retry-after")
         .and_then(|s| s.trim().parse::<u64>().ok())
-        .map(|s| s.min(15))
+        .map(|s| s.min(30))
         .map(Duration::from_secs)
         .unwrap_or_else(|| Duration::from_secs((1u64 << attempt.min(4)).min(16)))
 }
@@ -58,8 +71,13 @@ pub(crate) fn call_with_retry(
             Err(ureq::Error::Status(code @ (429 | 503), resp)) => {
                 attempt += 1;
                 let wait = retry_wait(&resp, attempt);
+                if throttle_first {
+                    if let Ok(mut c) = COOLDOWN_UNTIL.get_or_init(|| Mutex::new(None)).lock() {
+                        *c = Some(Instant::now() + wait);
+                    }
+                }
                 drop(resp);
-                if attempt > 4 {
+                if attempt > 6 {
                     bail!("trop de requêtes (HTTP {code}), réessaie plus tard");
                 }
                 eprintln!("[http] {code} reçu, nouvelle tentative dans {wait:?}");

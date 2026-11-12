@@ -96,16 +96,23 @@ pub fn prefetch_offline(identity: Option<&str>, fan_id: i64, max: usize) -> Resu
     for kind in [ListKind::Collection, ListKind::Wishlist] {
         let Some(cached) = load(kind, fan_id) else { continue };
         for it in cached.items.iter().take(max) {
+            let mut reseau = false;
             if let Some(u) = &it.url {
                 if !crate::infocache::cached(u) {
                     crate::infocache::prefetch(u, identity);
+                    reseau = true;
                 }
             }
             if let Some(a) = &it.art_url {
                 if !crate::covers::is_cached(a) {
                     let _ = crate::covers::fetch(a);
-                    std::thread::sleep(Duration::from_millis(80));
+                    reseau = true;
                 }
+            }
+            if reseau {
+                // Bandcamp limite le volume de pages HTML (~100 requêtes avant 429) :
+                // tâche d'arrière-plan, on espace pour ne jamais saturer.
+                std::thread::sleep(Duration::from_millis(700));
             }
             n += 1;
         }
