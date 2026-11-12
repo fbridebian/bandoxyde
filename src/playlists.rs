@@ -207,12 +207,12 @@ fn tracks_of_entry<'a>(album: &'a Album, entry: &Entry) -> Vec<&'a Track> {
 }
 
 /// Construit la file d'attente d'une playlist : chaque page est retéléchargée pour
-/// obtenir des flux valides. Renvoie les pistes avec leur page source, et la liste
-/// des éléments en échec (page introuvable, plus aucune piste écoutable…).
+/// obtenir des flux valides. Renvoie les pistes avec leur page source et leur pochette,
+/// et la liste des éléments en échec (page introuvable, plus aucune piste écoutable…).
 pub fn resolve_tracks(
     entries: &[Entry],
     identity: Option<&str>,
-) -> (Vec<(Track, String)>, Vec<String>) {
+) -> (Vec<(Track, String, Option<String>)>, Vec<String>) {
     let mut out = vec![];
     let mut failed = vec![];
     for e in entries {
@@ -220,7 +220,7 @@ pub fn resolve_tracks(
             Ok(album) => out.extend(
                 tracks_of_entry(&album, e)
                     .into_iter()
-                    .map(|t| (t.clone(), e.url.clone())),
+                    .map(|t| (t.clone(), e.url.clone(), e.art_url.clone())),
             ),
             Err(err) => failed.push(format!("« {} » : {err:#}", e.title)),
         }
@@ -234,7 +234,7 @@ pub fn resolve_tracks(
 pub fn resolve_fan_tracks(
     refs: &[bandcamp::PlaylistTrackRef],
     identity: Option<&str>,
-) -> (Vec<(Track, String)>, Vec<String>) {
+) -> (Vec<(Track, String, Option<String>)>, Vec<String>) {
     let mut out = vec![];
     let mut failed = vec![];
     for r in refs {
@@ -251,7 +251,7 @@ pub fn resolve_fan_tracks(
                     .find(|t| library::fold(&t.title) == fold)
                     .or_else(|| album.tracks.first());
                 match picked {
-                    Some(t) => out.push((t.clone(), url.to_string())),
+                    Some(t) => out.push((t.clone(), url.to_string(), r.art_url.clone())),
                     None => failed.push(format!("« {} » : aucune piste écoutable", r.title)),
                 }
             }

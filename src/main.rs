@@ -60,7 +60,7 @@ fn play_playlist(name: &str) -> Result<()> {
             bail!("aucune piste récupérable dans cette playlist");
         }
         return run_queue(
-            tracks.into_iter().map(|(t, _)| t).collect(),
+            tracks.into_iter().map(|(t, _, _)| t).collect(),
             &format!("Playlist « {} » ({} élément(s))", pl.name, pl.entries.len()),
         );
     }
@@ -91,7 +91,7 @@ fn play_bandcamp_playlist(pl: &account::FanPlaylist) -> Result<()> {
         bail!("aucune piste récupérable dans cette playlist");
     }
     run_queue(
-        tracks.into_iter().map(|(t, _)| t).collect(),
+        tracks.into_iter().map(|(t, _, _)| t).collect(),
         &format!("Playlist « {} » ({} piste(s))", pl.title, pl.num_tracks),
     )
 }

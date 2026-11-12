@@ -466,14 +466,18 @@ fn art_id_url(v: &Option<serde_json::Value>) -> Option<String> {
     Some(format!("https://f4.bcbits.com/img/a{id}_9.jpg"))
 }
 
-/// Extrait le `data-blob` de l'élément `#PlaylistPage` (le premier `data-blob` de la
-/// page peut être celui d'un autre composant, on cherche après l'ancre).
+/// Extrait le `data-blob` de l'élément `#PlaylistPage` (la page en contient d'autres,
+/// comme `pagedata` : on se limite à la balise porteuse de cet identifiant).
 fn extract_playlist_blob(html: &str) -> Option<String> {
-    let rest = &html[html.find("PlaylistPage")?..];
+    const ANCHOR: &str = "id=\"PlaylistPage\"";
+    let anchor = html.find(ANCHOR)?;
+    let tag_start = html[..anchor].rfind("<div")?;
+    let tag_end = tag_start + html[tag_start..].find('>')?;
+    let tag = &html[tag_start..tag_end];
     const NEEDLE: &str = "data-blob=\"";
-    let start = rest.find(NEEDLE)? + NEEDLE.len();
-    let len = rest[start..].find('"')?;
-    Some(decode_entities(&rest[start..start + len]))
+    let start = tag.find(NEEDLE)? + NEEDLE.len();
+    let len = tag[start..].find('"')?;
+    Some(decode_entities(&tag[start..start + len]))
 }
 
 /// Décode une playlist Bandcamp depuis le HTML de sa page.
@@ -526,6 +530,12 @@ pub fn fetch_fan_playlist(url: &str, identity: Option<&str>) -> Result<FanPlayli
             },
             Err(e) => eprintln!("pistes supplémentaires indisponibles : {e:#}"),
         }
+    }
+    if page.tracks.is_empty() {
+        bail!(
+            "playlist « {} » : aucune piste trouvée dans la page (format changé ou playlist vide ?)",
+            page.title
+        );
     }
     Ok(page)
 }

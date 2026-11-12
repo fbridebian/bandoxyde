@@ -51,8 +51,8 @@ enum Event {
     /// Mise à jour d'une liste (cache, nouveautés…), voir `library::sync`.
     ListMsg { kind: ListKind, msg: Msg },
     SyncDone { kind: ListKind, result: Result<(), String> },
-    /// File construite depuis une playlist : (piste, page source) + éléments en échec.
-    PlaylistTracks { name: String, tracks: Vec<(Track, String)>, failed: Vec<String> },
+    /// File construite depuis une playlist : (piste, page source, pochette) + éléments en échec.
+    PlaylistTracks { name: String, tracks: Vec<(Track, String, Option<String>)>, failed: Vec<String> },
     /// Playlists du compte Bandcamp (chargées à la demande).
     BandcampPlaylists(Result<Vec<FanPlaylist>, String>),
     Cover(String, Vec<u8>),
@@ -1499,6 +1499,10 @@ fn build_ui(app: &adw::Application) {
     let cur_pos = Rc::new(Cell::new(0.0_f64));
     let album_art: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
     let playing = Rc::new(Cell::new(false));
+    /// Par position de file : (pochette, page source) — pour l'affichage par morceau.
+    let queue_extras: Rc<RefCell<Vec<(Option<String>, Option<String>)>>> = Rc::new(RefCell::new(vec![]));
+    /// Vrai tant que la file vient d'une playlist (en-tête du Lecteur mis à jour par morceau).
+    let playing_playlist = Rc::new(Cell::new(false));
 
     let window_ev = window.clone();
     let ev_tx_loop = ev_tx.clone();
@@ -1560,10 +1564,12 @@ fn build_ui(app: &adw::Application) {
                     set_album(&album_header, &info, &covers);
                     covers.show(&now_cover, info.art_url.as_deref());
                     *album_art.borrow_mut() = info.art_url.clone();
+                    playing_playlist.set(false);
                     load_btn.set_sensitive(true);
                     view_stack.set_visible_child_name("player");
                     let items: Vec<(Track, Option<String>)> = new_tracks.iter().map(|t| (t.clone(), Some(info.url.clone()))).collect();
                     fill_rows(&list, &rows, &items, &ctx, &tx);
+                    *queue_extras.borrow_mut() = new_tracks.iter().map(|_| (info.art_url.clone(), Some(info.url.clone()))).collect();
                     *tracks.borrow_mut() = new_tracks.clone();
                     let _ = tx.send(Cmd::Load(new_tracks));
                 }
@@ -1584,15 +1590,21 @@ fn build_ui(app: &adw::Application) {
                 }
                 Event::PlaylistTracks { name, tracks: resolved, failed } => {
                     if resolved.is_empty() {
-                        toast(&ctx.toasts, "Aucune piste récupérable dans cette playlist");
+                        let detail = if failed.is_empty() {
+                            String::new()
+                        } else {
+                            format!(" : {}", failed.iter().take(3).cloned().collect::<Vec<_>>().join(" · "))
+                        };
+                        toast(&ctx.toasts, &format!("Aucune piste récupérable dans cette playlist{detail}"));
                     } else {
                         album_header.root.set_visible(false);
                         covers.show(&now_cover, None);
                         now_title.set_label(&name);
                         now_sub.set_label("Playlist");
-                        let items: Vec<(Track, Option<String>)> = resolved.iter().map(|(t, u)| (t.clone(), Some(u.clone()))).collect();
+                        let items: Vec<(Track, Option<String>)> = resolved.iter().map(|(t, u, _)| (t.clone(), Some(u.clone()))).collect();
                         fill_rows(&list, &rows, &items, &ctx, &tx);
-                        let plain: Vec<Track> = resolved.into_iter().map(|(t, _)| t).collect();
+                        *queue_extras.borrow_mut() = resolved.iter().map(|(_, u, a)| (a.clone(), Some(u.clone()))).collect();
+                        let plain: Vec<Track> = resolved.into_iter().map(|(t, _, _)| t).collect();
                         *tracks.borrow_mut() = plain.clone();
                         let _ = tx.send(Cmd::Load(plain));
                         view_stack.set_visible_child_name("player");
@@ -1618,6 +1630,23 @@ fn build_ui(app: &adw::Application) {
                         progress.set_value(0.0);
                         elapsed.set_label("0:00");
                         total.set_label(&fmt_duration(t.duration_secs));
+                        let (art, url) = queue_extras.borrow().get(idx).cloned().unwrap_or((None, None));
+                        if playing_playlist.get() {
+                            *album_art.borrow_mut() = art.clone();
+                            let info = AlbumInfo {
+                                url: url.unwrap_or_default(),
+                                title: t.album.clone(),
+                                artist: t.artist.clone(),
+                                art_url: art.clone(),
+                                track_count: 1,
+                                duration_secs: t.duration_secs,
+                                ..Default::default()
+                            };
+                            set_album(&album_header, &info, &covers);
+                        }
+                        if let Some(a) = art.as_deref() {
+                            covers.show(&now_cover, Some(a));
+                        }
                         if let Some(m) = &mpris {
                             let mut md = Metadata::builder()
                                 .title(t.title.clone())
