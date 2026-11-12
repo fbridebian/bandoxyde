@@ -89,7 +89,6 @@ Test MPRIS : `playerctl -p io.github.bcplayer status` · `playerctl -p io.github
 
 ## Compte Bandcamp en ligne de commande
     bcplayer login            # colle le cookie « identity » (saisie masquée) ; vérifié puis enregistré
-    bcplayer login --form     # connexion par formulaire Bandcamp (identifiant + mot de passe, + code 2FA si demandé)
     bcplayer account          # nom du compte + 10 derniers éléments de la collection et des souhaits
     bcplayer account --debug  # idem, avec un extrait des réponses brutes (pour diagnostic)
     bcplayer logout           # supprime le cookie
@@ -114,10 +113,10 @@ Le cookie est stocké dans le trousseau du système (Secret Service : GNOME Keyr
 Sans trousseau actif, repli sur `~/.config/bcplayer/identity` (droits 0600). Il n'est jamais affiché ni journalisé.
 Dépendance supplémentaire : libdbus (paquet `dbus` sur Arch, déjà présent).
 
-Deux modes de connexion, en CLI comme dans la boîte de dialogue GTK (liste « méthode ») : coller le cookie
-« identity » copié du navigateur, ou **formulaire** (identifiant + mot de passe, code 2FA demandé si Bandcamp
-l'exige — `POST /login_cb` avec jeton CSRF **et les cookies de session posés par le `GET /login`**
-(obligatoires : sans eux Bandcamp répond 400), le cookie `identity` est extrait de la réponse). Si Bandcamp estampille le client non-navigateur (réponse `login.captcha`), le formulaire est bloqué par reCAPTCHA Enterprise — le jeton demandé ne peut être produit que par un vrai navigateur ; dans ce cas la méthode **cookie** reste la voie fiable. La case
+**Identification par cookie uniquement** (en CLI `bcplayer login`, ou « Se connecter » dans la boîte de
+dialogue GTK) : copie le cookie « identity » de ta session navigateur. Bandcamp bloque le login par
+formulaire hors navigateur (reCAPTCHA Enterprise sur `/login_cb` : le jeton exigé ne peut être produit
+que par un vrai navigateur), donc l'appli ne le propose pas. La case
 « Ne pas enregistrer ce compte » ouvre une **session éphémère** : le cookie reste en mémoire, rien n'est écrit
 sur disque, et la déconnexion est implicite à la fermeture.
 
@@ -145,7 +144,6 @@ Pendant la lecture, `pw-top` (PipeWire) montre la fréquence réellement utilis�
   + relecture depuis le disque quand une URL a déjà été téléchargée
 - `src/discover.rs` : recherche globale (`bcsearch_public_api/1/autocomplete_elastic`) + discover
   (`discover/2/get`) de Bandcamp, sans cookie ; filtres lieu/période côté client
-- `src/login.rs`  : connexion par formulaire (`GET /login` → jeton CSRF → `POST /login_cb`, 2FA), extraction du cookie `identity`
 - `src/infocache.rs` : cache disque des infos d'album (`~/.cache/bcplayer/albums/`, fraîcheur 7 jours)
 - `src/player.rs`  : lecteur + file d'attente (rodio/symphonia), indépendant de l'interface
 - `src/main.rs`    : CLI minimale

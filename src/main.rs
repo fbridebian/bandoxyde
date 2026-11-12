@@ -1,4 +1,4 @@
-use bcplayer::{account::{Account, ListKind}, bandcamp, discover, infocache, library, local, login, offline, player, playlists, secrets};
+use bcplayer::{account::{Account, ListKind}, bandcamp, discover, infocache, library, local, offline, player, playlists, secrets};
 use anyhow::{bail, Result};
 use player::Player;
 use std::io::{BufRead, IsTerminal};
@@ -433,7 +433,6 @@ fn list_queue(p: &Player, query: &str) {
 const USAGE: &str = "usage :
   bcplayer <url d'album ou de morceau>   lire un album
   bcplayer login [--force]               enregistrer le cookie « identity » copié du navigateur (trousseau)
-  bcplayer login --form                  connexion par formulaire Bandcamp (identifiant + mot de passe, + 2FA si besoin)
   bcplayer account [--debug] [--count N] afficher le compte, la collection et les souhaits
   bcplayer playlists [--count N]          lister les playlists (privées + publiques) du compte connecté
   bcplayer playlist <url>                 lire une playlist
@@ -452,15 +451,6 @@ const USAGE: &str = "usage :
   bcplayer logout                        supprimer le cookie enregistré
   bcplayer info <url>                    infos détectées sur une page (diagnostic)";
 
-fn read_line(prompt: &str) -> Result<String> {
-    use std::io::Write;
-    print!("{prompt}");
-    std::io::stdout().flush()?;
-    let mut s = String::new();
-    std::io::stdin().read_line(&mut s)?;
-    Ok(s.trim().to_string())
-}
-
 fn read_secret(prompt: &str) -> Result<String> {
     if std::io::stdin().is_terminal() {
         Ok(rpassword::prompt_password(prompt)?)
@@ -471,34 +461,13 @@ fn read_secret(prompt: &str) -> Result<String> {
     }
 }
 
-fn login(force: bool, form: bool) -> Result<()> {
-    // Deux façons d'obtenir le cookie `identity` : copier-coller, ou formulaire Bandcamp
-    // (POST /login_cb). Dans les deux cas seul le cookie est enregistré, jamais le mot de passe.
-    let identity = if form {
-        println!("Connexion par formulaire Bandcamp (le mot de passe n'est ni enregistré ni affiché).");
-        let username = read_line("Identifiant (email ou nom d'utilisateur) : ")?;
-        let password = read_secret("Mot de passe (saisie masquée) : ")?;
-        match login::login_form(&username, &password, None) {
-            Ok(out) if out.identity.is_some() => out.identity.unwrap(),
-            Ok(out) if out.needs_twofactor => {
-                let code = read_secret("Code 2FA (saisie masquée) : ")?;
-                match login::login_form(&username, &password, Some(&code)) {
-                    Ok(out) if out.identity.is_some() => out.identity.unwrap(),
-                    Ok(out) => bail!("connexion refusée : {}", out.error.unwrap_or_else(|| "code 2FA invalide".into())),
-                    Err(e) => return Err(e),
-                }
-            }
-            Ok(out) if out.needs_captcha => bail!(
-                "Bandcamp exige un reCAPTCHA pour ce client non-navigateur : le login par formulaire est bloqué ici. Utilise plutôt `bcplayer login` (méthode cookie « identity » copiée du navigateur)."
-            ),
-            Ok(out) => bail!("connexion refusée : {}", out.error.unwrap_or_else(|| "identifiants invalides".into())),
-            Err(e) => return Err(e),
-        }
-    } else {
-        println!("Dans ton navigateur connecté à Bandcamp : outils de développement → Stockage (Firefox)");
-        println!("ou Application (Chromium) → Cookies → https://bandcamp.com → copie la valeur de « identity ».");
-        secrets::clean(&read_secret("Valeur du cookie (saisie masquée) : ")?)
-    };
+fn login(force: bool) -> Result<()> {
+    // Seule méthode : le cookie `identity` copié du navigateur (Bandcamp bloque le login par
+    // formulaire hors navigateur — reCAPTCHA Enterprise sur /login_cb). Seul le cookie est
+    // enregistré, jamais de mot de passe.
+    println!("Dans ton navigateur connecté à Bandcamp : outils de développement → Stockage (Firefox)");
+    println!("ou Application (Chromium) → Cookies → https://bandcamp.com → copie la valeur de « identity ».");
+    let identity = secrets::clean(&read_secret("Valeur du cookie (saisie masquée) : ")?);
     if identity.is_empty() {
         bail!("rien de collé");
     }
@@ -582,7 +551,7 @@ fn main() -> Result<()> {
             println!("\nChamps détectés dans la page :\n{keys}");
             Ok(())
         }
-        Some("login") => login(args.iter().any(|a| a == "--force"), args.iter().any(|a| a == "--form")),
+        Some("login") => login(args.iter().any(|a| a == "--force")),
         Some("logout") => {
             secrets::delete();
             println!("Cookie supprimé.");

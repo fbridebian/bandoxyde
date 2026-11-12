@@ -1067,13 +1067,8 @@ fn set_album(h: &AlbumHeader, info: &AlbumInfo, covers: &CoverCache) {
 }
 
 fn show_login(window: &adw::ApplicationWindow, ev_tx: async_channel::Sender<Event>) {
-    // --- Méthode : cookie copié du navigateur, ou formulaire Bandcamp (POST /login_cb)
-    let method = adw::ComboRow::builder()
-        .title("Méthode")
-        .model(&gtk::StringList::new(&["Cookie « identity » du navigateur", "Identifiant + mot de passe"]))
-        .selected(0)
-        .build();
-
+    // Identification par cookie uniquement : Bandcamp bloque le login par formulaire hors
+    // navigateur (reCAPTCHA Enterprise sur /login_cb), donc on ne le propose pas.
     let cookie_entry = gtk::PasswordEntry::builder()
         .show_peek_icon(true)
         .placeholder_text("Valeur du cookie « identity »")
@@ -1085,56 +1080,19 @@ fn show_login(window: &adw::ApplicationWindow, ev_tx: async_channel::Sender<Even
         .build();
     cookie_hint.add_css_class("dim-label");
     cookie_hint.add_css_class("caption");
-    let cookie_page = gtk::Box::new(gtk::Orientation::Vertical, 6);
-    cookie_page.append(&cookie_hint);
-    cookie_page.append(&cookie_entry);
-
-    let user_entry = gtk::Entry::builder().placeholder_text("Email ou nom d'utilisateur").build();
-    let pass_entry = gtk::PasswordEntry::builder().show_peek_icon(true).placeholder_text("Mot de passe").build();
-    let tf_entry = gtk::PasswordEntry::builder()
-        .show_peek_icon(true)
-        .placeholder_text("Code 2FA (si activé, sinon laisser vide)")
-        .build();
-    let form_note = gtk::Label::builder()
-        .label("Le mot de passe n'est ni enregistré ni affiché ; seul le cookie de session résultant est conservé.")
-        .wrap(true)
-        .xalign(0.0)
-        .build();
-    form_note.add_css_class("dim-label");
-    form_note.add_css_class("caption");
-    let form_page = gtk::Box::new(gtk::Orientation::Vertical, 6);
-    form_page.append(&user_entry);
-    form_page.append(&pass_entry);
-    form_page.append(&tf_entry);
-    form_page.append(&form_note);
-
-    let method_stack = gtk::Stack::new();
-    method_stack.add_titled(&cookie_page, Some("cookie"), "Cookie");
-    method_stack.add_titled(&form_page, Some("form"), "Formulaire");
-    method_stack.set_visible_child_name("cookie");
-    method.connect_notify_local(Some("selected"), {
-        let stack = method_stack.clone();
-        move |c, _| stack.set_visible_child_name(if c.selected() == 0 { "cookie" } else { "form" })
-    });
 
     let ephemeral = gtk::CheckButton::with_label("Ne pas enregistrer sur cet ordinateur (session éphémère)");
     ephemeral.set_tooltip_text(Some("Le cookie reste en mémoire pour cette session uniquement : rien n'est écrit sur disque."));
 
-    // ComboRow = GtkListBoxRow : conteneur ListBox obligatoire (voir row1 de l'Explorer).
-    let method_list = gtk::ListBox::new();
-    method_list.add_css_class("boxed-list");
-    method_list.set_selection_mode(gtk::SelectionMode::None);
-    method_list.append(&method);
-
     let content = gtk::Box::new(gtk::Orientation::Vertical, 12);
-    content.append(&method_list);
-    content.append(&method_stack);
+    content.append(&cookie_hint);
+    content.append(&cookie_entry);
     content.append(&ephemeral);
 
     let dialog = adw::MessageDialog::builder()
         .transient_for(window)
         .heading("Connexion à Bandcamp")
-        .body("Cookie « identity » copié du navigateur, ou connexion par formulaire (identifiant + mot de passe, code 2FA si demandé).")
+        .body("Colle le cookie « identity » de ta session navigateur (Bandcamp bloque le formulaire hors navigateur).")
         .extra_child(&content)
         .build();
     dialog.add_responses(&[("cancel", "Annuler"), ("ok", "Se connecter")]);
@@ -1146,52 +1104,24 @@ fn show_login(window: &adw::ApplicationWindow, ev_tx: async_channel::Sender<Even
             return;
         }
         let persist = !ephemeral.is_active();
-        let form_mode = method.selected() == 1;
-        if form_mode {
-            // Formulaire : POST /login_cb en arrière-plan (jamais de mot de passe persisté).
-            let (u, p, tf) = (user_entry.text().to_string(), pass_entry.text().to_string(), tf_entry.text().to_string());
-            let ev_tx = ev_tx.clone();
-            thread::spawn(move || {
-                let r = (|| -> anyhow::Result<(Fan, String)> {
-                    let out = bcplayer::login::login_form(&u, &p, if tf.trim().is_empty() { None } else { Some(tf.trim()) })?;
-                    let Some(id) = out.identity.clone() else {
-                        let msg = if out.needs_twofactor {
-                            "Un code 2FA est demandé : saisis-le dans le champ prévu, puis réessaie.".to_string()
-                        } else if out.needs_captcha {
-                            "reCAPTCHA exigé par Bandcamp pour ce client non-navigateur : passe en méthode « Cookie » (en haut) et colle le cookie « identity » copié du navigateur.".to_string()
-                        } else {
-                            format!("Connexion refusée : {}", out.error.unwrap_or_else(|| "identifiants invalides".into()))
-                        };
-                        return Err(anyhow::anyhow!(msg));
-                    };
-                    let (fan, _) = Account::new(&id).fan().map_err(|e| anyhow::anyhow!("Session refusée : {e:#}"))?;
-                    if persist {
-                        secrets::save(&id).map_err(|e| anyhow::anyhow!("{e:#}"))?;
-                    }
-                    Ok((fan, id))
-                })();
-                let _ = ev_tx.send_blocking(Event::Account(r.map(|(fan, id)| (fan, id, persist)).map_err(|e| format!("{e:#}"))));
-            });
-        } else {
-            let id = secrets::clean(&cookie_entry.text());
-            if id.is_empty() {
-                return;
-            }
-            let ev_tx = ev_tx.clone();
-            thread::spawn(move || {
-                let r = Account::new(&id)
-                    .fan()
-                    .map_err(|e| format!("Cookie refusé : {e:#}"))
-                    .and_then(|(fan, _)| {
-                        if persist {
-                            secrets::save(&id).map(|_| fan).map_err(|e| format!("{e:#}"))
-                        } else {
-                            Ok(fan)
-                        }
-                    });
-                let _ = ev_tx.send_blocking(Event::Account(r.map(|fan| (fan, id, persist))));
-            });
+        let id = secrets::clean(&cookie_entry.text());
+        if id.is_empty() {
+            return;
         }
+        let ev_tx = ev_tx.clone();
+        thread::spawn(move || {
+            let r = Account::new(&id)
+                .fan()
+                .map_err(|e| format!("Cookie refusé : {e:#}"))
+                .and_then(|(fan, _)| {
+                    if persist {
+                        secrets::save(&id).map(|_| fan).map_err(|e| format!("{e:#}"))
+                    } else {
+                        Ok(fan)
+                    }
+                });
+            let _ = ev_tx.send_blocking(Event::Account(r.map(|fan| (fan, id, persist))));
+        });
     });
     dialog.present();
 }
