@@ -1597,6 +1597,7 @@ fn build_ui(app: &adw::Application) {
                         };
                         toast(&ctx.toasts, &format!("Aucune piste récupérable dans cette playlist{detail}"));
                     } else {
+                        playing_playlist.set(true);
                         album_header.root.set_visible(false);
                         covers.show(&now_cover, None);
                         now_title.set_label(&name);

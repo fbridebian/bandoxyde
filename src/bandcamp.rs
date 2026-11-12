@@ -410,9 +410,12 @@ pub struct FanPlaylistPage {
     pub id: i64,
     pub title: String,
     pub tracks: Vec<PlaylistTrackRef>,
+    /// Curseur de pagination (format actuel : pistes chargées par lots de 50).
+    pub next_cursor: Option<i64>,
 }
 
 const PLAYLIST_TRACKS_URL: &str = "https://bandcamp.com/api/playlist/1/load_web_tracks_async";
+const PLAYER_DATA_URL: &str = "https://bandcamp.com/api/player/2/player_data_web";
 
 #[derive(Deserialize)]
 struct PlaylistBlob {
@@ -427,7 +430,30 @@ struct PlaylistAppData {
     title: Option<String>,
     #[serde(default)]
     tracks: Vec<RawPlaylistTrack>,
+    /// Format actuel : les pistes vivent dans `tracklist`, par lots de 50.
+    tracklist: Option<RawTracklist>,
     additional_track_ids: Option<Vec<i64>>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+struct RawTracklist {
+    #[serde(default)]
+    tracks: Vec<RawPlaylistTrack>,
+    next_cursor: Option<serde_json::Value>,
+}
+
+#[derive(Deserialize)]
+struct PlayerDataResponse {
+    tracklist: Option<RawTracklist>,
+}
+
+fn cursor_i64(v: &serde_json::Value) -> Option<i64> {
+    match v {
+        serde_json::Value::Number(n) => n.as_i64(),
+        serde_json::Value::String(s) => s.parse().ok(),
+        _ => None,
+    }
 }
 
 #[derive(Deserialize)]
@@ -467,17 +493,14 @@ fn art_id_url(v: &Option<serde_json::Value>) -> Option<String> {
 }
 
 /// Extrait le `data-blob` de l'élément `#PlaylistPage` (la page en contient d'autres,
-/// comme `pagedata` : on se limite à la balise porteuse de cet identifiant).
+/// comme `pagedata` : on cherche le premier après l'ancre, dans la même balise).
 fn extract_playlist_blob(html: &str) -> Option<String> {
     const ANCHOR: &str = "id=\"PlaylistPage\"";
-    let anchor = html.find(ANCHOR)?;
-    let tag_start = html[..anchor].rfind("<div")?;
-    let tag_end = tag_start + html[tag_start..].find('>')?;
-    let tag = &html[tag_start..tag_end];
     const NEEDLE: &str = "data-blob=\"";
-    let start = tag.find(NEEDLE)? + NEEDLE.len();
-    let len = tag[start..].find('"')?;
-    Some(decode_entities(&tag[start..start + len]))
+    let anchor = html.find(ANCHOR)? + ANCHOR.len();
+    let start = anchor + html[anchor..].find(NEEDLE)? + NEEDLE.len();
+    let len = html[start..].find('"')?;
+    Some(decode_entities(&html[start..start + len]))
 }
 
 /// Décode une playlist Bandcamp depuis le HTML de sa page.
@@ -487,10 +510,18 @@ fn parse_fan_playlist(html: &str) -> Result<(FanPlaylistPage, Vec<i64>)> {
     let blob: PlaylistBlob = serde_json::from_str(&blob).context("JSON data-blob de playlist invalide")?;
     let app = blob.app_data.ok_or_else(|| anyhow!("appData absent de la playlist"))?;
     let id = app.playlist_id.ok_or_else(|| anyhow!("playlistId absent de la playlist"))?;
+    let (tracks, next_cursor) = match &app.tracklist {
+        Some(tl) => (
+            tl.tracks.iter().map(map_playlist_track).collect(),
+            tl.next_cursor.as_ref().and_then(cursor_i64),
+        ),
+        None => (app.tracks.iter().map(map_playlist_track).collect(), None),
+    };
     let page = FanPlaylistPage {
         id,
         title: app.title.unwrap_or_else(|| "(sans titre)".into()),
-        tracks: app.tracks.iter().map(map_playlist_track).collect(),
+        tracks,
+        next_cursor,
     };
     Ok((page, app.additional_track_ids.unwrap_or_default()))
 }
@@ -521,6 +552,32 @@ fn post_json(url: &str, body: &str, identity: Option<&str>) -> Result<String> {
 pub fn fetch_fan_playlist(url: &str, identity: Option<&str>) -> Result<FanPlaylistPage> {
     let html = fetch_page(url, identity)?;
     let (mut page, additional) = parse_fan_playlist(&html)?;
+    let mut pages = 0;
+    while let Some(cursor) = page.next_cursor {
+        if pages >= 100 {
+            eprintln!("playlist « {} » : trop de pages, arrêt de la pagination", page.title);
+            break;
+        }
+        let body = serde_json::json!({ "item_type": "playlist", "item_id": page.id, "next_cursor": cursor }).to_string();
+        match post_json(PLAYER_DATA_URL, &body, identity) {
+            Ok(raw) => match serde_json::from_str::<PlayerDataResponse>(&raw) {
+                Ok(resp) => {
+                    let tl = resp.tracklist.unwrap_or_default();
+                    page.tracks.extend(tl.tracks.iter().map(map_playlist_track));
+                    page.next_cursor = tl.next_cursor.as_ref().and_then(cursor_i64);
+                }
+                Err(e) => {
+                    eprintln!("suite de la playlist illisible : {e}");
+                    page.next_cursor = None;
+                }
+            },
+            Err(e) => {
+                eprintln!("suite de la playlist indisponible : {e:#}");
+                page.next_cursor = None;
+            }
+        }
+        pages += 1;
+    }
     if !additional.is_empty() {
         let body = serde_json::json!({ "playlist_id": page.id, "track_ids": additional }).to_string();
         match post_json(PLAYLIST_TRACKS_URL, &body, identity) {
@@ -653,14 +710,18 @@ mod tests {
                 "playlistId": 777,
                 "title": "Favoris & co",
                 "isPrivate": true,
-                "additionalTrackIds": [9],
-                "tracks": [
+                "tracklist": {
+                    "itemType": "playlist",
+                    "itemId": 777,
+                    "nextCursor": 2,
+                    "tracks": [
                     {"id": 1, "title": "Un", "artistName": "Noah", "duration": 61.5, "artId": 456,
                      "album": {"id": 2, "title": "Lacunae", "url": "https://noah390.bandcamp.com/album/lacunae"}},
                     {"id": 3, "title": "Orpheline", "artistName": "Seule", "duration": 120, "artId": "789", "album": null},
                     {"id": 4, "title": "Piège", "artistName": "X", "duration": 0, "artId": 1,
                      "album": {"id": 5, "title": "Y", "url": "https://evil.com/album/z"}}
-                ]
+                    ]
+                }
             }
         })
         .to_string();
@@ -671,7 +732,8 @@ mod tests {
         );
         let (page, additional) = parse_fan_playlist(&html).unwrap();
         assert_eq!((page.id, page.title.as_str()), (777, "Favoris & co"));
-        assert_eq!(additional, vec![9]);
+        assert_eq!(additional, Vec::<i64>::new());
+        assert_eq!(page.next_cursor, Some(2));
         assert_eq!(page.tracks.len(), 3);
         let t0 = &page.tracks[0];
         assert_eq!(t0.title, "Un");
@@ -684,6 +746,32 @@ mod tests {
         // Hors bandcamp.com : l'URL d'album est écartée (le cookie n'irait pas là-bas,
         // mais une page arbitraire n'est pas jouable non plus).
         assert_eq!(page.tracks[2].album_url, None);
+    }
+
+    #[test]
+    fn fan_playlist_legacy_parsing() {
+        let blob = serde_json::json!({
+            "appData": {
+                "playlistId": 42,
+                "title": "Ancien format",
+                "additionalTrackIds": [9],
+                "tracks": [
+                    {"id": 1, "title": "Un", "artistName": "Noah", "duration": 61.5, "artId": 456,
+                     "album": {"id": 2, "title": "Lacunae", "url": "https://noah390.bandcamp.com/album/lacunae"}}
+                ]
+            }
+        })
+        .to_string();
+        let escaped = blob.replace('&', "&amp;").replace('"', "&quot;");
+        let html = format!(
+            r#"<html><body><div id="PlaylistPage" data-blob="{}"></div></body></html>"#,
+            escaped
+        );
+        let (page, additional) = parse_fan_playlist(&html).unwrap();
+        assert_eq!(page.id, 42);
+        assert_eq!(additional, vec![9]);
+        assert_eq!(page.next_cursor, None);
+        assert_eq!(page.tracks.len(), 1);
     }
 
     #[test]
