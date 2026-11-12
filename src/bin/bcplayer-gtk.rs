@@ -10,6 +10,7 @@ use bcplayer::account::{Account, Fan, Item, ListKind};
 use bcplayer::bandcamp::{self, Album, AlbumInfo, Track};
 use bcplayer::player::Player;
 use bcplayer::library::{self, Msg};
+use bcplayer::playlists::{self, Entry as PlaylistEntry, Playlist};
 use bcplayer::{covers, secrets};
 use gtk::glib;
 use mpris_server::{Metadata, PlaybackStatus, Player as MprisPlayer, Time, TrackId};
@@ -50,6 +51,8 @@ enum Event {
     /// Mise à jour d'une liste (cache, nouveautés…), voir `library::sync`.
     ListMsg { kind: ListKind, msg: Msg },
     SyncDone { kind: ListKind, result: Result<(), String> },
+    /// File construite depuis une playlist : (piste, page source) + éléments en échec.
+    PlaylistTracks { name: String, tracks: Vec<(Track, String)>, failed: Vec<String> },
     Cover(String, Vec<u8>),
     ShowLogin,
 }
@@ -277,7 +280,7 @@ fn update_status(lv: &ListView) {
     lv.status.set_label(&if lv.syncing.get() { format!("{base} · synchronisation…") } else { base });
 }
 
-fn build_list_page(kind: ListKind, covers: Rc<CoverCache>, on_login: impl Fn() + 'static) -> Rc<ListView> {
+fn build_list_page(kind: ListKind, covers: Rc<CoverCache>, on_login: impl Fn() + 'static, ctx: Rc<UiCtx>) -> Rc<ListView> {
     // Page « connexion requise »
     let login_btn = gtk::Button::with_label("Se connecter");
     login_btn.add_css_class("suggested-action");
@@ -307,33 +310,61 @@ fn build_list_page(kind: ListKind, covers: Rc<CoverCache>, on_login: impl Fn() +
     });
     let filtered = gtk::FilterListModel::new(Some(store.clone()), Some(filter.clone()));
     let selection = gtk::NoSelection::new(Some(filtered.clone()));
+    // Accès au modèle depuis les lignes recyclées (voir le bouton « ajouter à une playlist »).
+    let model_slot: Rc<RefCell<Option<gtk::SelectionModel>>> = Rc::new(RefCell::new(None));
 
     // Lignes : pochette | titre + artiste | icône lecture
     let factory = gtk::SignalListItemFactory::new();
-    factory.connect_setup(|_, item| {
-        let Some(item) = item.downcast_ref::<gtk::ListItem>() else { return };
-        let img = gtk::Image::from_icon_name(PLACEHOLDER_ICON);
-        img.set_pixel_size(48);
-        let title = gtk::Label::builder().xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).build();
-        let sub = gtk::Label::builder().xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).build();
-        sub.add_css_class("dim-label");
-        sub.add_css_class("caption");
-        let txt = gtk::Box::new(gtk::Orientation::Vertical, 2);
-        txt.set_hexpand(true);
-        txt.set_valign(gtk::Align::Center);
-        txt.append(&title);
-        txt.append(&sub);
-        let play = gtk::Image::from_icon_name("media-playback-start-symbolic");
-        play.add_css_class("dim-label");
-        let row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
-        row.set_margin_top(6);
-        row.set_margin_bottom(6);
-        row.set_margin_start(10);
-        row.set_margin_end(12);
-        row.append(&img);
-        row.append(&txt);
-        row.append(&play);
-        item.set_child(Some(&row));
+    factory.connect_setup({
+        let ctx = ctx.clone();
+        let model_slot = model_slot.clone();
+        move |_, item| {
+            let Some(item) = item.downcast_ref::<gtk::ListItem>() else { return };
+            let img = gtk::Image::from_icon_name(PLACEHOLDER_ICON);
+            img.set_pixel_size(48);
+            let title = gtk::Label::builder().xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).build();
+            let sub = gtk::Label::builder().xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).build();
+            sub.add_css_class("dim-label");
+            sub.add_css_class("caption");
+            let txt = gtk::Box::new(gtk::Orientation::Vertical, 2);
+            txt.set_hexpand(true);
+            txt.set_valign(gtk::Align::Center);
+            txt.append(&title);
+            txt.append(&sub);
+            let play = gtk::Image::from_icon_name("media-playback-start-symbolic");
+            play.add_css_class("dim-label");
+            let add = gtk::Button::from_icon_name("list-add-symbolic");
+            add.add_css_class("flat");
+            add.set_valign(gtk::Align::Center);
+            add.set_tooltip_text(Some("Ajouter à une playlist"));
+            add.connect_clicked({
+                let ctx = ctx.clone();
+                let model_slot = model_slot.clone();
+                move |btn| {
+                    let Ok(pos) = btn.widget_name().parse::<u32>() else { return };
+                    let Some(model) = model_slot.borrow().clone() else { return };
+                    let Some(obj) = model.item(pos).and_downcast::<glib::BoxedAnyObject>() else { return };
+                    let entry = {
+                        let it = obj.borrow::<Item>();
+                        PlaylistEntry::from_item(&it, now_secs())
+                    };
+                    match entry {
+                        Some(e) => add_to_playlist_dialog(&ctx, e),
+                        None => toast(&ctx.toasts, "Cet élément n'a pas de lien de page Bandcamp"),
+                    }
+                }
+            });
+            let row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+            row.set_margin_top(6);
+            row.set_margin_bottom(6);
+            row.set_margin_start(10);
+            row.set_margin_end(12);
+            row.append(&img);
+            row.append(&txt);
+            row.append(&play);
+            row.append(&add);
+            item.set_child(Some(&row));
+        }
     });
     factory.connect_bind({
         let covers = covers.clone();
@@ -348,6 +379,10 @@ fn build_list_page(kind: ListKind, covers: Rc<CoverCache>, on_login: impl Fn() +
             let it = obj.borrow::<Item>();
             title.set_label(&it.title);
             sub.set_label(&format!("{} · {}", it.artist, kind_label(&it.kind)));
+            // Les lignes sont recyclées : le bouton connaît sa position dans la liste.
+            if let Some(add) = img.next_sibling().and_downcast::<gtk::Box>().and_then(|t| t.next_sibling()).and_then(|p| p.next_sibling()).and_downcast::<gtk::Button>() {
+                add.set_widget_name(&item.position().to_string());
+            }
             covers.show(&img, it.art_url.as_deref()); // téléchargée seulement pour les lignes visibles
         }
     });
@@ -360,6 +395,8 @@ fn build_list_page(kind: ListKind, covers: Rc<CoverCache>, on_login: impl Fn() +
             }
         }
     });
+    let sel_model: gtk::SelectionModel = selection.clone().upcast();
+    *model_slot.borrow_mut() = Some(sel_model);
     let view = gtk::ListView::new(Some(selection), Some(factory));
     view.set_single_click_activate(true);
     view.set_show_separators(true);
@@ -422,7 +459,455 @@ fn build_list_page(kind: ListKind, covers: Rc<CoverCache>, on_login: impl Fn() +
     lv
 }
 
+/// État partagé de l'interface pour les playlists (et les boîtes de dialogue).
+struct UiCtx {
+    /// Fenêtre principale, tant qu'elle existe (parent des dialogues).
+    window: RefCell<Option<adw::ApplicationWindow>>,
+    toasts: adw::ToastOverlay,
+    state: Rc<State>,
+    playlists: Rc<RefCell<Vec<Playlist>>>,
+    /// Onglet « Playlists », rempli après sa construction.
+    tab: RefCell<Option<Rc<PlaylistTab>>>,
+    ev_tx: async_channel::Sender<Event>,
+}
+
+fn toast(toasts: &adw::ToastOverlay, msg: &str) {
+    toasts.add_toast(adw::Toast::new(msg));
+}
+
+fn now_secs() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+/// Dialogue modal attaché à la fenêtre principale (si elle existe déjà).
+fn message_dialog(ctx: &UiCtx, heading: &str, body: &str) -> adw::MessageDialog {
+    let mut b = adw::MessageDialog::builder().heading(heading).body(body);
+    if let Some(w) = ctx.window.borrow().clone() {
+        b = b.transient_for(&w);
+    }
+    b.build()
+}
+
+/// Enregistre les playlists sur disque ; un échec est signalé sans perdre les données.
+fn persist_playlists(ctx: &UiCtx) {
+    if let Err(e) = playlists::save_all(&ctx.playlists.borrow()) {
+        toast(&ctx.toasts, &format!("Enregistrement des playlists impossible : {e:#}"));
+    }
+}
+
+fn playlists_create(ctx: &Rc<UiCtx>, name: &str) -> String {
+    let id = playlists::create(&mut ctx.playlists.borrow_mut(), name, now_secs());
+    persist_playlists(ctx);
+    playlists_refresh(ctx);
+    toast(&ctx.toasts, &format!("Playlist « {name} » créée"));
+    id
+}
+
+fn playlists_add_entry(ctx: &Rc<UiCtx>, id: &str, entry: PlaylistEntry) {
+    let (added, name) = {
+        let mut pls = ctx.playlists.borrow_mut();
+        let added = playlists::add_entry(&mut pls, id, entry.clone());
+        let name = pls.iter().find(|p| p.id == id).map(|p| p.name.clone()).unwrap_or_default();
+        (added, name)
+    };
+    if added {
+        persist_playlists(ctx);
+        playlists_refresh(ctx);
+        playlists_refresh_detail(ctx);
+        toast(&ctx.toasts, &format!("Ajouté à « {name} »"));
+    } else {
+        toast(&ctx.toasts, &format!("Déjà présent dans « {name} »"));
+    }
+}
+
+fn playlists_remove_entry(ctx: &Rc<UiCtx>, id: &str, index: usize) {
+    if playlists::remove_entry(&mut ctx.playlists.borrow_mut(), id, index) {
+        persist_playlists(ctx);
+        playlists_refresh(ctx);
+        playlists_refresh_detail(ctx);
+    }
+}
+
+fn playlists_delete(ctx: &Rc<UiCtx>, id: &str) {
+    let name = {
+        let mut pls = ctx.playlists.borrow_mut();
+        let name = pls.iter().find(|p| p.id == id).map(|p| p.name.clone());
+        playlists::delete(&mut pls, id);
+        name
+    };
+    if let Some(name) = name {
+        if let Some(tab) = ctx.tab.borrow().clone() {
+            if tab.open_id.borrow().as_deref() == Some(id) {
+                *tab.open_id.borrow_mut() = None;
+            }
+        }
+        persist_playlists(ctx);
+        playlists_refresh(ctx);
+        toast(&ctx.toasts, &format!("Playlist « {name} » supprimée"));
+    }
+}
+
+/// Résout les éléments en pistes (pages retéléchargées, les flux expirent) et renvoie le tout.
+fn playlists_play(ctx: &Rc<UiCtx>, name: &str, entries: Vec<PlaylistEntry>) {
+    if entries.is_empty() {
+        toast(&ctx.toasts, "Cette playlist est vide");
+        return;
+    }
+    let identity = ctx.state.identity.borrow().clone();
+    let name = name.to_string();
+    let ev_tx = ctx.ev_tx.clone();
+    thread::spawn(move || {
+        let (tracks, failed) = playlists::resolve_tracks(&entries, identity.as_deref());
+        let _ = ev_tx.send_blocking(Event::PlaylistTracks { name, tracks, failed });
+    });
+}
+
+fn playlists_open(ctx: &Rc<UiCtx>, id: &str) {
+    let Some(tab) = ctx.tab.borrow().clone() else { return };
+    *tab.open_id.borrow_mut() = Some(id.to_string());
+    playlists_refresh_detail(ctx);
+    tab.root.set_visible_child_name("detail");
+}
+
+fn playlists_refresh(ctx: &Rc<UiCtx>) {
+    let Some(tab) = ctx.tab.borrow().clone() else { return };
+    let pls = ctx.playlists.borrow();
+    while let Some(c) = tab.list_box.first_child() {
+        tab.list_box.remove(&c);
+    }
+    for pl in pls.iter() {
+        let row = adw::ActionRow::builder()
+            .title(pl.name.as_str())
+            .subtitle(format!("{} élément(s)", pl.entries.len()))
+            .activatable(true)
+            .build();
+        let (ctx2, id) = (ctx.clone(), pl.id.clone());
+        row.connect_activated(move |_| playlists_open(&ctx2, &id));
+        tab.list_box.append(&row);
+    }
+    let n = pls.len();
+    if n == 1 {
+        tab.status.set_label("1 playlist");
+    } else {
+        tab.status.set_label(&format!("{n} playlists"));
+    }
+    let open_ok = tab.open_id.borrow().as_ref().is_some_and(|id| pls.iter().any(|p| p.id == *id));
+    tab.root.set_visible_child_name(if open_ok { "detail" } else if n == 0 { "empty" } else { "list" });
+}
+
+fn playlists_refresh_detail(ctx: &Rc<UiCtx>) {
+    let Some(tab) = ctx.tab.borrow().clone() else { return };
+    let Some(id) = tab.open_id.borrow().clone() else { return };
+    let pls = ctx.playlists.borrow();
+    let Some(pl) = pls.iter().find(|p| p.id == id) else { return };
+    tab.detail_title.set_label(&pl.name);
+    let n = pl.entries.len();
+    if n == 1 {
+        tab.detail_status.set_label("1 élément");
+    } else {
+        tab.detail_status.set_label(&format!("{n} éléments"));
+    }
+    while let Some(c) = tab.detail_box.first_child() {
+        tab.detail_box.remove(&c);
+    }
+    for (i, e) in pl.entries.iter().enumerate() {
+        let sub = match e.track_number {
+            Some(_) => format!("{} · morceau", e.artist),
+            None => format!("{} · album", e.artist),
+        };
+        let row = adw::ActionRow::builder().title(e.title.as_str()).subtitle(sub.as_str()).activatable(true).build();
+        let rm = gtk::Button::from_icon_name("user-trash-symbolic");
+        rm.add_css_class("flat");
+        rm.set_valign(gtk::Align::Center);
+        rm.set_tooltip_text(Some("Retirer de la playlist"));
+        {
+            let (ctx2, id) = (ctx.clone(), id.clone());
+            rm.connect_clicked(move |_| playlists_remove_entry(&ctx2, &id, i));
+        }
+        row.add_suffix(&rm);
+        {
+            let (ctx2, e) = (ctx.clone(), e.clone());
+            row.connect_activated(move |_| playlists_play(&ctx2, &e.title, vec![e.clone()]));
+        }
+        tab.detail_box.append(&row);
+    }
+}
+
+/// Boîte de dialogue « ajouter à une playlist » : liste existante ou création.
+fn add_to_playlist_dialog(ctx: &Rc<UiCtx>, entry: PlaylistEntry) {
+    let dialog = message_dialog(ctx, "Ajouter à une playlist", "Choisis une playlist existante ou crée-en une.");
+    let name_entry = gtk::Entry::builder().placeholder_text("Nom d'une nouvelle playlist…").hexpand(true).build();
+    let existing = gtk::ListBox::new();
+    existing.add_css_class("boxed-list");
+    existing.set_selection_mode(gtk::SelectionMode::None);
+    let empty = ctx.playlists.borrow().is_empty();
+    for pl in ctx.playlists.borrow().iter() {
+        let row = adw::ActionRow::builder()
+            .title(pl.name.as_str())
+            .subtitle(format!("{} élément(s)", pl.entries.len()))
+            .activatable(true)
+            .build();
+        let (ctx2, id, entry, dialog) = (ctx.clone(), pl.id.clone(), entry.clone(), dialog.clone());
+        row.connect_activated(move |_| {
+            playlists_add_entry(&ctx2, &id, entry.clone());
+            dialog.force_close();
+        });
+        existing.append(&row);
+    }
+    let scrolled = gtk::ScrolledWindow::builder().child(&existing).min_content_height(180).build();
+    let col = gtk::Box::new(gtk::Orientation::Vertical, 12);
+    if empty {
+        let hint = gtk::Label::new(Some("Aucune playlist pour le moment : donne un nom ci-dessous."));
+        hint.add_css_class("dim-label");
+        col.append(&hint);
+    }
+    col.append(&scrolled);
+    col.append(&name_entry);
+    dialog.set_extra_child(Some(&col));
+    dialog.add_responses(&[("cancel", "Annuler"), ("ok", "Créer et ajouter")]);
+    dialog.set_response_appearance("ok", adw::ResponseAppearance::Suggested);
+    dialog.set_default_response(Some("ok"));
+    dialog.set_close_response("cancel");
+    {
+        let (ctx, entry, name_entry, dialog) = (ctx.clone(), entry, name_entry, dialog.clone());
+        dialog.connect_response(None, move |_, resp| {
+            if resp != "ok" {
+                return;
+            }
+            let name = name_entry.text().trim().to_string();
+            if name.is_empty() {
+                return;
+            }
+            let id = playlists_create(&ctx, &name);
+            playlists_add_entry(&ctx, &id, entry.clone());
+            dialog.force_close();
+        });
+    }
+    dialog.present();
+}
+
+fn new_playlist_dialog(ctx: &Rc<UiCtx>) {
+    let dialog = message_dialog(ctx, "Nouvelle playlist", "Donne un nom à ta playlist.");
+    let name_entry = gtk::Entry::builder().placeholder_text("Nom de la playlist").hexpand(true).build();
+    dialog.set_extra_child(Some(&name_entry));
+    dialog.add_responses(&[("cancel", "Annuler"), ("ok", "Créer")]);
+    dialog.set_response_appearance("ok", adw::ResponseAppearance::Suggested);
+    dialog.set_default_response(Some("ok"));
+    dialog.set_close_response("cancel");
+    {
+        let (ctx, name_entry, dialog) = (ctx.clone(), name_entry, dialog.clone());
+        dialog.connect_response(None, move |_, resp| {
+            if resp != "ok" {
+                return;
+            }
+            let name = name_entry.text().trim().to_string();
+            if name.is_empty() {
+                return;
+            }
+            playlists_create(&ctx, &name);
+            dialog.force_close();
+        });
+    }
+    dialog.present();
+}
+
+/// L'onglet « Playlists » : liste des playlists + détail de la playlist ouverte.
+struct PlaylistTab {
+    root: gtk::Stack, // "empty" | "list" | "detail"
+    list_box: gtk::ListBox,
+    status: gtk::Label,
+    detail_title: gtk::Label,
+    detail_status: gtk::Label,
+    detail_box: gtk::ListBox,
+    open_id: RefCell<Option<String>>,
+}
+
+fn build_playlist_tab(ctx: &Rc<UiCtx>) -> Rc<PlaylistTab> {
+    let new_btn = gtk::Button::with_label("Nouvelle playlist");
+    new_btn.add_css_class("suggested-action");
+    new_btn.add_css_class("pill");
+    let status = gtk::Label::builder().xalign(0.0).hexpand(true).build();
+    status.add_css_class("dim-label");
+    status.add_css_class("caption");
+    status.set_valign(gtk::Align::Center);
+    let top = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    top.append(&new_btn);
+    top.append(&status);
+
+    let list_box = gtk::ListBox::new();
+    list_box.add_css_class("boxed-list");
+    list_box.set_selection_mode(gtk::SelectionMode::None);
+    let list_scroll = gtk::ScrolledWindow::builder().vexpand(true).child(&list_box).build();
+    list_scroll.add_css_class("card");
+    let list_col = gtk::Box::new(gtk::Orientation::Vertical, 8);
+    list_col.append(&top);
+    list_col.append(&list_scroll);
+    let list_page = adw::Clamp::builder()
+        .maximum_size(720)
+        .margin_top(12)
+        .margin_bottom(12)
+        .margin_start(12)
+        .margin_end(12)
+        .child(&list_col)
+        .build();
+
+    let back_btn = icon_button("go-previous-symbolic");
+    back_btn.set_tooltip_text(Some("Toutes les playlists"));
+    let detail_title = gtk::Label::builder().xalign(0.0).hexpand(true).ellipsize(gtk::pango::EllipsizeMode::End).build();
+    detail_title.add_css_class("title-3");
+    detail_title.set_valign(gtk::Align::Center);
+    let play_all_btn = icon_button("media-playback-start-symbolic");
+    play_all_btn.set_tooltip_text(Some("Lire toute la playlist"));
+    let delete_btn = icon_button("user-trash-symbolic");
+    delete_btn.set_tooltip_text(Some("Supprimer la playlist"));
+    let detail_top = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    detail_top.append(&back_btn);
+    detail_top.append(&detail_title);
+    detail_top.append(&play_all_btn);
+    detail_top.append(&delete_btn);
+    let detail_status = gtk::Label::builder().xalign(0.0).build();
+    detail_status.add_css_class("dim-label");
+    detail_status.add_css_class("caption");
+    let detail_box = gtk::ListBox::new();
+    detail_box.add_css_class("boxed-list");
+    detail_box.set_selection_mode(gtk::SelectionMode::None);
+    let detail_scroll = gtk::ScrolledWindow::builder().vexpand(true).child(&detail_box).build();
+    detail_scroll.add_css_class("card");
+    let detail_col = gtk::Box::new(gtk::Orientation::Vertical, 8);
+    detail_col.append(&detail_top);
+    detail_col.append(&detail_status);
+    detail_col.append(&detail_scroll);
+    let detail_page = adw::Clamp::builder()
+        .maximum_size(720)
+        .margin_top(12)
+        .margin_bottom(12)
+        .margin_start(12)
+        .margin_end(12)
+        .child(&detail_col)
+        .build();
+
+    let empty_page = adw::StatusPage::builder()
+        .icon_name("view-list-symbolic")
+        .title("Aucune playlist")
+        .description("Crée une playlist, puis ajoute-y des albums ou des morceaux depuis ta collection, tes souhaits ou le lecteur.")
+        .build();
+
+    let root = gtk::Stack::new();
+    root.add_named(&empty_page, Some("empty"));
+    root.add_named(&list_page, Some("list"));
+    root.add_named(&detail_page, Some("detail"));
+    root.set_visible_child_name("empty");
+
+    let tab = Rc::new(PlaylistTab {
+        root,
+        list_box,
+        status,
+        detail_title,
+        detail_status,
+        detail_box,
+        open_id: RefCell::new(None),
+    });
+
+    new_btn.connect_clicked({
+        let ctx = ctx.clone();
+        move |_| new_playlist_dialog(&ctx);
+    });
+    back_btn.connect_clicked({
+        let ctx = ctx.clone();
+        let tab = tab.clone();
+        move |_| {
+            *tab.open_id.borrow_mut() = None;
+            playlists_refresh(&ctx);
+        }
+    });
+    play_all_btn.connect_clicked({
+        let ctx = ctx.clone();
+        let tab = tab.clone();
+        move |_| {
+            let Some(id) = tab.open_id.borrow().clone() else { return };
+            let pls = ctx.playlists.borrow();
+            if let Some(pl) = pls.iter().find(|p| p.id == id) {
+                let (name, entries) = (pl.name.clone(), pl.entries.clone());
+                drop(pls);
+                playlists_play(&ctx, &name, entries);
+            }
+        }
+    });
+    delete_btn.connect_clicked({
+        let ctx = ctx.clone();
+        let tab = tab.clone();
+        move |_| {
+            let Some(id) = tab.open_id.borrow().clone() else { return };
+            let name = ctx.playlists.borrow().iter().find(|p| p.id == id).map(|p| p.name.clone()).unwrap_or_default();
+            let dialog = message_dialog(&ctx, &format!("Supprimer « {name} » ?"), "Les albums et morceaux restent dans ta collection Bandcamp.");
+            dialog.add_responses(&[("cancel", "Annuler"), ("delete", "Supprimer")]);
+            dialog.set_response_appearance("delete", adw::ResponseAppearance::Destructive);
+            dialog.set_close_response("cancel");
+            {
+                let (ctx, id, dialog) = (ctx.clone(), id, dialog.clone());
+                dialog.connect_response(None, move |_, resp| {
+                    if resp == "delete" {
+                        playlists_delete(&ctx, &id);
+                        dialog.force_close();
+                    }
+                });
+            }
+            dialog.present();
+        }
+    });
+
+    *ctx.tab.borrow_mut() = Some(tab.clone());
+    playlists_refresh(&ctx);
+    tab
+}
+
+/// (Re)construit les lignes de la file d'attente : numéro | titre + artiste · durée | ajout playlist.
+fn fill_rows(
+    list: &gtk::ListBox,
+    rows: &Rc<RefCell<Vec<(adw::ActionRow, gtk::Label)>>>,
+    items: &[(Track, Option<String>)],
+    ctx: &Rc<UiCtx>,
+    tx: &Sender<Cmd>,
+) {
+    while let Some(child) = list.first_child() {
+        list.remove(&child);
+    }
+    rows.borrow_mut().clear();
+    for (i, (t, source_url)) in items.iter().enumerate() {
+        let subtitle = format!("{} · {}", t.artist, fmt_duration(t.duration_secs));
+        let row = adw::ActionRow::builder()
+            .title(glib::markup_escape_text(&t.title))
+            .subtitle(glib::markup_escape_text(&subtitle))
+            .activatable(true)
+            .build();
+        let num = gtk::Label::new(Some(&t.number.to_string()));
+        num.add_css_class("dim-label");
+        num.set_width_chars(3);
+        row.add_prefix(&num);
+        let add = gtk::Button::from_icon_name("list-add-symbolic");
+        add.add_css_class("flat");
+        add.set_valign(gtk::Align::Center);
+        add.set_tooltip_text(Some("Ajouter à une playlist"));
+        if let Some(url) = source_url {
+            let (ctx, t, url) = (ctx.clone(), t.clone(), url.clone());
+            add.connect_clicked(move |_| {
+                add_to_playlist_dialog(&ctx, PlaylistEntry::from_track(&url, &t, now_secs()));
+            });
+        } else {
+            add.set_visible(false);
+        }
+        row.add_suffix(&add);
+        let tx = tx.clone();
+        row.connect_activated(move |_| {
+            let _ = tx.send(Cmd::Play(i));
+        });
+        list.append(&row);
+        rows.borrow_mut().push((row, num));
+    }
+}
+
 const COVER_SIZE: i32 = 200;
+
 
 /// Bloc d'infos de l'onglet Lecteur : pochette, titre, artiste, date, tags, lien, « À propos ».
 struct AlbumHeader {
@@ -631,12 +1116,23 @@ fn build_ui(app: &adw::Application) {
     }
     let covers = CoverCache::new(cover_tx);
 
-    // --- Onglets : Lecteur | Collection | Souhaits
+    // --- Onglets : Lecteur | Playlists | Collection | Souhaits
     let state = Rc::new(State::default());
-    let col_view = build_list_page(ListKind::Collection, covers.clone(), { let t = ev_tx.clone(); move || { let _ = t.try_send(Event::ShowLogin); } });
-    let wish_view = build_list_page(ListKind::Wishlist, covers.clone(), { let t = ev_tx.clone(); move || { let _ = t.try_send(Event::ShowLogin); } });
+    let window_slot: Rc<RefCell<Option<adw::ApplicationWindow>>> = Rc::new(RefCell::new(None));
+    let ctx = Rc::new(UiCtx {
+        window: window_slot.clone(),
+        toasts: toasts.clone(),
+        state: state.clone(),
+        playlists: Rc::new(RefCell::new(playlists::load_all())),
+        tab: RefCell::new(None),
+        ev_tx: ev_tx.clone(),
+    });
+    let col_view = build_list_page(ListKind::Collection, covers.clone(), { let t = ev_tx.clone(); move || { let _ = t.try_send(Event::ShowLogin); } }, ctx.clone());
+    let wish_view = build_list_page(ListKind::Wishlist, covers.clone(), { let t = ev_tx.clone(); move || { let _ = t.try_send(Event::ShowLogin); } }, ctx.clone());
+    let pl_tab = build_playlist_tab(&ctx);
     let view_stack = adw::ViewStack::new();
     view_stack.add_titled_with_icon(&player_page, Some("player"), "Lecteur", "media-playback-start-symbolic");
+    view_stack.add_titled_with_icon(&pl_tab.root, Some("playlists"), "Playlists", "view-list-symbolic");
     view_stack.add_titled_with_icon(&col_view.root, Some("collection"), "Collection", "folder-music-symbolic");
     view_stack.add_titled_with_icon(&wish_view.root, Some("wishlist"), "Souhaits", "starred-symbolic");
     let switcher = adw::ViewSwitcher::builder().stack(&view_stack).policy(adw::ViewSwitcherPolicy::Wide).build();
@@ -716,6 +1212,7 @@ fn build_ui(app: &adw::Application) {
         .default_height(700)
         .content(&toolbar)
         .build();
+    *window_slot.borrow_mut() = Some(window.clone());
 
     // --- Chargement d'une URL (champ de saisie ou clic dans la collection)
     let load_url: Rc<dyn Fn(String)> = {
@@ -959,32 +1456,33 @@ fn build_ui(app: &adw::Application) {
                     *album_art.borrow_mut() = info.art_url.clone();
                     load_btn.set_sensitive(true);
                     view_stack.set_visible_child_name("player");
-                    while let Some(child) = list.first_child() {
-                        list.remove(&child);
-                    }
-                    rows.borrow_mut().clear();
-                    for (i, t) in new_tracks.iter().enumerate() {
-                        let subtitle = format!("{} · {}", t.artist, fmt_duration(t.duration_secs));
-                        let row = adw::ActionRow::builder()
-                            .title(glib::markup_escape_text(&t.title))
-                            .subtitle(glib::markup_escape_text(&subtitle))
-                            .activatable(true)
-                            .build();
-                        let num = gtk::Label::new(Some(&t.number.to_string()));
-                        num.add_css_class("dim-label");
-                        num.set_width_chars(3);
-                        row.add_prefix(&num);
-                        let tx = tx.clone();
-                        row.connect_activated(move |_| { let _ = tx.send(Cmd::Play(i)); });
-                        list.append(&row);
-                        rows.borrow_mut().push((row, num));
-                    }
+                    let items: Vec<(Track, Option<String>)> = new_tracks.iter().map(|t| (t.clone(), Some(info.url.clone()))).collect();
+                    fill_rows(&list, &rows, &items, &ctx, &tx);
                     *tracks.borrow_mut() = new_tracks.clone();
                     let _ = tx.send(Cmd::Load(new_tracks));
                 }
                 Event::Tracks(Err(msg)) => {
                     load_btn.set_sensitive(true);
                     toasts.add_toast(adw::Toast::new(&msg));
+                }
+                Event::PlaylistTracks { name, tracks: resolved, failed } => {
+                    if resolved.is_empty() {
+                        toast(&ctx.toasts, "Aucune piste récupérable dans cette playlist");
+                    } else {
+                        album_header.root.set_visible(false);
+                        covers.show(&now_cover, None);
+                        now_title.set_label(&name);
+                        now_sub.set_label("Playlist");
+                        let items: Vec<(Track, Option<String>)> = resolved.iter().map(|(t, u)| (t.clone(), Some(u.clone()))).collect();
+                        fill_rows(&list, &rows, &items, &ctx, &tx);
+                        let plain: Vec<Track> = resolved.into_iter().map(|(t, _)| t).collect();
+                        *tracks.borrow_mut() = plain.clone();
+                        let _ = tx.send(Cmd::Load(plain));
+                        view_stack.set_visible_child_name("player");
+                        if !failed.is_empty() {
+                            toast(&ctx.toasts, &format!("{} élément(s) ignoré(s) : {}", failed.len(), failed.join(" · ")));
+                        }
+                    }
                 }
                 Event::Now(idx) => {
                     let tr = tracks.borrow();

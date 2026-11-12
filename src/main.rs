@@ -1,5 +1,6 @@
-use bcplayer::{account::{Account, ListKind}, bandcamp, player, secrets};
-use anyhow::{bail, Result};
+use bcplayer::{account::{Account, ListKind}, bandcamp, library, playlists, player, secrets};
+use bcplayer::bandcamp::Track;
+use anyhow::{bail, Context, Result};
 use player::Player;
 use std::io::{BufRead, IsTerminal};
 use std::sync::mpsc;
@@ -31,12 +32,38 @@ fn play(url: String) -> Result<()> {
     println!("Chargement de {url} …");
     let identity = secrets::load();
     let album = bandcamp::fetch_album_auth(&url, identity.as_deref())?;
-    let tracks = album.tracks;
-    println!("« {} » — {}", album.info.title, album.info.artist);
+    let mut head = format!("« {} » — {}", album.info.title, album.info.artist);
     let meta = album.info.meta_line();
     if !meta.is_empty() {
-        println!("{meta}");
+        head.push_str(&format!("\n{meta}"));
     }
+    run_queue(album.tracks, &head)
+}
+
+/// Joue une playlist locale : les pages sont retéléchargées pour obtenir des flux valides.
+fn play_playlist(name: &str) -> Result<()> {
+    let pls = playlists::load_all();
+    let pl = pls
+        .iter()
+        .find(|p| p.name == name)
+        .or_else(|| pls.iter().find(|p| library::fold(&p.name) == library::fold(name)))
+        .with_context(|| format!("playlist « {name} » introuvable (essaie `bcplayer playlists`)"))?;
+    if pl.entries.is_empty() {
+        bail!("la playlist « {} » est vide", pl.name);
+    }
+    let identity = secrets::load();
+    let (tracks, failed) = playlists::resolve_tracks(&pl.entries, identity.as_deref());
+    for f in &failed {
+        eprintln!("ignoré : {f}");
+    }
+    if tracks.is_empty() {
+        bail!("aucune piste récupérable dans cette playlist");
+    }
+    run_queue(tracks, &format!("Playlist « {} » ({} élément(s))", pl.name, pl.entries.len()))
+}
+
+fn run_queue(tracks: Vec<Track>, heading: &str) -> Result<()> {
+    println!("{heading}");
     println!("{} piste(s) écoutable(s)", tracks.len());
 
     let mut player = Player::new(tracks)?;
@@ -108,6 +135,8 @@ fn play(url: String) -> Result<()> {
 
 const USAGE: &str = "usage :
   bcplayer <url d'album ou de morceau>   lire un album
+  bcplayer playlists                     lister les playlists locales
+  bcplayer playlist <nom>                lire une playlist locale
   bcplayer login [--force]               enregistrer le cookie « identity » (trousseau du système)
   bcplayer account [--debug] [--count N] afficher le compte, la collection et les souhaits
   bcplayer logout                        supprimer le cookie enregistré
@@ -209,6 +238,20 @@ fn main() -> Result<()> {
             println!("Flux     : {} piste(s) écoutable(s), qualité {}", album.tracks.len(), album.tracks[0].quality);
             println!("\nChamps détectés dans la page :\n{keys}");
             Ok(())
+        }
+        Some("playlists") => {
+            let pls = playlists::load_all();
+            if pls.is_empty() {
+                println!("Aucune playlist (crée-les dans l'interface graphique).");
+            }
+            for p in pls {
+                println!("- {} ({} élément(s))", p.name, p.entries.len());
+            }
+            Ok(())
+        }
+        Some("playlist") => {
+            let Some(name) = args.get(1) else { bail!("usage : bcplayer playlist <nom>") };
+            play_playlist(name)
         }
         Some("login") => login(args.iter().any(|a| a == "--force")),
         Some("logout") => {

@@ -7,7 +7,9 @@
 - Debian/Ubuntu : `sudo apt install libasound2-dev pkg-config`
 - Arch : `sudo pacman -S --needed rust alsa-lib pkgconf base-devel gtk4 libadwaita`
 - Fedora : `sudo dnf install alsa-lib-devel gtk4-devel libadwaita-devel`
-- Interface GTK : GTK ≥ 4.10 et libadwaita ≥ 1.4 requis (sans l'UI : `--no-default-features`, seul alsa est nécessaire)
+- Interface GTK : GTK ≥ 4.12 et libadwaita ≥ 1.4 requis
+- Fonctionnalités cargo : « audio » (alsa) et « ui » (GTK), activées par défaut ;
+  `--no-default-features` ne compile que la bibliothèque (pratique pour `cargo test` sans alsa ni GTK)
 
 ## Build et usage
     cargo build --release
@@ -46,6 +48,22 @@ Test MPRIS : `playerctl -p io.github.bcplayer status` · `playerctl -p io.github
 - Le cookie n'est envoyé qu'aux domaines bandcamp.com (jamais aux domaines personnels d'artistes, redirections comprises).
   Pour les pages d'album, la meilleure qualité de flux proposée est retenue (`BCPLAYER_DEBUG=1` l'affiche).
 
+## Playlists
+Onglet **Playlists** : listes locales d'albums ou de morceaux, conservées sur disque
+(`~/.config/bcplayer/playlists.json`, droits 0600) et indépendantes de la connexion.
+- Création et suppression via le bouton « Nouvelle playlist » et la corbeille du détail.
+- Ajout : bouton **+** sur une ligne de la **Collection** ou des **Souhaits** (album ou morceau
+  entier), ou sur chaque piste de la file d'attente du **Lecteur** (morceau précis).
+- Un élément qui y est déjà (même page et même piste) n'est pas ajouté une seconde fois.
+- Lecture : « Tout lire » enchaîne tous les éléments ; un clic sur un élément ne joue que lui.
+  Les pages Bandcamp sont retéléchargées au moment de jouer pour obtenir des flux valides
+  (les URL de flux expirent) : une connexion n'est requise que pour lancer la lecture.
+- Les éléments introuvables ou sans piste écoutable sont signalés puis ignorés.
+
+En ligne de commande :
+    bcplayer playlists            # lister les playlists locales
+    bcplayer playlist <nom>       # lire une playlist (reconnaissance insensible à la casse)
+
 ## Compte Bandcamp en ligne de commande
     bcplayer login            # colle le cookie « identity » (saisie masquée) ; vérifié puis enregistré
     bcplayer account          # nom du compte + 10 derniers éléments de la collection et des souhaits
@@ -64,10 +82,11 @@ Pendant la lecture, `pw-top` (PipeWire) montre la fréquence réellement utilis�
 ## Architecture
 - `src/bandcamp.rs` : téléchargement + extraction de `data-tralbum` (testé : `cargo test`)
 - `src/player.rs`  : lecteur + file d'attente (rodio/symphonia), indépendant de l'interface
+- `src/playlists.rs` : playlists locales (stockage, édition, résolution en pistes ; testé)
 - `src/main.rs`    : CLI minimale
 - `src/bin/bcplayer-gtk.rs` : interface GTK4/libadwaita (thread audio + canaux Cmd/Event)
 
 ## Suite prévue
-3. Playlists locales, cache hors-ligne connectée (cookie de session), MPRIS, cache hors-ligne
+4. Cache hors-ligne connectée (cookie de session), cache hors-ligne
 
 Note : le Cargo.lock fige quelques dépendances pour compiler avec Cargo 1.75 ; avec un Rust récent, tu peux le supprimer.
