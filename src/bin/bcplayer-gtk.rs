@@ -2307,26 +2307,34 @@ fn build_ui(app: &adw::Application) {
                     toasts.add_toast(adw::Toast::new(&msg));
                 }
                 Event::Explorer { mode, page, result, append } => {
-                    xv.filters.set_visible(mode == XMode::Discover);
-                    match result {
-                        Ok((rows, total)) => {
-                            let wrap = |items: Vec<XRow>| items.into_iter().map(glib::BoxedAnyObject::new).collect::<Vec<_>>();
-                            if append {
-                                let at = xv.store.n_items();
-                                xv.store.splice(at, 0, &wrap(rows));
-                            } else {
-                                xv.store.splice(0, xv.store.n_items(), &wrap(rows));
+                    // Mise à jour différée à l'idle : évite de modifier la vue pendant la
+                    // présentation d'une frame (warning Gdk « discarded frame » au changement d'onglet).
+                    let (xv, x_state, toasts) = (xv.clone(), x_state.clone(), toasts.clone());
+                    glib::idle_add_local_once(move || {
+                        xv.filters.set_visible(mode == XMode::Discover);
+                        match result {
+                            Ok((rows, total)) => {
+                                let wrap = |items: Vec<XRow>| items.into_iter().map(glib::BoxedAnyObject::new).collect::<Vec<_>>();
+                                if append {
+                                    let at = xv.store.n_items();
+                                    xv.store.splice(at, 0, &wrap(rows));
+                                } else {
+                                    xv.store.splice(0, xv.store.n_items(), &wrap(rows));
+                                }
+                                *x_state.borrow_mut() = (page, total);
+                                let n = xv.store.n_items();
+                                xv.status.set_label(&match mode {
+                                    XMode::Search => format!("{n} résultat(s)"),
+                                    XMode::Discover => format!("{n} affiché(s) sur {total}"),
+                                });
+                                xv.more_btn.set_visible(mode == XMode::Discover && (n as u64) < total);
                             }
-                            *x_state.borrow_mut() = (page, total);
-                            let n = xv.store.n_items();
-                            xv.status.set_label(&match mode {
-                                XMode::Search => format!("{n} résultat(s)"),
-                                XMode::Discover => format!("{n} affiché(s) sur {total}"),
-                            });
-                            xv.more_btn.set_visible(mode == XMode::Discover && (n as u64) < total);
+                            Err(msg) => {
+                                xv.status.set_label(&format!("Erreur : {msg}"));
+                                toasts.add_toast(adw::Toast::new(&msg));
+                            }
                         }
-                        Err(msg) => toasts.add_toast(adw::Toast::new(&msg)),
-                    }
+                    });
                 }
                 Event::Local(result) => {
                     rebuild_local();
