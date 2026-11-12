@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Bandcamp Player
+Comment=Lecteur Bandcamp léger et natif
+Exec=bcplayer-gtk
+Icon=multimedia-audio-player
+Categories=AudioVideo;Audio;Player;GTK;
+StartupWMClass=io.github.bcplayer

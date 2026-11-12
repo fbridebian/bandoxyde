@@ -1,0 +1,354 @@
+//! Bibliothèque locale : cache disque de la collection / des souhaits + synchronisation incrémentale.
+//!
+//! Bandcamp renvoie les éléments du plus récent au plus ancien. On garde la liste complète sur
+//! disque (affichage instantané au lancement) et on ne va chercher que les nouveautés : on s'arrête
+//! dès qu'on retombe sur un élément déjà connu. Une synchronisation complète a lieu périodiquement
+//! (les souhaits disparaissent quand on achète) ou à la demande.
+
+use crate::account::{Account, Item, ListKind, Page};
+use anyhow::{Context, Result};
+use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
+use std::fs;
+use std::io::Write;
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::path::PathBuf;
+use std::time::Duration;
+
+/// Taille de page demandée (repli à 20 si Bandcamp la refuse).
+const PAGE_SIZE: u32 = 100;
+const FALLBACK_PAGE_SIZE: u32 = 20;
+
+/// Opération à appliquer à la liste affichée.
+#[derive(Debug, Clone)]
+pub enum Msg {
+    /// Remplace toute la liste.
+    Replace(Vec<Item>),
+    /// Insère des éléments à la position donnée.
+    Insert { at: usize, items: Vec<Item> },
+}
+
+/// Source de pages (implémentée par `Account` ; simulée dans les tests).
+pub trait Fetch {
+    fn page(&self, kind: ListKind, fan_id: i64, token: Option<&str>, count: u32) -> Result<Page>;
+}
+
+impl Fetch for Account {
+    fn page(&self, kind: ListKind, fan_id: i64, token: Option<&str>, count: u32) -> Result<Page> {
+        self.items(kind, fan_id, token, count).map(|(p, _)| p)
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct Cached {
+    /// Date (secondes Unix) de la dernière synchronisation *complète*.
+    pub full_at: u64,
+    pub items: Vec<Item>,
+}
+
+pub fn key(it: &Item) -> String {
+    match &it.url {
+        Some(u) => u.clone(),
+        None => format!("{}|{}", it.artist, it.title),
+    }
+}
+
+/// Texte "de recherche" : minuscules et sans accents (« BÄRLIN » → « barlin », « numéro » → « numero »).
+pub fn fold(s: &str) -> String {
+    use unicode_normalization::{char::is_combining_mark, UnicodeNormalization};
+    s.nfd().filter(|c| !is_combining_mark(*c)).collect::<String>().to_lowercase()
+}
+
+/// Vrai si `item` correspond à la requête (déjà passée par `fold`). Tous les mots doivent être présents.
+pub fn matches(item: &Item, folded_query: &str) -> bool {
+    if folded_query.is_empty() {
+        return true;
+    }
+    let hay = fold(&format!("{} {}", item.title, item.artist));
+    folded_query.split_whitespace().all(|w| hay.contains(w))
+}
+
+fn kind_name(kind: ListKind) -> &'static str {
+    match kind {
+        ListKind::Collection => "collection",
+        ListKind::Wishlist => "wishlist",
+    }
+}
+
+fn dir() -> Option<PathBuf> {
+    let base = match std::env::var_os("XDG_CACHE_HOME").filter(|v| !v.is_empty()) {
+        Some(x) => PathBuf::from(x),
+        None => PathBuf::from(std::env::var_os("HOME")?).join(".cache"),
+    };
+    Some(base.join("bcplayer").join("library"))
+}
+
+fn path(kind: ListKind, fan_id: i64) -> Option<PathBuf> {
+    Some(dir()?.join(format!("{}-{fan_id}.json", kind_name(kind))))
+}
+
+pub fn load(kind: ListKind, fan_id: i64) -> Option<Cached> {
+    let raw = fs::read(path(kind, fan_id)?).ok()?;
+    serde_json::from_slice(&raw).ok() // fichier illisible ou ancien format : on repart de zéro
+}
+
+pub fn save(kind: ListKind, fan_id: i64, cached: &Cached) -> Result<()> {
+    let p = path(kind, fan_id).context("dossier de cache introuvable")?;
+    let parent = p.parent().unwrap();
+    // Données personnelles (ta collection) : dossier et fichier réservés à ton utilisateur.
+    fs::DirBuilder::new().recursive(true).mode(0o700).create(parent)?;
+    let tmp = p.with_extension("json.tmp");
+    let mut f = fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&tmp)?;
+    f.write_all(&serde_json::to_vec(cached)?)?;
+    drop(f);
+    fs::rename(&tmp, &p)?; // écriture atomique
+    Ok(())
+}
+
+/// Supprime les listes en cache (à la déconnexion).
+pub fn clear() {
+    if let Some(d) = dir() {
+        let _ = fs::remove_dir_all(d);
+    }
+}
+
+fn fetch_page(f: &dyn Fetch, kind: ListKind, fan: i64, token: Option<&str>, size: &mut u32) -> Result<Page> {
+    match f.page(kind, fan, token, *size) {
+        Err(_) if *size > FALLBACK_PAGE_SIZE => {
+            *size = FALLBACK_PAGE_SIZE;
+            f.page(kind, fan, token, *size)
+        }
+        r => r,
+    }
+}
+
+fn keys(items: &[Item]) -> Vec<String> {
+    items.iter().map(key).collect()
+}
+
+/// Synchronise une liste. `emit` reçoit les mises à jour à appliquer à l'affichage, au fil de l'eau.
+/// `now` = secondes Unix, `pause` = délai poli entre deux requêtes.
+pub fn sync(
+    f: &dyn Fetch,
+    kind: ListKind,
+    fan_id: i64,
+    full_refresh: bool,
+    now: u64,
+    pause: Duration,
+    emit: &mut dyn FnMut(Msg),
+) -> Result<()> {
+    let cached = load(kind, fan_id);
+    if let Some(c) = &cached {
+        emit(Msg::Replace(c.items.clone())); // affichage immédiat
+    }
+    let max_age: u64 = match kind {
+        ListKind::Collection => 7 * 86_400,
+        ListKind::Wishlist => 86_400,
+    };
+    let mut size = PAGE_SIZE;
+    let mut token: Option<String> = None;
+
+    match cached {
+        // --- Incrémental : seulement les nouveautés, tout en haut de la liste.
+        Some(c) if !full_refresh && !c.items.is_empty() && now.saturating_sub(c.full_at) < max_age => {
+            let known: HashSet<String> = c.items.iter().map(key).collect();
+            let mut new_items: Vec<Item> = vec![];
+            let mut new_keys: HashSet<String> = HashSet::new();
+            loop {
+                let page = fetch_page(f, kind, fan_id, token.as_deref(), &mut size)?;
+                let mut reached = false;
+                let mut fresh = vec![];
+                for it in page.items {
+                    let k = key(&it);
+                    if known.contains(&k) {
+                        reached = true;
+                        break;
+                    }
+                    if new_keys.insert(k) {
+                        fresh.push(it);
+                    }
+                }
+                if !fresh.is_empty() {
+                    emit(Msg::Insert { at: new_items.len(), items: fresh.clone() });
+                    new_items.extend(fresh);
+                }
+                token = page.last_token;
+                if reached || !page.more_available || token.is_none() {
+                    break;
+                }
+                std::thread::sleep(pause);
+            }
+            if !new_items.is_empty() {
+                new_items.extend(c.items);
+                save(kind, fan_id, &Cached { full_at: c.full_at, items: new_items })?;
+            }
+        }
+        // --- Complète : première fois, cache périodé ou demande explicite.
+        other => {
+            let first_time = other.is_none();
+            let old_keys = other.as_ref().map(|c| keys(&c.items)).unwrap_or_default();
+            let mut all: Vec<Item> = vec![];
+            let mut seen: HashSet<String> = HashSet::new();
+            loop {
+                let page = fetch_page(f, kind, fan_id, token.as_deref(), &mut size)?;
+                let fresh: Vec<Item> = page.items.into_iter().filter(|it| seen.insert(key(it))).collect();
+                if first_time && !fresh.is_empty() {
+                    // Rien d'affiché : on montre les éléments au fur et à mesure.
+                    emit(Msg::Insert { at: all.len(), items: fresh.clone() });
+                }
+                all.extend(fresh);
+                token = page.last_token;
+                if !page.more_available || token.is_none() {
+                    break;
+                }
+                std::thread::sleep(pause);
+            }
+            // Cache déjà affiché : on ne remplace que si quelque chose a changé.
+            if !first_time && keys(&all) != old_keys {
+                emit(Msg::Replace(all.clone()));
+            }
+            save(kind, fan_id, &Cached { full_at: now, items: all })?;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::{Cell, RefCell};
+
+    fn item(n: usize) -> Item {
+        Item {
+            title: format!("T{n}"),
+            artist: "A".into(),
+            url: Some(format!("https://a.bandcamp.com/album/{n}")),
+            kind: "a".into(),
+            art_url: None,
+        }
+    }
+
+    /// Faux serveur : `items` du plus récent au plus ancien, pages de `cap` éléments maximum.
+    struct Mock {
+        items: RefCell<Vec<Item>>,
+        cap: usize,
+        calls: Cell<u32>,
+        fail_above: Option<u32>,
+    }
+    impl Fetch for Mock {
+        fn page(&self, _k: ListKind, _f: i64, token: Option<&str>, count: u32) -> Result<Page> {
+            self.calls.set(self.calls.get() + 1);
+            if let Some(max) = self.fail_above {
+                if count > max {
+                    anyhow::bail!("count trop grand");
+                }
+            }
+            let start: usize = token.map(|t| t.parse().unwrap()).unwrap_or(0);
+            let n = (count as usize).min(self.cap);
+            let items = self.items.borrow();
+            let end = (start + n).min(items.len());
+            Ok(Page {
+                items: items[start..end].to_vec(),
+                last_token: Some(end.to_string()),
+                more_available: end < items.len(),
+            })
+        }
+    }
+
+    fn with_cache_dir<T>(name: &str, f: impl FnOnce() -> T) -> T {
+        let d = std::env::temp_dir().join(format!("bcplayer-test-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        std::env::set_var("XDG_CACHE_HOME", &d);
+        let r = f();
+        let _ = fs::remove_dir_all(&d);
+        r
+    }
+
+    fn run(m: &Mock, full: bool, now: u64) -> Vec<Msg> {
+        let mut out = vec![];
+        sync(m, ListKind::Collection, 7, full, now, Duration::ZERO, &mut |x| out.push(x)).unwrap();
+        out
+    }
+
+    #[test]
+    fn fold_and_match() {
+        assert_eq!(fold("BÄRLIN"), "barlin");
+        assert_eq!(fold("Numéro 6 — Çà et là"), "numero 6 — ca et la");
+        assert_eq!(fold("物の怪 (Mononoke)"), "物の怪 (mononoke)");
+        let it = Item { title: "Resurrection Song".into(), artist: "BÄRLIN".into(), url: None, kind: "t".into(), art_url: None };
+        assert!(matches(&it, ""));
+        assert!(matches(&it, "barlin"));
+        assert!(matches(&it, "resurrection barlin")); // mots dans le désordre
+        assert!(matches(&it, "res song"));
+        assert!(!matches(&it, "barlin xyz"));
+    }
+
+    // Les tests partagent la variable d'environnement XDG_CACHE_HOME : un seul test séquentiel.
+    #[test]
+    fn sync_scenarios() {
+        with_cache_dir("sync", || {
+            let m = Mock { items: RefCell::new((0..250).map(item).collect()), cap: 100, calls: Cell::new(0), fail_above: None };
+
+            // 1. Premier lancement : tout est chargé par morceaux, 3 pages de 100/100/50.
+            let msgs = run(&m, false, 1_000);
+            assert_eq!(m.calls.get(), 3);
+            let shown: usize = msgs.iter().map(|x| match x { Msg::Insert { items, .. } => items.len(), _ => 0 }).sum();
+            assert_eq!(shown, 250);
+            assert_eq!(load(ListKind::Collection, 7).unwrap().items.len(), 250);
+
+            // 2. Relance sans nouveauté : affichage du cache + 1 seule requête, rien d'inséré.
+            m.calls.set(0);
+            let msgs = run(&m, false, 2_000);
+            assert!(matches!(&msgs[0], Msg::Replace(v) if v.len() == 250));
+            assert_eq!(msgs.len(), 1);
+            assert_eq!(m.calls.get(), 1);
+
+            // 3. Trois nouveautés en tête : insérées tout en haut, sans tout retélécharger.
+            m.items.borrow_mut().splice(0..0, (1000..1003).map(item));
+            m.calls.set(0);
+            let msgs = run(&m, false, 3_000);
+            assert_eq!(m.calls.get(), 1);
+            match &msgs[1] {
+                Msg::Insert { at, items } => assert_eq!((*at, items.len()), (0, 3)),
+                _ => panic!("insertion attendue"),
+            }
+            assert_eq!(load(ListKind::Collection, 7).unwrap().items.len(), 253);
+
+            // 4. Plus de 100 nouveautés : les pages suivantes s'insèrent à la suite des précédentes.
+            m.items.borrow_mut().splice(0..0, (2000..2150).map(item));
+            let msgs = run(&m, false, 4_000);
+            let ats: Vec<usize> = msgs.iter().filter_map(|x| if let Msg::Insert { at, .. } = x { Some(*at) } else { None }).collect();
+            assert_eq!(ats, vec![0, 100]);
+            assert_eq!(load(ListKind::Collection, 7).unwrap().items.len(), 403);
+
+            // 5. Une complète périodique détecte les suppressions.
+            m.items.borrow_mut().remove(10);
+            let msgs = run(&m, true, 5_000);
+            assert!(msgs.iter().any(|x| matches!(x, Msg::Replace(v) if v.len() == 402)));
+            assert_eq!(load(ListKind::Collection, 7).unwrap().items.len(), 402);
+
+            // 6. Cache trop vieux (> 7 jours) : resynchronisation complète automatique.
+            m.calls.set(0);
+            run(&m, false, 5_000 + 8 * 86_400);
+            assert!(m.calls.get() >= 5);
+
+            // 7. Si Bandcamp refuse 100 par page, repli sur 20.
+            let m2 = Mock { items: RefCell::new((0..45).map(item).collect()), cap: 100, calls: Cell::new(0), fail_above: Some(20) };
+            let mut got = vec![];
+            sync(&m2, ListKind::Wishlist, 7, false, 1, Duration::ZERO, &mut |x| got.push(x)).unwrap();
+            assert_eq!(load(ListKind::Wishlist, 7).unwrap().items.len(), 45);
+
+            // 8. Fichier de cache illisible : on repart de zéro sans planter.
+            fs::write(path(ListKind::Collection, 7).unwrap(), b"pas du json").unwrap();
+            assert!(load(ListKind::Collection, 7).is_none());
+
+            // 9. Droits restreints sur le cache.
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(path(ListKind::Wishlist, 7).unwrap()).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600);
+
+            clear();
+            assert!(load(ListKind::Wishlist, 7).is_none());
+        });
+    }
+}
