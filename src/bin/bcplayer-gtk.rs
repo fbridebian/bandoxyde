@@ -19,7 +19,6 @@ use gtk::glib;
 use mpris_server::{Metadata, PlaybackStatus, Player as MprisPlayer, Time, TrackId};
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex};
@@ -960,6 +959,8 @@ struct AlbumHeader {
     add_btn: gtk::Button,
     /// Télécharger l'album affiché en mp3 (lecture hors ligne).
     dl_btn: gtk::Button,
+    /// Choisir le dossier de téléchargement mp3 par défaut (surcharge persistée).
+    dir_btn: gtk::Button,
 }
 
 fn info_label(classes: &[&str]) -> gtk::Label {
@@ -1004,11 +1005,16 @@ fn build_album_header() -> AlbumHeader {
     dl_btn.set_tooltip_text(Some("Télécharger l'album en mp3 (lecture hors ligne)"));
     dl_btn.set_valign(gtk::Align::Start);
     dl_btn.set_sensitive(false);
+    let dir_btn = gtk::Button::from_icon_name("folder-open-symbolic");
+    dir_btn.add_css_class("flat");
+    dir_btn.set_tooltip_text(Some("Choisir le dossier de téléchargement mp3 par défaut"));
+    dir_btn.set_valign(gtk::Align::Start);
     let top = gtk::Box::new(gtk::Orientation::Horizontal, 16);
     top.append(&frame);
     top.append(&texts);
     top.append(&add_btn);
     top.append(&dl_btn);
+    top.append(&dir_btn);
 
     let about_text = gtk::Label::builder()
         .xalign(0.0)
@@ -1032,7 +1038,7 @@ fn build_album_header() -> AlbumHeader {
     root.append(&top);
     root.append(&about_list);
     root.set_visible(false);
-    AlbumHeader { root, cover, title, artist, meta, tags, link, about_list, about_row, about_text, add_btn, dl_btn }
+    AlbumHeader { root, cover, title, artist, meta, tags, link, about_list, about_row, about_text, add_btn, dl_btn, dir_btn }
 }
 
 fn set_album(h: &AlbumHeader, info: &AlbumInfo, covers: &CoverCache) {
@@ -1299,7 +1305,7 @@ fn build_ui(app: &adw::Application) {
         Rc::new(move |url: String| {
             load_btn.set_sensitive(false);
             // Album déjà téléchargé hors ligne ? -> lecture depuis le disque, sans réseau.
-            if let Ok(root) = offline::data_root() {
+            for root in offline::offline_roots() {
                 if let Some(album) = offline::try_load_album(&url, &root) {
                     load_btn.set_sensitive(true);
                     let _ = ev_tx.send_blocking(Event::Tracks(Ok(album)));
@@ -1948,7 +1954,7 @@ fn build_ui(app: &adw::Application) {
             if local::page_kind(&url).is_none() {
                 return;
             }
-            let root = offline::data_root().unwrap_or_else(|_| PathBuf::from("."));
+            let root = bcplayer::config::download_dir();
             let dlg = gtk::FileDialog::builder()
                 .title("Dossier de téléchargement (mp3)")
                 .modal(true)
@@ -1969,6 +1975,29 @@ fn build_ui(app: &adw::Application) {
                     })();
                     let _ = ev_tx2.send_blocking(Event::Toast(r.map_err(|e| format!("{e:#}"))));
                 });
+            });
+        }
+    });
+
+    // Dossier de téléchargement mp3 par défaut : enregistré dans ~/.config/bcplayer/config.json.
+    album_header.dir_btn.connect_clicked({
+        let (ev_tx, window) = (ev_tx.clone(), window.clone());
+        move |_| {
+            let current = bcplayer::config::download_dir();
+            let dlg = gtk::FileDialog::builder()
+                .title("Dossier de téléchargement mp3 par défaut")
+                .modal(true)
+                .initial_folder(&gtk::gio::File::for_path(&current))
+                .build();
+            let ev_tx = ev_tx.clone();
+            dlg.select_folder(Some(&window), None::<&gtk::gio::Cancellable>, move |res| {
+                let Ok(file) = res else { return };
+                let Some(p) = file.path() else { return };
+                let msg = match bcplayer::config::set_download_dir(&p) {
+                    Ok(()) => Ok(format!("Dossier de téléchargement par défaut : {}", p.display())),
+                    Err(e) => Err(format!("Erreur : {e:#}")),
+                };
+                let _ = ev_tx.send_blocking(Event::Toast(msg));
             });
         }
     });

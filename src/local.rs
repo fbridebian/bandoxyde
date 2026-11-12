@@ -328,7 +328,7 @@ fn assemble(pl: &LocalPlaylist, resolved: &[(&LocalEntry, Result<Album>)]) -> Re
 /// Recharge la page d'une entrée et estampille ses pistes de l'album d'origine.
 /// Si l'album a été téléchargé hors ligne, il est relu depuis le disque (pas de réseau).
 fn fetch_entry(e: &LocalEntry, identity: Option<&str>) -> Result<Album> {
-    if let Ok(root) = crate::offline::data_root() {
+    for root in crate::offline::offline_roots() {
         if let Some(a) = crate::offline::try_load_album(&e.url, &root) {
             return Ok(a);
         }

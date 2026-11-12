@@ -52,8 +52,9 @@ Test MPRIS : `playerctl -p io.github.bcplayer status` · `playerctl -p io.github
   (droits 0600). Les entrées sont des URL de pages Bandcamp : à la lecture, chaque page est
   rechargée (les URL de flux signées expirent), la piste garde son album d'origine pour l'en-tête.
 - **Explorer** (sans connexion) : champ de recherche globale Bandcamp (albums, morceaux, artistes ;
-  debounce 300 ms ; **un clic sur un artiste affiche la liste de ses albums**, extraite de la grille
-  `#music-grid` de sa page) ; sinon discover avec filtres
+  debounce 300 ms ; **un clic sur un artiste affiche la liste de ses albums** (grille `#music-grid`
+  de sa page `/music`, ou repli par recherche filtrée sur le nom du band si la page redirige)) ;
+  sinon discover avec filtres
   genre / tri (nouveautés, recommandés, best-sellers) / tag / **lieu** / **période** et « Charger plus ».
   Le paramètre serveur `w` de discover n'étant pas fiable (seules 0/90/365 acceptées), la **période
   est filtrée côté client** sur la date de sortie de chaque item.
@@ -75,7 +76,10 @@ Test MPRIS : `playerctl -p io.github.bcplayer status` · `playerctl -p io.github
 
 ## Hors ligne
 - **Téléchargement d'un album en mp3** : bouton dans l'en-tête de l'album (dossier choisi via le sélecteur,
-  par défaut `~/.local/share/bcplayer/music`) ou `bcplayer download <url> [dossier]`. L'album est enregistré
+  par défaut `~/.local/share/bcplayer/music`) ou `bcplayer download <url> [dossier]`.
+  Le **dossier par défaut est réglable dans l'appli** (bouton dossier dans l'en-tête) et persistant
+  (`~/.config/bcplayer/config.json`, droits 0600) ; en CLI : `bcplayer download-dir [dossier]`.
+  La lecture hors ligne consulte ce dossier **et** le dossier par défaut d'usine. L'album est enregistré
   sous `<dossier>/<Artiste>/<Album>/NN - Titre.mp3` + `cover.jpg` + `album.json` (infos complètes : date, tags,
   « À propos », crédits), et un index `<dossier>/index.json` associe les URL de page (album et chaque
   morceau) au dossier.
@@ -103,6 +107,7 @@ Test MPRIS : `playerctl -p io.github.bcplayer status` · `playerctl -p io.github
     bcplayer local play <nom> # lire une playlist locale
     bcplayer local rename <old> <new>   # renommer une playlist locale
     bcplayer download <url> [dossier]   # télécharger un album en mp3 (hors ligne)
+    bcplayer download-dir [dossier]     # voir / définir le dossier de téléchargement mp3 par défaut
     bcplayer offline [--max N]          # pré-télécharger pochettes + infos de la collection (hors ligne)
     bcplayer search <texte> [a|t|b]     # recherche globale Bandcamp (a=albums, t=morceaux, b=artistes)
     bcplayer artist <url-artiste> [nom] # albums d'un artiste (grille de sa page Bandcamp)

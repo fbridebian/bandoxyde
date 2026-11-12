@@ -1,4 +1,4 @@
-use bcplayer::{account::{Account, ListKind}, bandcamp, discover, infocache, library, local, offline, player, playlists, secrets};
+use bcplayer::{account::{Account, ListKind}, bandcamp, config, discover, infocache, library, local, offline, player, playlists, secrets};
 use anyhow::{bail, Result};
 use player::Player;
 use std::io::{BufRead, IsTerminal};
@@ -30,7 +30,7 @@ fn announce(p: &Player) {
 
 fn play(url: String) -> Result<()> {
     // Album déjà téléchargé hors ligne ? -> lecture depuis le disque, sans réseau.
-    if let Ok(root) = offline::data_root() {
+    for root in offline::offline_roots() {
         if let Some(album) = offline::try_load_album(&url, &root) {
             println!("Lecture hors ligne depuis {} ({} piste(s))", root.display(), album.tracks.len());
             return run_player(album);
@@ -43,14 +43,14 @@ fn play(url: String) -> Result<()> {
 }
 
 /// Télécharge un album en mp3 : `bcplayer download <url> [dossier]`
-/// (dossier par défaut : répertoire dédié de l'app, ~/.local/share/bcplayer/music).
+/// (dossier par défaut : répertoire configuré, sinon ~/.local/share/bcplayer/music).
 fn download_cmd(url: &str, dest: Option<&str>) -> Result<()> {
     let identity = secrets::load();
     println!("Chargement de {url} …");
     let album = bandcamp::fetch_album_auth(url, identity.as_deref())?;
     let root = match dest {
         Some(d) => PathBuf::from(d),
-        None => offline::data_root()?,
+        None => config::download_dir(),
     };
     println!("Téléchargement de « {} » ({} piste(s)) dans {} …", album.info.title, album.tracks.len(), root.display());
     let dir = offline::download_album(&album, &root, identity.as_deref())?;
@@ -444,6 +444,7 @@ const USAGE: &str = "usage :
   bcplayer local play <nom>               lire une playlist locale
   bcplayer local rename <old> <new>       renommer une playlist locale
   bcplayer download <url> [dossier]       télécharger un album en mp3 (dossier par défaut : ~/.local/share/bcplayer/music)
+  bcplayer download-dir [dossier]         voir / définir le dossier de téléchargement mp3 par défaut
   bcplayer offline [--max N]              pré-télécharger pochettes + infos de la collection (hors ligne)
   bcplayer search <texte> [a|t|b]         recherche globale Bandcamp (albums/morceaux/artistes)
   bcplayer artist <url-artiste> [nom]     liste les albums d'un artiste (sa page Bandcamp)
@@ -584,6 +585,22 @@ fn main() -> Result<()> {
         Some("download") => {
             let Some(url) = args.get(1) else { bail!("usage : bcplayer download <url> [dossier]") };
             download_cmd(url, args.get(2).map(String::as_str))
+        }
+        Some("download-dir") => {
+            if let Some(d) = args.get(1) {
+                let p = PathBuf::from(d);
+                config::set_download_dir(&p)?;
+                println!("Dossier de téléchargement par défaut enregistré : {}", p.display());
+            } else {
+                match config::load().download_dir {
+                    Some(d) => println!("Dossier de téléchargement par défaut (surcharge enregistrée) : {}", d.display()),
+                    None => println!(
+                        "Dossier de téléchargement par défaut (valeur d'usine) : {}",
+                        config::download_dir().display()
+                    ),
+                }
+            }
+            Ok(())
         }
         Some("search") => search_cmd(&args[1..]),
         Some("discover") => discover_cmd(&args[1..]),

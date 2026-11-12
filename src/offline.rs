@@ -25,6 +25,19 @@ pub fn data_root() -> Result<PathBuf> {
     Ok(base.join("bcplayer").join("music"))
 }
 
+/// Racines consultées pour la lecture hors ligne : le répertoire de téléchargement
+/// configuré d'abord, puis le répertoire par défaut de l'appli s'il est différent
+/// (les albums téléchargés avant un changement de réglage restent trouvés).
+pub fn offline_roots() -> Vec<PathBuf> {
+    let mut roots = vec![crate::config::download_dir()];
+    if let Ok(def) = data_root() {
+        if !roots.contains(&def) {
+            roots.push(def);
+        }
+    }
+    roots
+}
+
 fn now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
