@@ -301,15 +301,33 @@ pub fn post_json(url: &str, body: &str) -> Result<String> {
     Ok(resp.into_string()?)
 }
 
+/// Extrait le crumb d'un endpoint depuis `<meta id="js-crumbs-data" data-crumbs="{...}">`
+/// (présent sur les pages Bandcamp ; rempli quand la requête porte le cookie `identity`).
+pub fn parse_crumbs(html: &str, endpoint: &str) -> Option<String> {
+    let data = extract_attr_after(html, "id=\"js-crumbs-data\"", "data-crumbs")?;
+    let v: serde_json::Value = serde_json::from_str(&data).ok()?;
+    v.get(endpoint).and_then(serde_json::Value::as_str).map(|s| s.to_string())
+}
+
+/// Crumb pour `endpoint` (ex. `collect_item_cb`), récolté sur `page_url` avec le cookie identity.
+pub fn crumb_for(identity: &str, page_url: &str, endpoint: &str) -> Option<String> {
+    let html = fetch_page(page_url, Some(identity)).ok()?;
+    parse_crumbs(&html, endpoint)
+}
+
 /// Ajoute (`add = true`, `POST /collect_item_cb`) ou retire (`POST /uncollect_item_cb`)
 /// un album/morceau de la wishlist du compte — cookie `identity` requis.
 /// `item_type` : "a" (album) ou "t" (morceau). Réponse JSON `{ok: bool}`.
-/// Comme le JS officiel du site : corps JSON avec un « crumb » ; si le crumb est absent ou
-/// invalide, le serveur renvoie un crumb frais (`error:"invalid_crumb"` + `crumb` dans le
-/// corps, ou header `X-BC-Crumb`) et on réessaie avec (jusqu'à 3 fois).
-pub fn wishlist_set(identity: &str, fan_id: i64, item_id: u64, item_type: &str, band_id: u64, add: bool) -> Result<bool> {
-    let path = if add { "https://bandcamp.com/collect_item_cb" } else { "https://bandcamp.com/uncollect_item_cb" };
-    let mut crumb: Option<String> = None;
+/// Comme le JS officiel du site : le POST part vers l'origine de la page (sous-domaine artiste)
+/// avec un corps JSON contenant un « crumb » récolté dans le `js-crumbs-data` de la page ;
+/// si le crumb est absent/invalide, le serveur en renvoie un frais (`error:"invalid_crumb"`
+/// + `crumb` dans le corps, ou header `X-BC-Crumb`) et on réessaie (jusqu'à 3 fois).
+pub fn wishlist_set(identity: &str, page_url: &str, fan_id: i64, item_id: u64, item_type: &str, band_id: u64, add: bool) -> Result<bool> {
+    let ep = if add { "collect_item_cb" } else { "uncollect_item_cb" };
+    let origin = origin_of(page_url);
+    // Domaine perso (custom domain) : le POST part sur bandcamp.com, comme le JS du site.
+    let path = if is_bandcamp_host(&origin) { join_location(&origin, &format!("/{ep}")) } else { format!("https://bandcamp.com/{ep}") };
+    let mut crumb = crumb_for(identity, page_url, ep);
     let mut attempt = 0u32;
     loop {
         attempt += 1;
@@ -324,16 +342,17 @@ pub fn wishlist_set(identity: &str, fan_id: i64, item_id: u64, item_type: &str, 
             body["crumb"] = serde_json::Value::String(c.clone());
         }
         // ureq 2.x : les statuts >= 400 arrivent dans Err(Status) avec la réponse incluse.
-        let (status, resp) = match agent()
-            .post(path)
+        let mut req = agent()
+            .post(&path)
             .set("User-Agent", USER_AGENT)
             .set("Accept", "application/json")
             .set("Content-Type", "application/json")
-            .set("Origin", "https://bandcamp.com")
-            .set("Referer", "https://bandcamp.com/")
-            .set("Cookie", &format!("identity={identity}"))
-            .send_string(&body.to_string())
-        {
+            .set("Origin", &origin)
+            .set("Referer", &format!("{origin}/"));
+        if is_bandcamp_host(&path) {
+            req = req.set("Cookie", &format!("identity={identity}"));
+        }
+        let (status, resp) = match req.send_string(&body.to_string()) {
             Ok(r) => (r.status(), r),
             Err(ureq::Error::Status(code, r)) => (code, r),
             Err(e) => return Err(anyhow::Error::from(e)).context("requête échouée"),
@@ -822,6 +841,15 @@ mod tests {
         assert_eq!(v.get("crumb").and_then(serde_json::Value::as_str), Some("abc123"));
         let v: serde_json::Value = serde_json::from_str(r#"{"ok":true}"#).unwrap();
         assert_eq!(v.get("ok").and_then(serde_json::Value::as_bool), Some(true));
+    }
+
+    #[test]
+    fn crumbs_meta() {
+        let html = r#"<meta id="js-crumbs-data" data-crumbs="{&quot;collect_item_cb&quot;:&quot;XYZ&quot;,&quot;fan_follow_cb&quot;:&quot;ABC&quot;}">"#;
+        assert_eq!(parse_crumbs(html, "collect_item_cb").as_deref(), Some("XYZ"));
+        assert_eq!(parse_crumbs(html, "uncollect_item_cb"), None);
+        assert_eq!(parse_crumbs(r#"<meta id="js-crumbs-data" data-crumbs="{}">"#, "collect_item_cb"), None);
+        assert_eq!(parse_crumbs("<html></html>", "collect_item_cb"), None);
     }
 
     #[test]

@@ -2202,14 +2202,21 @@ fn build_ui(app: &adw::Application) {
 
     // Wishlist : ajoute l'album affiché au compte connecté (POST /collect_item_cb).
     album_header.wish_btn.connect_clicked({
-        let (current_collect, state, ev_tx) = (current_collect.clone(), state.clone(), ev_tx.clone());
+        let (current_collect, state, ev_tx, header_url) =
+            (current_collect.clone(), state.clone(), ev_tx.clone(), header_url.clone());
         move |_| {
             let (Some(id), Some(fan)) = (state.identity.borrow().clone(), state.fan.borrow().clone()) else { return };
             let Some(c) = current_collect.borrow().clone() else { return };
+            // Page Bandcamp affichée : sert à récolter le crumb (js-crumbs-data) et à poster
+            // vers la bonne origine (sous-domaine artiste).
+            let page = {
+                let h = header_url.borrow().clone();
+                if h.is_empty() { "https://bandcamp.com/".to_string() } else { h }
+            };
             let ev_tx = ev_tx.clone();
             thread::spawn(move || {
                 let r: std::result::Result<String, String> =
-                    match bandcamp::wishlist_set(&id, fan.id, c.item_id, &c.item_type, c.band_id, true) {
+                    match bandcamp::wishlist_set(&id, &page, fan.id, c.item_id, &c.item_type, c.band_id, true) {
                         Ok(true) => Ok("Album ajouté à la wishlist.".to_string()),
                         Ok(false) => Err("Bandcamp a refusé (ok=false)".to_string()),
                         Err(e) => Err(format!("{e:#}")),

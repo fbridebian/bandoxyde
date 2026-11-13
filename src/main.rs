@@ -666,7 +666,7 @@ fn main() -> Result<()> {
             let (fan, _) = acc.fan()?;
             let album = bandcamp::fetch_album_auth(url, Some(&identity))?;
             let Some(c) = album.info.collect else { bail!("pas d'identifiants de collecte sur cette page") };
-            let ok = bandcamp::wishlist_set(&identity, fan.id, c.item_id, &c.item_type, c.band_id, action == "add")?;
+            let ok = bandcamp::wishlist_set(&identity, url, fan.id, c.item_id, &c.item_type, c.band_id, action == "add")?;
             println!(
                 "{}",
                 if ok {
