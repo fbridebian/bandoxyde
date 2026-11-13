@@ -301,29 +301,69 @@ pub fn post_json(url: &str, body: &str) -> Result<String> {
     Ok(resp.into_string()?)
 }
 
-/// Jeton CSRF (header) + cookie `csrf_token` d'une session authentifiée (double-submit Rails) :
-/// GET /login avec le cookie `identity` renvoie les deux.
+/// Applique un header `Set-Cookie` au mini-jar (`name=value`), en gérant les suppressions
+/// (valeur vide, ex. max-age=0). Renvoie la paire `name=value` si c'est le cookie `csrf_token`.
+fn apply_set_cookie(jar: &mut Vec<String>, header: &str) -> Option<String> {
+    let pair = header.split(';').next().unwrap_or("").trim().to_string();
+    let mut kv = pair.splitn(2, '=');
+    let name = kv.next().unwrap_or("").to_string();
+    let value = kv.next().unwrap_or("");
+    if name.is_empty() {
+        return None;
+    }
+    if value.is_empty() {
+        jar.retain(|c| c.split('=').next() != Some(name.as_str()));
+        return None;
+    }
+    if let Some(slot) = jar.iter_mut().find(|c| c.split('=').next() == Some(name.as_str())) {
+        *slot = pair.clone();
+    } else {
+        jar.push(pair.clone());
+    }
+    (name == "csrf_token").then_some(pair)
+}
+
+/// Jeton CSRF (header) + cookie `csrf_token` d'une session authentifiée (double-submit Rails).
+/// GET /login avec le cookie `identity` : avec un identity valide, /login répond 302 et le
+/// Set-Cookie csrf_token est sur cette réponse — ureq ne gardant que les headers de la réponse
+/// finale d'une chaîne de redirections, on suit à la main en accumulant les cookies (mini-jar).
 fn csrf_session(identity: &str) -> Result<(String, String)> {
-    let resp = call_with_retry(
-        || {
-            agent()
-                .get("https://bandcamp.com/login")
-                .set("User-Agent", USER_AGENT)
-                .set("Cookie", &format!("identity={identity}"))
-                .call()
-        },
-        true,
-    )?;
-    let cookie = resp
-        .all("set-cookie")
-        .iter()
-        .find_map(|c| {
-            let first = c.split(';').next()?.trim();
-            first.starts_with("csrf_token=").then(|| first.to_string())
-        })
-        .context("cookie csrf_token absent de la réponse de /login")?;
-    let page = resp.into_string()?;
-    let token = extract_attr_after(&page, "name=\"csrf-token\"", "content").context("jeton CSRF absent de /login")?;
+    let agent = agent_noredir();
+    let mut jar: Vec<String> = vec![format!("identity={identity}")];
+    let mut current = "https://bandcamp.com/login".to_string();
+    let mut token = None;
+    let mut csrf_cookie = None;
+    for _ in 0..6 {
+        let resp = call_with_retry(
+            || {
+                agent
+                    .get(&current)
+                    .set("User-Agent", USER_AGENT)
+                    .set("Cookie", &jar.join("; "))
+                    .call()
+            },
+            true,
+        )?;
+        for c in resp.all("set-cookie") {
+            if let Some(pair) = apply_set_cookie(&mut jar, c) {
+                csrf_cookie = Some(pair);
+            }
+        }
+        if (300..400).contains(&resp.status()) {
+            let loc = resp.header("Location").context("redirection sans destination")?.to_string();
+            current = join_location(&current, &loc);
+            continue;
+        }
+        let page = resp.into_string()?;
+        if token.is_none() {
+            token = extract_attr_after(&page, "name=\"csrf-token\"", "content");
+        }
+        break;
+    }
+    let token = token.context("jeton CSRF absent des pages de /login")?;
+    // Double-submit Rails : header == cookie. Si aucun Set-Cookie csrf_token reçu,
+    // on pose nous-mêmes le cookie avec la valeur du meta token.
+    let cookie = csrf_cookie.unwrap_or_else(|| format!("csrf_token={token}"));
     Ok((token, cookie))
 }
 
@@ -797,6 +837,28 @@ mod tests {
         // sans id -> pas de collecte
         let html2 = r#"<script data-tralbum="{&quot;artist&quot;:&quot;A&quot;,&quot;trackinfo&quot;:[{&quot;title&quot;:&quot;x&quot;,&quot;file&quot;:{&quot;mp3-128&quot;:&quot;u&quot;}}]}"></script>"#;
         assert!(parse_album(html2, "").unwrap().info.collect.is_none());
+    }
+
+    #[test]
+    fn set_cookie_jar() {
+        let mut jar = vec!["identity=abc".to_string()];
+        // pose csrf_token, renvoie la paire
+        assert_eq!(
+            apply_set_cookie(&mut jar, "csrf_token=tok%3D; domain=.bandcamp.com; path=/; HttpOnly"),
+            Some("csrf_token=tok%3D".to_string())
+        );
+        assert!(jar.contains(&"csrf_token=tok%3D".to_string()));
+        // autre cookie : ajouté, pas renvoyé
+        assert_eq!(apply_set_cookie(&mut jar, "cart_client_id=xyz; path=/; Secure"), None);
+        assert_eq!(jar.len(), 3);
+        // mise à jour du même nom (pas de doublon)
+        assert_eq!(apply_set_cookie(&mut jar, "csrf_token=tok2; path=/"), Some("csrf_token=tok2".to_string()));
+        assert_eq!(jar.iter().filter(|c| c.starts_with("csrf_token=")).count(), 1);
+        // suppression (valeur vide, max-age=0)
+        assert_eq!(apply_set_cookie(&mut jar, "identity=; max-age=0"), None);
+        assert!(!jar.iter().any(|c| c.starts_with("identity=")));
+        // header mal formé
+        assert_eq!(apply_set_cookie(&mut jar, "  "), None);
     }
 
     #[test]
