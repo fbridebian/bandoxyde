@@ -806,7 +806,7 @@ struct XRow {
     kind: char,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum XMode {
     Search,
     Discover,
@@ -1998,6 +1998,7 @@ fn build_ui(app: &adw::Application) {
         Rc::new(move |url: String, name: String| {
             let ev_tx = ev_tx.clone();
             thread::spawn(move || {
+                eprintln!("[explorer] request_artist url={url:?} nom={name:?}");
                 let r = discover::artist_albums(&url, &name).map(|hits| {
                     let rows: Vec<XRow> = hits
                         .into_iter()
@@ -2012,6 +2013,10 @@ fn build_ui(app: &adw::Application) {
                     let total = rows.len() as u64;
                     (rows, total)
                 });
+                match &r {
+                    Ok((rows, total)) => eprintln!("[explorer] artist_albums OK : {} ligne(s), total {total}", rows.len()),
+                    Err(e) => eprintln!("[explorer] artist_albums ERREUR : {e:#}"),
+                }
                 let _ = ev_tx.send_blocking(Event::Explorer {
                     mode: XMode::Search,
                     page: 0,
@@ -2092,6 +2097,7 @@ fn build_ui(app: &adw::Application) {
         move |_, pos| {
             let Some(obj) = xv.store.item(pos).and_downcast::<glib::BoxedAnyObject>() else { return };
             let row = obj.borrow::<XRow>();
+            eprintln!("[explorer] activation pos={pos} kind={} titre={:?} url={:?}", row.kind, row.title, row.url);
             if row.kind == 'b' {
                 // Artiste : affiche ses albums. Le set_text émet search-changed (debounce
                 // programmé) : on bump la génération + garde-fou pour garder la vue artiste.
@@ -2100,6 +2106,8 @@ fn build_ui(app: &adw::Application) {
                 *artist_guard.borrow_mut() = q.clone();
                 xv.search.set_text(&q);
                 search_gen.set(search_gen.get().wrapping_add(1));
+                xv.status.set_label(&format!("Albums de {q}…"));
+                eprintln!("[explorer] clic artiste -> request_artist url={url:?} nom={q:?}");
                 request_artist(url, q);
             } else if !row.url.is_empty() {
                 load_url(row.url.clone());
@@ -2134,11 +2142,13 @@ fn build_ui(app: &adw::Application) {
                 return;
             }
             let url = bandcamp::origin_of(&page);
+            eprintln!("[lecteur] clic artiste name={name:?} page={page:?} -> url={url:?}");
             view_stack.set_visible_child_name("explorer");
             *artist_guard.borrow_mut() = name.clone();
             xv.search.set_text(&name);
             // Annule le debounce de recherche déclenché par le set_text.
             search_gen.set(search_gen.get().wrapping_add(1));
+            xv.status.set_label(&format!("Albums de {name}…"));
             request_artist(url, name);
         }
     });
@@ -2600,6 +2610,7 @@ fn build_ui(app: &adw::Application) {
                     toasts.add_toast(adw::Toast::new(&msg));
                 }
                 Event::Explorer { mode, page, result, append } => {
+                    eprintln!("[explorer] événement mode={mode:?} page={page} append={append} résultat={}", match &result { Ok((r, t)) => format!("OK {} ligne(s), total {t}", r.len()), Err(e) => format!("ERREUR {e}") });
                     // Mise à jour différée à l'idle : évite de modifier la vue pendant la
                     // présentation d'une frame (warning Gdk « discarded frame » au changement d'onglet).
                     let (xv, x_state, toasts) = (xv.clone(), x_state.clone(), toasts.clone());
