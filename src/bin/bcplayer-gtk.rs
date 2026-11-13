@@ -2001,7 +2001,7 @@ fn build_ui(app: &adw::Application) {
             });
         })
     };
-    // Artiste : liste de ses albums (grille #music-grid de sa page).
+    // Artiste : liste de ses sorties (grille #music-grid : /album/ + /track/).
     let request_artist: Rc<dyn Fn(String, String)> = {
         let ev_tx = ev_tx.clone();
         Rc::new(move |url: String, name: String| {
@@ -2013,10 +2013,10 @@ fn build_ui(app: &adw::Application) {
                         .into_iter()
                         .map(|h| XRow {
                             title: h.name,
-                            sub: format!("{} · album", h.band),
+                            sub: format!("{} · {}", h.band, discover::kind_label(h.kind)),
                             url: h.url,
                             art: h.art_url,
-                            kind: 'a',
+                            kind: h.kind,
                         })
                         .collect();
                     let total = rows.len() as u64;
@@ -2099,7 +2099,7 @@ fn build_ui(app: &adw::Application) {
             rd(page, true);
         }
     });
-    // Clic sur une ligne : album/morceau -> lecture ; artiste -> liste de ses albums.
+    // Clic sur une ligne : album/morceau -> lecture ; artiste -> liste de ses sorties.
     xv.view.connect_activate({
         let (xv, load_url, request_artist, search_gen, artist_guard) =
             (xv.clone(), load_url.clone(), request_artist.clone(), search_gen.clone(), artist_guard.clone());

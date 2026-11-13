@@ -58,7 +58,7 @@ Test MPRIS : `playerctl -p io.github.bcplayer status` · `playerctl -p io.github
   (droits 0600). Les entrées sont des URL de pages Bandcamp : à la lecture, chaque page est
   rechargée (les URL de flux signées expirent), la piste garde son album d'origine pour l'en-tête.
 - **Explorer** (sans connexion) : champ de recherche globale Bandcamp (albums, morceaux, artistes ;
-  debounce 300 ms ; **un clic sur un artiste affiche la liste de ses albums** (grille `#music-grid`
+  debounce 300 ms ; **un clic sur un artiste affiche la liste de ses sorties** (albums + singles, grille `#music-grid`
   de sa page `/music`, ou repli par recherche filtrée sur le nom du band si la page redirige)) ;
   sinon discover avec filtres
   genre / tri (nouveautés, recommandés, best-sellers) / tag / **lieu** / **période** et « Charger plus ».
@@ -121,7 +121,7 @@ Test MPRIS : `playerctl -p io.github.bcplayer status` · `playerctl -p io.github
     bcplayer offline [--max N]          # pré-télécharger pochettes + infos de la collection (hors ligne)
     bcplayer wishlist <add|rm> <url>    # ajouter / retirer un album ou morceau de la wishlist (connecté)
     bcplayer search <texte> [a|t|b]     # recherche globale Bandcamp (a=albums, t=morceaux, b=artistes)
-    bcplayer artist <url-artiste> [nom] # albums d'un artiste (grille de sa page Bandcamp)
+    bcplayer artist <url-artiste> [nom] # albums et morceaux d'un artiste (grille de sa page Bandcamp)
     bcplayer discover [genre] [--sort new|rec|top] [--tag x] [--loc texte] [--days N] [--page N]
                                         # discover Bandcamp, filtres lieu/période côté client
 

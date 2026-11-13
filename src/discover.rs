@@ -160,9 +160,9 @@ pub fn parse_search(raw: &str) -> Result<Vec<SearchHit>> {
     Ok(out)
 }
 
-/// Albums d'un artiste (sans cookie) :
-/// 1. la grille `#music-grid` de sa page `/music` (liens directs) ;
-/// 2. repli : recherche globale filtrée aux albums de ce nom de band — certaines pages
+/// Albums et morceaux d'un artiste (sans cookie) :
+/// 1. la grille `#music-grid` de sa page `/music` (liens `/album/` et `/track/`) ;
+/// 2. repli : recherche globale filtrée aux sorties de ce nom de band — certaines pages
 ///    artiste redirigent (303) vers un album vedette, sans grille.
 pub fn artist_albums(url: &str, artist: &str) -> Result<Vec<SearchHit>> {
     let music_url = format!("{}/music", url.trim_end_matches('/'));
@@ -173,20 +173,22 @@ pub fn artist_albums(url: &str, artist: &str) -> Result<Vec<SearchHit>> {
         }
     }
     let a = crate::library::fold(artist);
-    Ok(search(artist, "")?.into_iter().filter(|h| h.kind == 'a' && crate::library::fold(&h.band) == a).collect())
+    Ok(search(artist, "")?.into_iter().filter(|h| matches!(h.kind, 'a' | 't') && crate::library::fold(&h.band) == a).collect())
 }
 
 /// Analyse le `#music-grid` d'une page artiste :
-/// `<a href="/album/…"><div class="art"><img src="…"/>…<p class="title">Titre</p>`.
+/// `<a href="/album/…">` (kind 'a') ou `<a href="/track/…">` (kind 't', single),
+/// `<div class="art"><img src="…"/>…<p class="title">Titre</p>`.
 pub fn parse_artist_albums(html: &str, page_url: &str, artist: &str) -> Vec<SearchHit> {
     let Some(gi) = html.find("id=\"music-grid\"") else { return vec![] };
     let mut out: Vec<SearchHit> = vec![];
     let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
     let mut rest = &html[gi..];
-    while let Some(off) = rest.find("<a href=\"/album/") {
+    while let Some(off) = ["<a href=\"/album/", "<a href=\"/track/"].iter().filter_map(|p| rest.find(p)).min() {
         let seg = &rest[off..];
         let seg = &seg[..seg.find("</a>").unwrap_or(900).min(seg.len())];
         let Some(href) = bandcamp::extract_attr(seg, "href") else { break };
+        let kind = if href.starts_with("/track/") { 't' } else { 'a' };
         let url = bandcamp::join_location(page_url, &href);
         rest = &rest[off + 1..];
         if !seen.insert(url.clone()) {
@@ -202,7 +204,7 @@ pub fn parse_artist_albums(html: &str, page_url: &str, artist: &str) -> Vec<Sear
             })
             .filter(|t| !t.is_empty())
             .unwrap_or_else(|| href.trim_start_matches('/').replace('-', " "));
-        out.push(SearchHit { kind: 'a', name, band: artist.to_string(), url, art_url });
+        out.push(SearchHit { kind, name, band: artist.to_string(), url, art_url });
     }
     out
 }
@@ -342,14 +344,16 @@ mod tests {
             <li class="music-grid-item"><a href="/album/lacunae">
                 <p class="title">Doublon</p></a></li>
             <li class="music-grid-item"><a href="/track/un-morceau">
-                <p class="title">Morceau (ignoré)</p></a></li>
+                <p class="title">Un morceau</p></a></li>
         </div>"##;
         let hits = parse_artist_albums(html, "https://noah390.bandcamp.com/", "Noah");
-        assert_eq!(hits.len(), 2); // doublon et /track/ exclus
+        assert_eq!(hits.len(), 3); // doublon exclu, /track/ inclus (kind 't')
         assert_eq!(hits[0].url, "https://noah390.bandcamp.com/album/lacunae");
         assert_eq!(hits[0].name, "Lacunae");
         assert_eq!(hits[0].art_url.as_deref(), Some("https://f4.bcbits.com/img/a4128034778_2.jpg"));
-        assert!(hits.iter().all(|h| h.kind == 'a' && h.band == "Noah"));
+        assert_eq!(hits[2].kind, 't');
+        assert_eq!(hits[2].url, "https://noah390.bandcamp.com/track/un-morceau");
+        assert!(hits.iter().all(|h| h.band == "Noah"));
         assert!(parse_artist_albums("<html></html>", "https://x.bandcamp.com/", "X").is_empty());
     }
 
@@ -359,14 +363,14 @@ mod tests {
         if std::env::var_os("BCPLAYER_LIVE").is_none() {
             return;
         }
-        // Page /music normale : grille #music-grid.
+        // Page /music normale : grille #music-grid (albums + singles).
         let hits = artist_albums("https://noah390.bandcamp.com/", "Noah").unwrap();
         assert!(!hits.is_empty());
-        assert!(hits.iter().all(|h| h.url.contains("/album/")));
+        assert!(hits.iter().all(|h| h.url.contains("/album/") || h.url.contains("/track/")));
         // Page artiste qui redirige vers un album vedette : repli par recherche filtrée.
         let hits = artist_albums("https://nosfell.bandcamp.com/", "Nosfell").unwrap();
         assert!(!hits.is_empty());
-        assert!(hits.iter().all(|h| h.kind == 'a'));
+        assert!(hits.iter().all(|h| matches!(h.kind, 'a' | 't')));
     }
 
     #[test]
