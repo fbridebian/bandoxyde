@@ -171,20 +171,6 @@ struct Current {
     about: Option<serde_json::Value>,
     credits: Option<serde_json::Value>,
     art_id: Option<serde_json::Value>,
-    id: Option<serde_json::Value>,
-    band_id: Option<serde_json::Value>,
-    #[serde(rename = "type")]
-    item_type: Option<String>,
-}
-
-/// Identifiants d'un item (album/morceau) extraits de `data-tralbum`, pour les actions
-/// du compte connecté (wishlist : `POST /collect_item_cb`).
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct CollectInfo {
-    pub item_id: u64,
-    /// "a" (album) ou "t" (morceau).
-    pub item_type: String,
-    pub band_id: u64,
 }
 
 #[derive(Deserialize)]
@@ -301,94 +287,6 @@ pub fn post_json(url: &str, body: &str) -> Result<String> {
     Ok(resp.into_string()?)
 }
 
-/// Extrait le crumb d'un endpoint depuis `<meta id="js-crumbs-data" data-crumbs="{...}">`
-/// (présent sur les pages Bandcamp ; rempli quand la requête porte le cookie `identity`).
-pub fn parse_crumbs(html: &str, endpoint: &str) -> Option<String> {
-    let data = extract_attr_after(html, "id=\"js-crumbs-data\"", "data-crumbs")?;
-    let v: serde_json::Value = serde_json::from_str(&data).ok()?;
-    v.get(endpoint).and_then(serde_json::Value::as_str).map(|s| s.to_string())
-}
-
-/// Crumb pour `endpoint` (ex. `collect_item_cb`), récolté sur `page_url` avec le cookie identity.
-pub fn crumb_for(identity: &str, page_url: &str, endpoint: &str) -> Option<String> {
-    let html = fetch_page(page_url, Some(identity)).ok()?;
-    parse_crumbs(&html, endpoint)
-}
-
-/// Ajoute (`add = true`, `POST /collect_item_cb`) ou retire (`POST /uncollect_item_cb`)
-/// un album/morceau de la wishlist du compte — cookie `identity` requis.
-/// `item_type` : "a" (album) ou "t" (morceau). Réponse JSON `{ok: bool}`.
-/// Comme le JS officiel du site : le POST part vers l'origine de la page (sous-domaine artiste)
-/// avec un corps JSON contenant un « crumb » récolté dans le `js-crumbs-data` de la page ;
-/// si le crumb est absent/invalide, le serveur en renvoie un frais (`error:"invalid_crumb"`
-/// + `crumb` dans le corps, ou header `X-BC-Crumb`) et on réessaie (jusqu'à 3 fois).
-pub fn wishlist_set(identity: &str, page_url: &str, fan_id: i64, item_id: u64, item_type: &str, band_id: u64, add: bool) -> Result<bool> {
-    let ep = if add { "collect_item_cb" } else { "uncollect_item_cb" };
-    let origin = origin_of(page_url);
-    // Domaine perso (custom domain) : le POST part sur bandcamp.com, comme le JS du site.
-    let path = if is_bandcamp_host(&origin) { join_location(&origin, &format!("/{ep}")) } else { format!("https://bandcamp.com/{ep}") };
-    let mut crumb = crumb_for(identity, page_url, ep);
-    let mut attempt = 0u32;
-    loop {
-        attempt += 1;
-        throttle();
-        let mut body = serde_json::json!({
-            "fan_id": fan_id,
-            "item_id": item_id,
-            "item_type": item_type,
-            "band_id": band_id,
-        });
-        if let Some(c) = &crumb {
-            body["crumb"] = serde_json::Value::String(c.clone());
-        }
-        // ureq 2.x : les statuts >= 400 arrivent dans Err(Status) avec la réponse incluse.
-        let mut req = agent()
-            .post(&path)
-            .set("User-Agent", USER_AGENT)
-            .set("Accept", "application/json")
-            .set("Content-Type", "application/json")
-            .set("Origin", &origin)
-            .set("Referer", &format!("{origin}/"));
-        if is_bandcamp_host(&path) {
-            req = req.set("Cookie", &format!("identity={identity}"));
-        }
-        let (status, resp) = match req.send_string(&body.to_string()) {
-            Ok(r) => (r.status(), r),
-            Err(ureq::Error::Status(code, r)) => (code, r),
-            Err(e) => return Err(anyhow::Error::from(e)).context("requête échouée"),
-        };
-        if status == 429 || status == 503 {
-            let wait = retry_wait(&resp, attempt);
-            if let Ok(mut c) = COOLDOWN_UNTIL.get_or_init(|| Mutex::new(None)).lock() {
-                *c = Some(Instant::now() + wait);
-            }
-            if attempt > 6 {
-                bail!("trop de requêtes (HTTP {status}), réessaie plus tard");
-            }
-            eprintln!("[http] {status} reçu, nouvelle tentative dans {wait:?}");
-            std::thread::sleep(wait);
-            continue;
-        }
-        let hdr_crumb = resp.header("X-BC-Crumb").map(|s| s.to_string());
-        let raw = resp.into_string()?;
-        let v: serde_json::Value = serde_json::from_str(&raw).unwrap_or_default();
-        if v.get("error").and_then(serde_json::Value::as_str) == Some("invalid_crumb") {
-            let fresh = v.get("crumb").and_then(serde_json::Value::as_str).map(|s| s.to_string()).or(hdr_crumb);
-            if attempt < 4 {
-                if let Some(c) = fresh {
-                    crumb = Some(c);
-                    continue;
-                }
-            }
-            bail!("crumb toujours invalide (HTTP {status}) : {}", raw.chars().take(200).collect::<String>());
-        }
-        if status >= 400 {
-            bail!("HTTP {status} : {}", raw.chars().take(200).collect::<String>());
-        }
-        return Ok(v.get("ok").and_then(serde_json::Value::as_bool).unwrap_or(false));
-    }
-}
-
 /// Télécharge un flux audio en mémoire (mp3 128k : quelques Mo).
 pub fn download(url: &str) -> Result<Vec<u8>> {
     let mut buf = Vec::new();
@@ -491,9 +389,6 @@ pub struct AlbumInfo {
     /// data-tralbum, rendue absolue). Sert notamment à indexer les téléchargements.
     #[serde(default)]
     pub page_album_url: Option<String>,
-    /// IDs de collecte (wishlist) si la page les fournit.
-    #[serde(default)]
-    pub collect: Option<CollectInfo>,
     /// Nombre de pistes de l'album (y compris celles non écoutables en streaming).
     pub track_count: usize,
     pub duration_secs: f64,
@@ -661,14 +556,6 @@ fn parse_album_parts(html: &str, page_url: &str) -> Result<(AlbumInfo, Vec<Track
         .filter(|u| u.starts_with('/') || u.starts_with("http"))
         .map(|u| join_location(page_url, u))
         .filter(|u| u.starts_with("https://"));
-    let collect = match (cur.id.as_ref().and_then(|v| v.as_u64()), cur.band_id.as_ref().and_then(|v| v.as_u64())) {
-        (Some(item_id), Some(band_id)) => Some(CollectInfo {
-            item_id,
-            item_type: if cur.item_type.as_deref() == Some("track") { "t" } else { "a" }.to_string(),
-            band_id,
-        }),
-        _ => None,
-    };
     let info = AlbumInfo {
         url: page_url.to_string(),
         title: album.clone(),
@@ -679,7 +566,6 @@ fn parse_album_parts(html: &str, page_url: &str) -> Result<(AlbumInfo, Vec<Track
         credits: text_of(&cur.credits),
         art_url,
         page_album_url,
-        collect,
         track_count,
         duration_secs,
     };
@@ -815,41 +701,6 @@ mod tests {
         assert!(a.info.tags.is_empty());
         assert_eq!(a.info.art_url.as_deref(), Some("https://f4.bcbits.com/img/a77_16.jpg")); // repli sur art_id
         assert_eq!(a.info.meta_line(), "1 piste");
-    }
-
-    #[test]
-    fn collect_info_extraitee() {
-        // Champs current.id / current.band_id / current.type de data-tralbum -> wishlist.
-        let html = r#"<script data-tralbum="{&quot;artist&quot;:&quot;bed&quot;,&quot;current&quot;:{&quot;title&quot;:&quot;Enso&quot;,&quot;id&quot;:3078906229,&quot;band_id&quot;:517461932,&quot;type&quot;:&quot;album&quot;},
-          &quot;trackinfo&quot;:[{&quot;title&quot;:&quot;x&quot;,&quot;file&quot;:{&quot;mp3-128&quot;:&quot;u&quot;}}]}"></script>"#;
-        let a = parse_album(html, "https://bedsleepwell.bandcamp.com/album/enso").unwrap();
-        let c = a.info.collect.unwrap();
-        assert_eq!((c.item_id, c.band_id, c.item_type.as_str()), (3078906229, 517461932, "a"));
-        // track -> "t"
-        let html_t = html.replace("&quot;type&quot;:&quot;album&quot;", "&quot;type&quot;:&quot;track&quot;");
-        assert_eq!(parse_album(&html_t, "").unwrap().info.collect.unwrap().item_type, "t");
-        // sans id -> pas de collecte
-        let html2 = r#"<script data-tralbum="{&quot;artist&quot;:&quot;A&quot;,&quot;trackinfo&quot;:[{&quot;title&quot;:&quot;x&quot;,&quot;file&quot;:{&quot;mp3-128&quot;:&quot;u&quot;}}]}"></script>"#;
-        assert!(parse_album(html2, "").unwrap().info.collect.is_none());
-    }
-
-    #[test]
-    fn wishlist_reponse_crumb() {
-        // invalid_crumb -> crumb frais dans le corps ; ok -> booléen ; 400 -> erreur lisible.
-        let v: serde_json::Value = serde_json::from_str(r#"{"error":"invalid_crumb","crumb":"abc123"}"#).unwrap();
-        assert_eq!(v.get("error").and_then(serde_json::Value::as_str), Some("invalid_crumb"));
-        assert_eq!(v.get("crumb").and_then(serde_json::Value::as_str), Some("abc123"));
-        let v: serde_json::Value = serde_json::from_str(r#"{"ok":true}"#).unwrap();
-        assert_eq!(v.get("ok").and_then(serde_json::Value::as_bool), Some(true));
-    }
-
-    #[test]
-    fn crumbs_meta() {
-        let html = r#"<meta id="js-crumbs-data" data-crumbs="{&quot;collect_item_cb&quot;:&quot;XYZ&quot;,&quot;fan_follow_cb&quot;:&quot;ABC&quot;}">"#;
-        assert_eq!(parse_crumbs(html, "collect_item_cb").as_deref(), Some("XYZ"));
-        assert_eq!(parse_crumbs(html, "uncollect_item_cb"), None);
-        assert_eq!(parse_crumbs(r#"<meta id="js-crumbs-data" data-crumbs="{}">"#, "collect_item_cb"), None);
-        assert_eq!(parse_crumbs("<html></html>", "collect_item_cb"), None);
     }
 
     #[test]

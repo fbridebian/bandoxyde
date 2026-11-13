@@ -494,7 +494,6 @@ const USAGE: &str = "usage :
   bcplayer download <url> [dossier]       télécharger un album en mp3 (dossier par défaut : ~/.local/share/bcplayer/music)
   bcplayer download-dir [dossier]         voir / définir le dossier de téléchargement mp3 par défaut
   bcplayer offline [--max N]              pré-télécharger pochettes + infos de la collection (hors ligne)
-  bcplayer wishlist <add|rm> <url>        ajouter / retirer un album ou morceau de la wishlist (connecté)
   bcplayer search <texte> [a|t|b]         recherche globale Bandcamp (albums/morceaux/artistes)
   bcplayer artist <url-artiste> [nom]     albums et morceaux d'un artiste (sa page Bandcamp)
   bcplayer discover [genre] [--sort new|rec|top] [--tag x] [--loc texte] [--days N] [--page N]
@@ -654,29 +653,6 @@ fn main() -> Result<()> {
         Some("search") => search_cmd(&args[1..]),
         Some("discover") => discover_cmd(&args[1..]),
         Some("artist") => artist_cmd(&args[1..]),
-        Some("wishlist") => {
-            let (Some(action), Some(url)) = (args.get(1), args.get(2)) else {
-                bail!("usage : bcplayer wishlist <add|rm> <url>")
-            };
-            if !matches!(action.as_str(), "add" | "rm") {
-                bail!("action attendue : add|rm");
-            }
-            let identity = secrets::load().ok_or_else(|| anyhow::anyhow!("aucun cookie enregistré : `bcplayer login` d'abord"))?;
-            let acc = Account::new(&identity);
-            let (fan, _) = acc.fan()?;
-            let album = bandcamp::fetch_album_auth(url, Some(&identity))?;
-            let Some(c) = album.info.collect else { bail!("pas d'identifiants de collecte sur cette page") };
-            let ok = bandcamp::wishlist_set(&identity, url, fan.id, c.item_id, &c.item_type, c.band_id, action == "add")?;
-            println!(
-                "{}",
-                if ok {
-                    if action == "add" { "Ajouté à la wishlist." } else { "Retiré de la wishlist." }
-                } else {
-                    "Bandcamp a refusé (ok=false)."
-                }
-            );
-            Ok(())
-        }
         Some("offline") => {
             let max = args
                 .iter()

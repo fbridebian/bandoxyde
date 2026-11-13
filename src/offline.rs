@@ -255,7 +255,6 @@ mod tests {
                 credits: None,
                 art_url: Some("https://f4.bcbits.com/img/a1_10.jpg".into()),
                 page_album_url: Some("https://noah390.bandcamp.com/album/lacunae".into()),
-                collect: None,
             track_count: 2,
                 duration_secs: 120.0,
             },

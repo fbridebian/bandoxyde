@@ -1025,8 +1025,6 @@ struct AlbumHeader {
     dl_btn: gtk::Button,
     /// Choisir le dossier de téléchargement mp3 par défaut (surcharge persistée).
     dir_btn: gtk::Button,
-    /// Ajouter l'album affiché à la wishlist (compte connecté).
-    wish_btn: gtk::Button,
 }
 
 fn info_label(classes: &[&str]) -> gtk::Label {
@@ -1080,18 +1078,12 @@ fn build_album_header() -> AlbumHeader {
     dir_btn.add_css_class("flat");
     dir_btn.set_tooltip_text(Some("Choisir le dossier de téléchargement mp3 par défaut"));
     dir_btn.set_valign(gtk::Align::Start);
-    let wish_btn = gtk::Button::from_icon_name("emblem-favorite-symbolic");
-    wish_btn.add_css_class("flat");
-    wish_btn.set_tooltip_text(Some("Ajouter cet album à la wishlist (compte connecté)"));
-    wish_btn.set_valign(gtk::Align::Start);
-    wish_btn.set_sensitive(false);
     let top = gtk::Box::new(gtk::Orientation::Horizontal, 16);
     top.append(&frame);
     top.append(&texts);
     top.append(&add_btn);
     top.append(&dl_btn);
     top.append(&dir_btn);
-    top.append(&wish_btn);
 
     let about_text = gtk::Label::builder()
         .xalign(0.0)
@@ -1115,7 +1107,7 @@ fn build_album_header() -> AlbumHeader {
     root.append(&top);
     root.append(&about_list);
     root.set_visible(false);
-    AlbumHeader { root, cover, title, artist, meta, tags, link, about_list, about_row, about_text, add_btn, dl_btn, dir_btn, wish_btn }
+    AlbumHeader { root, cover, title, artist, meta, tags, link, about_list, about_row, about_text, add_btn, dl_btn, dir_btn }
 }
 
 fn set_album(h: &AlbumHeader, info: &AlbumInfo, covers: &CoverCache) {
@@ -1860,9 +1852,6 @@ fn build_ui(app: &adw::Application) {
     let playing = Rc::new(Cell::new(false));
     // Page album/morceau actuellement chargée (vide si playlist) : cible du « + » de l'en-tête.
     let current_page_url = Rc::new(RefCell::new(String::new()));
-    // IDs de collecte (wishlist) de l'album affiché, pour le bouton cœur de l'en-tête.
-    let current_collect: Rc<RefCell<Option<bandcamp::CollectInfo>>> = Rc::new(RefCell::new(None));
-    let current_collect_ev = current_collect.clone();
     // Garde-fou « vue artiste » : une recherche avec le même nom que l'artiste affiché est ignorée.
     let artist_guard = Rc::new(RefCell::new(String::new()));
     // Pré-téléchargement hors ligne déjà lancé cette session ?
@@ -2200,32 +2189,6 @@ fn build_ui(app: &adw::Application) {
         }
     });
 
-    // Wishlist : ajoute l'album affiché au compte connecté (POST /collect_item_cb).
-    album_header.wish_btn.connect_clicked({
-        let (current_collect, state, ev_tx, header_url) =
-            (current_collect.clone(), state.clone(), ev_tx.clone(), header_url.clone());
-        move |_| {
-            let (Some(id), Some(fan)) = (state.identity.borrow().clone(), state.fan.borrow().clone()) else { return };
-            let Some(c) = current_collect.borrow().clone() else { return };
-            // Page Bandcamp affichée : sert à récolter le crumb (js-crumbs-data) et à poster
-            // vers la bonne origine (sous-domaine artiste).
-            let page = {
-                let h = header_url.borrow().clone();
-                if h.is_empty() { "https://bandcamp.com/".to_string() } else { h }
-            };
-            let ev_tx = ev_tx.clone();
-            thread::spawn(move || {
-                let r: std::result::Result<String, String> =
-                    match bandcamp::wishlist_set(&id, &page, fan.id, c.item_id, &c.item_type, c.band_id, true) {
-                        Ok(true) => Ok("Album ajouté à la wishlist.".to_string()),
-                        Ok(false) => Err("Bandcamp a refusé (ok=false)".to_string()),
-                        Err(e) => Err(format!("{e:#}")),
-                    };
-                let _ = ev_tx.send_blocking(Event::Toast(r));
-            });
-        }
-    });
-
     // Dossier de téléchargement mp3 par défaut : enregistré dans ~/.config/bcplayer/config.json.
     album_header.dir_btn.connect_clicked({
         let (ev_tx, window) = (ev_tx.clone(), window.clone());
@@ -2322,8 +2285,6 @@ fn build_ui(app: &adw::Application) {
             match ev {
                 Event::Tracks(Ok(album)) => {
                     let Album { info, tracks: new_tracks } = album;
-                    *current_collect_ev.borrow_mut() = info.collect.clone();
-                    album_header.wish_btn.set_sensitive(state.identity.borrow().is_some() && info.collect.is_some());
                     set_album(&album_header, &info, &covers);
                     *header_url.borrow_mut() = info.url.clone();
                     // Page album/morceau chargée (vide si playlist) : active le « + » de l'en-tête.
@@ -2510,7 +2471,6 @@ fn build_ui(app: &adw::Application) {
                 Event::NoAccount => {
                     *state.identity.borrow_mut() = None;
                     *state.fan.borrow_mut() = None;
-                    album_header.wish_btn.set_sensitive(false);
                     for lv in [&col_view, &wish_view] {
                         lv.store.remove_all();
                         lv.syncing.set(false);
@@ -2538,7 +2498,6 @@ fn build_ui(app: &adw::Application) {
                     pl_view.store.remove_all();
                     pl_view.root.set_visible_child_name("content");
                     request_playlists(false);
-                    album_header.wish_btn.set_sensitive(current_collect_ev.borrow().is_some());
                 }
                 Event::Account(Err(msg)) => {
                     toasts.add_toast(adw::Toast::new(&msg));
@@ -2586,8 +2545,6 @@ fn build_ui(app: &adw::Application) {
                     }
                     match result {
                         Ok(info) => {
-                            *current_collect_ev.borrow_mut() = info.collect.clone();
-                            album_header.wish_btn.set_sensitive(state.identity.borrow().is_some() && info.collect.is_some());
                             set_album(&album_header, &info, &covers);
                         }
                         Err(msg) => toasts.add_toast(adw::Toast::new(&msg)),

@@ -381,7 +381,6 @@ fn assemble(pl: &LocalPlaylist, resolved: &[(&LocalEntry, Result<Album>)]) -> Re
         credits: None,
         art_url,
         page_album_url: None,
-        collect: None,
         track_count: tracks.len(),
         duration_secs,
     };
@@ -586,7 +585,6 @@ mod tests {
                 credits: None,
                 art_url: Some("https://f4.bcbits.com/img/a1_10.jpg".into()),
                 page_album_url: None,
-                collect: None,
             track_count: tracks.len(),
                 duration_secs: 60.0 * tracks.len() as f64,
             },

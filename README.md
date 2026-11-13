@@ -36,8 +36,7 @@ Test MPRIS : `playerctl -p io.github.bcplayer status` · `playerctl -p io.github
   Bandcamp, bloc « À propos » repliable avec les crédits) puis file d'attente ; URL à coller en haut.
   Champ de recherche au-dessus de la file (filtre les lignes, insensible à la casse et aux accents).
   Boutons dans l'en-tête : « + » (ajouter l'album à une playlist locale), téléchargement mp3 (dossier au choix,
-  voir « Hors ligne » ci-dessous), dossier par défaut, et **cœur** (ajouter l'album à la wishlist du compte
-  connecté — `POST /collect_item_cb` en JSON avec « crumb » renouvelé si invalide). Le **nom de l'artiste est cliquable** : cela ouvre
+  voir « Hors ligne » ci-dessous) et dossier par défaut. Le **nom de l'artiste est cliquable** : cela ouvre
   l'onglet Explorer avec la liste de ses albums.
   Tout est facultatif : un champ absent de la page est simplement omis. La pochette est aussi affichée dans la barre du bas
   et transmise à MPRIS (applet du bureau).
@@ -119,7 +118,6 @@ Test MPRIS : `playerctl -p io.github.bcplayer status` · `playerctl -p io.github
     bcplayer download <url> [dossier]   # télécharger un album en mp3 (hors ligne)
     bcplayer download-dir [dossier]     # voir / définir le dossier de téléchargement mp3 par défaut
     bcplayer offline [--max N]          # pré-télécharger pochettes + infos de la collection (hors ligne)
-    bcplayer wishlist <add|rm> <url>    # ajouter / retirer un album ou morceau de la wishlist (connecté)
     bcplayer search <texte> [a|t|b]     # recherche globale Bandcamp (a=albums, t=morceaux, b=artistes)
     bcplayer artist <url-artiste> [nom] # albums et morceaux d'un artiste (grille de sa page Bandcamp)
     bcplayer discover [genre] [--sort new|rec|top] [--tag x] [--loc texte] [--days N] [--page N]
