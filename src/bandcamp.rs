@@ -171,6 +171,20 @@ struct Current {
     about: Option<serde_json::Value>,
     credits: Option<serde_json::Value>,
     art_id: Option<serde_json::Value>,
+    id: Option<serde_json::Value>,
+    band_id: Option<serde_json::Value>,
+    #[serde(rename = "type")]
+    item_type: Option<String>,
+}
+
+/// Identifiants d'un item (album/morceau) extraits de `data-tralbum`, pour les actions
+/// du compte connecté (wishlist : `POST /collect_item_cb`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CollectInfo {
+    pub item_id: u64,
+    /// "a" (album) ou "t" (morceau).
+    pub item_type: String,
+    pub band_id: u64,
 }
 
 #[derive(Deserialize)]
@@ -287,6 +301,60 @@ pub fn post_json(url: &str, body: &str) -> Result<String> {
     Ok(resp.into_string()?)
 }
 
+/// Jeton CSRF (header) + cookie `csrf_token` d'une session authentifiée (double-submit Rails) :
+/// GET /login avec le cookie `identity` renvoie les deux.
+fn csrf_session(identity: &str) -> Result<(String, String)> {
+    let resp = call_with_retry(
+        || {
+            agent()
+                .get("https://bandcamp.com/login")
+                .set("User-Agent", USER_AGENT)
+                .set("Cookie", &format!("identity={identity}"))
+                .call()
+        },
+        true,
+    )?;
+    let cookie = resp
+        .all("set-cookie")
+        .iter()
+        .find_map(|c| {
+            let first = c.split(';').next()?.trim();
+            first.starts_with("csrf_token=").then(|| first.to_string())
+        })
+        .context("cookie csrf_token absent de la réponse de /login")?;
+    let page = resp.into_string()?;
+    let token = extract_attr_after(&page, "name=\"csrf-token\"", "content").context("jeton CSRF absent de /login")?;
+    Ok((token, cookie))
+}
+
+/// Ajoute (`add = true`, `POST /collect_item_cb`) ou retire (`POST /uncollect_item_cb`)
+/// un album/morceau de la wishlist du compte — cookie `identity` requis.
+/// `item_type` : "a" (album) ou "t" (morceau). Réponse JSON `{ok: bool}`.
+pub fn wishlist_set(identity: &str, fan_id: i64, item_id: u64, item_type: &str, band_id: u64, add: bool) -> Result<bool> {
+    let (token, csrf_cookie) = csrf_session(identity)?;
+    let path = if add { "https://bandcamp.com/collect_item_cb" } else { "https://bandcamp.com/uncollect_item_cb" };
+    let body = format!("fan_id={fan_id}&item_id={item_id}&item_type={item_type}&band_id={band_id}");
+    let cookie = format!("identity={identity}; {csrf_cookie}");
+    let resp = call_with_retry(
+        || {
+            agent()
+                .post(path)
+                .set("User-Agent", USER_AGENT)
+                .set("Accept", "application/json")
+                .set("Content-Type", "application/x-www-form-urlencoded")
+                .set("Referer", "https://bandcamp.com/")
+                .set("Origin", "https://bandcamp.com")
+                .set("X-CSRF-TOKEN", &token)
+                .set("Cookie", &cookie)
+                .send_string(&body)
+        },
+        true,
+    )?;
+    let raw = resp.into_string()?;
+    let v: serde_json::Value = serde_json::from_str(&raw).unwrap_or_default();
+    Ok(v.get("ok").and_then(|b| b.as_bool()).unwrap_or(false))
+}
+
 /// Télécharge un flux audio en mémoire (mp3 128k : quelques Mo).
 pub fn download(url: &str) -> Result<Vec<u8>> {
     let mut buf = Vec::new();
@@ -389,6 +457,9 @@ pub struct AlbumInfo {
     /// data-tralbum, rendue absolue). Sert notamment à indexer les téléchargements.
     #[serde(default)]
     pub page_album_url: Option<String>,
+    /// IDs de collecte (wishlist) si la page les fournit.
+    #[serde(default)]
+    pub collect: Option<CollectInfo>,
     /// Nombre de pistes de l'album (y compris celles non écoutables en streaming).
     pub track_count: usize,
     pub duration_secs: f64,
@@ -556,6 +627,14 @@ fn parse_album_parts(html: &str, page_url: &str) -> Result<(AlbumInfo, Vec<Track
         .filter(|u| u.starts_with('/') || u.starts_with("http"))
         .map(|u| join_location(page_url, u))
         .filter(|u| u.starts_with("https://"));
+    let collect = match (cur.id.as_ref().and_then(|v| v.as_u64()), cur.band_id.as_ref().and_then(|v| v.as_u64())) {
+        (Some(item_id), Some(band_id)) => Some(CollectInfo {
+            item_id,
+            item_type: if cur.item_type.as_deref() == Some("track") { "t" } else { "a" }.to_string(),
+            band_id,
+        }),
+        _ => None,
+    };
     let info = AlbumInfo {
         url: page_url.to_string(),
         title: album.clone(),
@@ -566,6 +645,7 @@ fn parse_album_parts(html: &str, page_url: &str) -> Result<(AlbumInfo, Vec<Track
         credits: text_of(&cur.credits),
         art_url,
         page_album_url,
+        collect,
         track_count,
         duration_secs,
     };
@@ -701,6 +781,22 @@ mod tests {
         assert!(a.info.tags.is_empty());
         assert_eq!(a.info.art_url.as_deref(), Some("https://f4.bcbits.com/img/a77_16.jpg")); // repli sur art_id
         assert_eq!(a.info.meta_line(), "1 piste");
+    }
+
+    #[test]
+    fn collect_info_extraitee() {
+        // Champs current.id / current.band_id / current.type de data-tralbum -> wishlist.
+        let html = r#"<script data-tralbum="{&quot;artist&quot;:&quot;bed&quot;,&quot;current&quot;:{&quot;title&quot;:&quot;Enso&quot;,&quot;id&quot;:3078906229,&quot;band_id&quot;:517461932,&quot;type&quot;:&quot;album&quot;},
+          &quot;trackinfo&quot;:[{&quot;title&quot;:&quot;x&quot;,&quot;file&quot;:{&quot;mp3-128&quot;:&quot;u&quot;}}]}"></script>"#;
+        let a = parse_album(html, "https://bedsleepwell.bandcamp.com/album/enso").unwrap();
+        let c = a.info.collect.unwrap();
+        assert_eq!((c.item_id, c.band_id, c.item_type.as_str()), (3078906229, 517461932, "a"));
+        // track -> "t"
+        let html_t = html.replace("&quot;type&quot;:&quot;album&quot;", "&quot;type&quot;:&quot;track&quot;");
+        assert_eq!(parse_album(&html_t, "").unwrap().info.collect.unwrap().item_type, "t");
+        // sans id -> pas de collecte
+        let html2 = r#"<script data-tralbum="{&quot;artist&quot;:&quot;A&quot;,&quot;trackinfo&quot;:[{&quot;title&quot;:&quot;x&quot;,&quot;file&quot;:{&quot;mp3-128&quot;:&quot;u&quot;}}]}"></script>"#;
+        assert!(parse_album(html2, "").unwrap().info.collect.is_none());
     }
 
     #[test]

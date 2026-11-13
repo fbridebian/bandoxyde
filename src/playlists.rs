@@ -167,6 +167,7 @@ impl Playlist {
             credits: None,
             art_url: self.art_url.clone(),
             page_album_url: None,
+            collect: None,
             track_count: self.tracks.len(),
             duration_secs,
         };

@@ -125,6 +125,7 @@ mod tests {
             credits: None,
             art_url: Some("https://f4.bcbits.com/img/a123_10.jpg".into()),
             page_album_url: None,
+            collect: None,
             track_count: 6,
             duration_secs: 1140.0,
         };

@@ -1016,6 +1016,8 @@ struct AlbumHeader {
     dl_btn: gtk::Button,
     /// Choisir le dossier de téléchargement mp3 par défaut (surcharge persistée).
     dir_btn: gtk::Button,
+    /// Ajouter l'album affiché à la wishlist (compte connecté).
+    wish_btn: gtk::Button,
 }
 
 fn info_label(classes: &[&str]) -> gtk::Label {
@@ -1069,12 +1071,18 @@ fn build_album_header() -> AlbumHeader {
     dir_btn.add_css_class("flat");
     dir_btn.set_tooltip_text(Some("Choisir le dossier de téléchargement mp3 par défaut"));
     dir_btn.set_valign(gtk::Align::Start);
+    let wish_btn = gtk::Button::from_icon_name("emblem-favorite-symbolic");
+    wish_btn.add_css_class("flat");
+    wish_btn.set_tooltip_text(Some("Ajouter cet album à la wishlist (compte connecté)"));
+    wish_btn.set_valign(gtk::Align::Start);
+    wish_btn.set_sensitive(false);
     let top = gtk::Box::new(gtk::Orientation::Horizontal, 16);
     top.append(&frame);
     top.append(&texts);
     top.append(&add_btn);
     top.append(&dl_btn);
     top.append(&dir_btn);
+    top.append(&wish_btn);
 
     let about_text = gtk::Label::builder()
         .xalign(0.0)
@@ -1098,7 +1106,7 @@ fn build_album_header() -> AlbumHeader {
     root.append(&top);
     root.append(&about_list);
     root.set_visible(false);
-    AlbumHeader { root, cover, title, artist, meta, tags, link, about_list, about_row, about_text, add_btn, dl_btn, dir_btn }
+    AlbumHeader { root, cover, title, artist, meta, tags, link, about_list, about_row, about_text, add_btn, dl_btn, dir_btn, wish_btn }
 }
 
 fn set_album(h: &AlbumHeader, info: &AlbumInfo, covers: &CoverCache) {
@@ -1843,6 +1851,11 @@ fn build_ui(app: &adw::Application) {
     let playing = Rc::new(Cell::new(false));
     // Page album/morceau actuellement chargée (vide si playlist) : cible du « + » de l'en-tête.
     let current_page_url = Rc::new(RefCell::new(String::new()));
+    // IDs de collecte (wishlist) de l'album affiché, pour le bouton cœur de l'en-tête.
+    let current_collect: Rc<RefCell<Option<bandcamp::CollectInfo>>> = Rc::new(RefCell::new(None));
+    let current_collect_ev = current_collect.clone();
+    // Garde-fou « vue artiste » : une recherche avec le même nom que l'artiste affiché est ignorée.
+    let artist_guard = Rc::new(RefCell::new(String::new()));
     // Pré-téléchargement hors ligne déjà lancé cette session ?
     let offline_prefetched = Rc::new(Cell::new(false));
 
@@ -2011,18 +2024,25 @@ fn build_ui(app: &adw::Application) {
     // Recherche : debounce 300 ms ; champ vide = retour au discover.
     let search_gen = Rc::new(Cell::new(0_u32));
     xv.search.connect_search_changed({
-        let (search_gen, request_search, request_discover) =
-            (search_gen.clone(), request_search.clone(), request_discover.clone());
+        let (search_gen, request_search, request_discover, artist_guard) =
+            (search_gen.clone(), request_search.clone(), request_discover.clone(), artist_guard.clone());
         move |s| {
             let id = search_gen.get().wrapping_add(1);
             search_gen.set(id);
             let text = s.text().to_string();
-            let (rs, rd, gen) = (request_search.clone(), request_discover.clone(), search_gen.clone());
+            let (rs, rd, gen, guard) =
+                (request_search.clone(), request_discover.clone(), search_gen.clone(), artist_guard.clone());
             glib::timeout_add_local_once(Duration::from_millis(300), move || {
                 if gen.get() == id {
-                    if text.trim().is_empty() {
+                    // Vue artiste en cours : une recherche avec le même nom est ignorée.
+                    let g = guard.borrow().clone();
+                    if !g.is_empty() && bcplayer::library::fold(&text) == bcplayer::library::fold(&g) {
+                        *guard.borrow_mut() = String::new();
+                    } else if text.trim().is_empty() {
+                        *guard.borrow_mut() = String::new();
                         rd(0, false);
                     } else {
+                        *guard.borrow_mut() = String::new();
                         rs(text);
                     }
                 }
@@ -2067,16 +2087,17 @@ fn build_ui(app: &adw::Application) {
     });
     // Clic sur une ligne : album/morceau -> lecture ; artiste -> liste de ses albums.
     xv.view.connect_activate({
-        let (xv, load_url, request_artist, search_gen) =
-            (xv.clone(), load_url.clone(), request_artist.clone(), search_gen.clone());
+        let (xv, load_url, request_artist, search_gen, artist_guard) =
+            (xv.clone(), load_url.clone(), request_artist.clone(), search_gen.clone(), artist_guard.clone());
         move |_, pos| {
             let Some(obj) = xv.store.item(pos).and_downcast::<glib::BoxedAnyObject>() else { return };
             let row = obj.borrow::<XRow>();
             if row.kind == 'b' {
                 // Artiste : affiche ses albums. Le set_text émet search-changed (debounce
-                // programmé) : on bump la génération pour l'annuler et garder la vue artiste.
+                // programmé) : on bump la génération + garde-fou pour garder la vue artiste.
                 let q = row.title.clone();
                 let url = row.url.clone();
+                *artist_guard.borrow_mut() = q.clone();
                 xv.search.set_text(&q);
                 search_gen.set(search_gen.get().wrapping_add(1));
                 request_artist(url, q);
@@ -2090,19 +2111,31 @@ fn build_ui(app: &adw::Application) {
     // Clic sur le nom de l'artiste (en-tête du lecteur) -> onglet Explorer avec ses albums.
     album_header.artist.connect_clicked({
         let artist_btn = album_header.artist.clone();
-        let (view_stack, xv, request_artist, search_gen, current_page_url) =
-            (view_stack.clone(), xv.clone(), request_artist.clone(), search_gen.clone(), current_page_url.clone());
+        let (view_stack, xv, request_artist, search_gen, current_page_url, header_url, artist_guard) = (
+            view_stack.clone(),
+            xv.clone(),
+            request_artist.clone(),
+            search_gen.clone(),
+            current_page_url.clone(),
+            header_url.clone(),
+            artist_guard.clone(),
+        );
         move |_| {
             let name = artist_btn.label().map(|s| s.to_string()).unwrap_or_default();
             if name.trim().is_empty() {
                 return;
             }
-            let page = current_page_url.borrow().clone();
+            // URL de la page affichée (en-tête), sinon page chargée : racine = domaine de l'artiste.
+            let page = {
+                let h = header_url.borrow().clone();
+                if h.is_empty() { current_page_url.borrow().clone() } else { h }
+            };
             if page.is_empty() {
                 return;
             }
-            let url = bandcamp::origin_of(&page); // racine du domaine de l'artiste
+            let url = bandcamp::origin_of(&page);
             view_stack.set_visible_child_name("explorer");
+            *artist_guard.borrow_mut() = name.clone();
             xv.search.set_text(&name);
             // Annule le debounce de recherche déclenché par le set_text.
             search_gen.set(search_gen.get().wrapping_add(1));
@@ -2144,6 +2177,25 @@ fn build_ui(app: &adw::Application) {
                     })();
                     let _ = ev_tx2.send_blocking(Event::Toast(r.map_err(|e| format!("{e:#}"))));
                 });
+            });
+        }
+    });
+
+    // Wishlist : ajoute l'album affiché au compte connecté (POST /collect_item_cb).
+    album_header.wish_btn.connect_clicked({
+        let (current_collect, state, ev_tx) = (current_collect.clone(), state.clone(), ev_tx.clone());
+        move |_| {
+            let (Some(id), Some(fan)) = (state.identity.borrow().clone(), state.fan.borrow().clone()) else { return };
+            let Some(c) = current_collect.borrow().clone() else { return };
+            let ev_tx = ev_tx.clone();
+            thread::spawn(move || {
+                let r: std::result::Result<String, String> =
+                    match bandcamp::wishlist_set(&id, fan.id, c.item_id, &c.item_type, c.band_id, true) {
+                        Ok(true) => Ok("Album ajouté à la wishlist.".to_string()),
+                        Ok(false) => Err("Bandcamp a refusé (ok=false)".to_string()),
+                        Err(e) => Err(format!("{e:#}")),
+                    };
+                let _ = ev_tx.send_blocking(Event::Toast(r));
             });
         }
     });
@@ -2244,6 +2296,8 @@ fn build_ui(app: &adw::Application) {
             match ev {
                 Event::Tracks(Ok(album)) => {
                     let Album { info, tracks: new_tracks } = album;
+                    *current_collect_ev.borrow_mut() = info.collect.clone();
+                    album_header.wish_btn.set_sensitive(state.identity.borrow().is_some() && info.collect.is_some());
                     set_album(&album_header, &info, &covers);
                     *header_url.borrow_mut() = info.url.clone();
                     // Page album/morceau chargée (vide si playlist) : active le « + » de l'en-tête.
@@ -2430,6 +2484,7 @@ fn build_ui(app: &adw::Application) {
                 Event::NoAccount => {
                     *state.identity.borrow_mut() = None;
                     *state.fan.borrow_mut() = None;
+                    album_header.wish_btn.set_sensitive(false);
                     for lv in [&col_view, &wish_view] {
                         lv.store.remove_all();
                         lv.syncing.set(false);
@@ -2457,6 +2512,7 @@ fn build_ui(app: &adw::Application) {
                     pl_view.store.remove_all();
                     pl_view.root.set_visible_child_name("content");
                     request_playlists(false);
+                    album_header.wish_btn.set_sensitive(current_collect_ev.borrow().is_some());
                 }
                 Event::Account(Err(msg)) => {
                     toasts.add_toast(adw::Toast::new(&msg));
@@ -2503,7 +2559,11 @@ fn build_ui(app: &adw::Application) {
                         continue;
                     }
                     match result {
-                        Ok(info) => set_album(&album_header, &info, &covers),
+                        Ok(info) => {
+                            *current_collect_ev.borrow_mut() = info.collect.clone();
+                            album_header.wish_btn.set_sensitive(state.identity.borrow().is_some() && info.collect.is_some());
+                            set_album(&album_header, &info, &covers);
+                        }
                         Err(msg) => toasts.add_toast(adw::Toast::new(&msg)),
                     }
                 }

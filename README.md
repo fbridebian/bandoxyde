@@ -14,11 +14,14 @@
     ./target/release/bcplayer-gtk                      # interface graphique
     ./target/release/bcplayer https://artiste.bandcamp.com/album/nom   # version terminal
 
-Commandes (tape puis Entrée) : `p` pause · `n` suivant · `b` précédent · `+`/`-` volume · `l` liste · `3` aller à la piste 3 · `q` quitter
+Commandes (tape puis Entrée) : `p` pause · `n` suivant · `b` précédent · `s` aléatoire · `r` répéter · `+`/`-` volume · `l` liste · `3` aller à la piste 3 · `q` quitter
 
 ## Fonctions de l'interface
 - Barre de progression cliquable/glissable (déplacement dans le morceau), temps écoulé / total
 - Volume : curseur + bouton muet (icône dynamique)
+- **Aléatoire (shuffle)** et **répétition** (off / toute la file / morceau) : boutons bascule dans la barre
+  de lecture, raccourcis **Ctrl+S** / **Ctrl+R**, et propriétés MPRIS `Shuffle` / `LoopStatus`
+  (`playerctl -p io.github.bcplayer shuffle on`, `loop Playlist|Track|None`). En CLI : touches `s` et `r`.
 - MPRIS : touches multimédia, applet du bureau, `playerctl` (play/pause/next/previous/seek/volume)
 
 Pour que ton bureau associe l'icône et l'entrée MPRIS à l'appli, installe le fichier .desktop :
@@ -45,8 +48,9 @@ Test MPRIS : `playerctl -p io.github.bcplayer status` · `playerctl -p io.github
   montre la pochette propre à chaque piste et « artiste — album » du morceau en cours, et la
   pochette de la piste est aussi envoyée à MPRIS.
 - **Local** : playlists **locales**, sans connexion. Chaque playlist (ligne dépliable) liste ses
-  entrées avec pochette ; boutons ▶ (lire), ✏ (renommer), 🗑 (supprimer la playlist ou une entrée), et champ
-  en haut pour en créer une. Pour ajouter quelque chose : bouton « + » dans l'en-tête de l'album
+  entrées avec pochette ; boutons ▶ (lire), ✏ (renommer), 🗑 (supprimer la playlist ou une entrée),
+  ↑/↓ (déplacer la playlist, ou une entrée, d'un cran), et champ
+  en haut pour en créer une. En CLI : `local move <nom> <url|n°> <haut|bas>` et `local move-pl <nom> <haut|bas>`. Pour ajouter quelque chose : bouton « + » dans l'en-tête de l'album
   chargé (ajoute l'**album**) ou « + » dans la barre du bas (ajoute le **morceau** en cours) →
   popover pour choisir la playlist ou en créer une. Stockage : `~/.config/bcplayer/local_playlists.json`
   (droits 0600). Les entrées sont des URL de pages Bandcamp : à la lecture, chaque page est
@@ -108,6 +112,8 @@ Test MPRIS : `playerctl -p io.github.bcplayer status` · `playerctl -p io.github
     bcplayer local del <nom>  # supprimer une playlist locale
     bcplayer local play <nom> # lire une playlist locale
     bcplayer local rename <old> <new>   # renommer une playlist locale
+    bcplayer local move <nom> <url|n°> <haut|bas>   # déplacer une entrée dans la playlist
+    bcplayer local move-pl <nom> <haut|bas>         # déplacer une playlist dans la liste
     bcplayer download <url> [dossier]   # télécharger un album en mp3 (hors ligne)
     bcplayer download-dir [dossier]     # voir / définir le dossier de téléchargement mp3 par défaut
     bcplayer offline [--max N]          # pré-télécharger pochettes + infos de la collection (hors ligne)
@@ -158,7 +164,6 @@ Pendant la lecture, `pw-top` (PipeWire) montre la fréquence réellement utilis�
 - `src/bin/bcplayer-gtk.rs` : interface GTK4/libadwaita (thread audio + canaux Cmd/Event)
 
 ## Suite prévue
-3. Lecture aléatoire (shuffle) + rejouer, raccourcis clavier dans l'UI
-4. Réordonner les entrées d'une playlist locale (haut/bas)
+5. Glisser-déposer pour réordonner (au lieu des boutons haut/bas)
 
 Note : le Cargo.lock fige quelques dépendances pour compiler avec Cargo 1.75 ; avec un Rust récent, tu peux le supprimer.
