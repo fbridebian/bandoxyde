@@ -87,6 +87,39 @@ fn path(kind: ListKind, fan_id: i64) -> Option<PathBuf> {
     Some(dir()?.join(format!("{}-{fan_id}.json", kind_name(kind))))
 }
 
+/// Pré-télécharge, pour la consultation hors ligne, les infos d'album et les pochettes
+/// des `max` premières entrées de la collection et des souhaits (déjà en cache disque :
+/// rien n'est retéléchargé). Une petite pause entre deux téléchargements réseau
+/// pour rester discret avec Bandcamp. Renvoie le nombre d'éléments parcourus.
+pub fn prefetch_offline(identity: Option<&str>, fan_id: i64, max: usize) -> Result<usize> {
+    let mut n = 0;
+    for kind in [ListKind::Collection, ListKind::Wishlist] {
+        let Some(cached) = load(kind, fan_id) else { continue };
+        for it in cached.items.iter().take(max) {
+            let mut reseau = false;
+            if let Some(u) = &it.url {
+                if !crate::infocache::cached(u) {
+                    crate::infocache::prefetch(u, identity);
+                    reseau = true;
+                }
+            }
+            if let Some(a) = &it.art_url {
+                if !crate::covers::is_cached(a) {
+                    let _ = crate::covers::fetch(a);
+                    reseau = true;
+                }
+            }
+            if reseau {
+                // Bandcamp limite le volume de pages HTML (~100 requêtes avant 429) :
+                // tâche d'arrière-plan, on espace pour ne jamais saturer.
+                std::thread::sleep(Duration::from_millis(700));
+            }
+            n += 1;
+        }
+    }
+    Ok(n)
+}
+
 pub fn load(kind: ListKind, fan_id: i64) -> Option<Cached> {
     let raw = fs::read(path(kind, fan_id)?).ok()?;
     serde_json::from_slice(&raw).ok() // fichier illisible ou ancien format : on repart de zéro
@@ -94,9 +127,10 @@ pub fn load(kind: ListKind, fan_id: i64) -> Option<Cached> {
 
 pub fn save(kind: ListKind, fan_id: i64, cached: &Cached) -> Result<()> {
     let p = path(kind, fan_id).context("dossier de cache introuvable")?;
-    let parent = p.parent().unwrap();
     // Données personnelles (ta collection) : dossier et fichier réservés à ton utilisateur.
-    fs::DirBuilder::new().recursive(true).mode(0o700).create(parent)?;
+    if let Some(parent) = p.parent() {
+        fs::DirBuilder::new().recursive(true).mode(0o700).create(parent)?;
+    }
     let tmp = p.with_extension("json.tmp");
     let mut f = fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&tmp)?;
     f.write_all(&serde_json::to_vec(cached)?)?;

@@ -4,13 +4,128 @@
 //! `data-tralbum` d'une balise <script>, au format JSON.
 
 use anyhow::{anyhow, bail, Context, Result};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::io::Read;
+use std::path::PathBuf;
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
-const USER_AGENT: &str = "Mozilla/5.0 (X11; Linux x86_64; rv:128.0) Gecko/20100101 Firefox/128.0";
+pub(crate) const USER_AGENT: &str = "Mozilla/5.0 (X11; Linux x86_64; rv:128.0) Gecko/20100101 Firefox/128.0";
 
-#[derive(Debug, Clone)]
+static AGENT: OnceLock<ureq::Agent> = OnceLock::new();
+
+/// Interval minimal entre deux requêtes vers bandcamp.com (évite les 429 de rate-limiting).
+const MIN_REQ_INTERVAL: Duration = Duration::from_millis(300);
+static LAST_REQ: OnceLock<Mutex<Option<Instant>>> = OnceLock::new();
+/// Après un 429/503, toutes les requêtes bandcamp.com sont suspendues jusqu'à cet instant :
+/// Bandcamp limite aussi le volume (≈100 pages HTML avant 429), cette pause laisse le
+/// compteur se remplir au lieu d'enchaîner les échecs.
+static COOLDOWN_UNTIL: OnceLock<Mutex<Option<Instant>>> = OnceLock::new();
+
+/// Attend si la dernière requête est trop récente, ou si un 429 récent impose une pause
+/// (sérialise les appels bandcamp.com).
+fn throttle() {
+    let m = LAST_REQ.get_or_init(|| Mutex::new(None));
+    let cd = COOLDOWN_UNTIL.get_or_init(|| Mutex::new(None));
+    if let (Ok(mut g), Ok(mut c)) = (m.lock(), cd.lock()) {
+        if let Some(until) = *c {
+            let wait = until.saturating_duration_since(Instant::now());
+            if !wait.is_zero() {
+                std::thread::sleep(wait);
+            }
+            *c = None;
+        }
+        if let Some(t) = *g {
+            let wait = MIN_REQ_INTERVAL.saturating_sub(t.elapsed());
+            if !wait.is_zero() {
+                std::thread::sleep(wait);
+            }
+        }
+        *g = Some(Instant::now());
+    }
+}
+
+/// Attente après un 429/503 : header Retry-After (cap 30 s) sinon backoff 2^n s.
+fn retry_wait(resp: &ureq::Response, attempt: u32) -> Duration {
+    resp.header("retry-after")
+        .and_then(|s| s.trim().parse::<u64>().ok())
+        .map(|s| s.min(30))
+        .map(Duration::from_secs)
+        .unwrap_or_else(|| Duration::from_secs((1u64 << attempt.min(4)).min(16)))
+}
+
+/// Exécute `f` (qui reconstruit la requête à chaque essai) avec retry sur 429/503.
+/// `throttle_first` = espacer les requêtes (bandcamp.com ; pas les CDN de flux).
+pub(crate) fn call_with_retry(
+    mut f: impl FnMut() -> std::result::Result<ureq::Response, ureq::Error>,
+    throttle_first: bool,
+) -> Result<ureq::Response> {
+    let mut attempt = 0u32;
+    loop {
+        if throttle_first {
+            throttle();
+        }
+        match f() {
+            Ok(resp) => return Ok(resp),
+            Err(ureq::Error::Status(code @ (429 | 503), resp)) => {
+                attempt += 1;
+                let wait = retry_wait(&resp, attempt);
+                if throttle_first {
+                    if let Ok(mut c) = COOLDOWN_UNTIL.get_or_init(|| Mutex::new(None)).lock() {
+                        *c = Some(Instant::now() + wait);
+                    }
+                }
+                drop(resp);
+                if attempt > 6 {
+                    bail!("trop de requêtes (HTTP {code}), réessaie plus tard");
+                }
+                eprintln!("[http] {code} reçu, nouvelle tentative dans {wait:?}");
+                std::thread::sleep(wait);
+            }
+            Err(ureq::Error::Status(code, resp)) => {
+                // Erreur HTTP non retentée (400, 403…) : inclure un extrait du corps
+                // (souvent un JSON d'erreur Bandcamp) pour le diagnostic.
+                let mut r = resp.into_reader();
+                let mut buf = Vec::new();
+                let _ = r.by_ref().take(300).read_to_end(&mut buf);
+                let snippet: String = String::from_utf8_lossy(&buf).trim().chars().take(300).collect();
+                let msg = if snippet.is_empty() { format!("HTTP {code}") } else { format!("HTTP {code} : {snippet}") };
+                return Err(anyhow!(msg)).context("requête échouée");
+            }
+            Err(e) => return Err(anyhow::Error::from(e)).context("requête échouée"),
+        }
+    }
+}
+static AGENT_NOREDIR: OnceLock<ureq::Agent> = OnceLock::new();
+static AGENT_STREAM: OnceLock<ureq::Agent> = OnceLock::new();
+
+/// Agent HTTP partagé pour les pages et l'API : pool de connexions réutilisées + timeout 30 s
+/// (sans timeout, une requête peut bloquer indéfiniment).
+pub fn agent() -> &'static ureq::Agent {
+    AGENT.get_or_init(|| ureq::AgentBuilder::new().timeout(Duration::from_secs(30)).build())
+}
+
+/// Agent sans redirection : elles sont suivies à la main pour garder le contrôle du cookie.
+fn agent_noredir() -> &'static ureq::Agent {
+    AGENT_NOREDIR.get_or_init(|| ureq::AgentBuilder::new().redirects(0).timeout(Duration::from_secs(30)).build())
+}
+
+/// Agent pour les flux audio (gros transferts) : PAS de plafond global (un morceau
+/// long doit pouvoir dépasser quelques minutes), mais timeouts de connexion et
+/// d'inactivité par lecture — un flux bloqué échoue en ≤ 30 s au lieu de planter.
+/// (`timeout()` d'ureq serait une deadline globale incluant la lecture du corps.)
+fn agent_stream() -> &'static ureq::Agent {
+    AGENT_STREAM.get_or_init(|| {
+        ureq::AgentBuilder::new()
+            .timeout_connect(Duration::from_secs(10))
+            .timeout_read(Duration::from_secs(30))
+            .timeout_write(Duration::from_secs(30))
+            .build()
+    })
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Track {
     pub number: u32,
     pub title: String,
@@ -20,12 +135,28 @@ pub struct Track {
     pub stream_url: String,
     /// Clé du flux retenu (ex. "mp3-128", "mp3-v0").
     pub quality: String,
+    /// Page du morceau (`title_link`), si la page en donne une : permet d'ajouter
+    /// juste ce morceau à une playlist locale.
+    pub url: Option<String>,
+    /// Pochette de la piste (dans une playlist, chaque piste peut avoir la sienne) ;
+    /// sinon celle de l'album.
+    pub art_url: Option<String>,
+    /// Page de l'album d'origine (renseigné pour les pistes de playlist) : permet
+    /// d'afficher dans l'en-tête les mêmes infos qu'en lecture d'album direct
+    /// (date de sortie, tags, à propos, crédits, lien). `None` pour un album chargé
+    /// directement (les infos sont déjà celles de la page).
+    pub album_url: Option<String>,
+    /// Fichier mp3 local (téléchargement hors ligne) : prioritaire sur `stream_url`.
+    #[serde(default)]
+    pub local_file: Option<PathBuf>,
 }
 
 #[derive(Deserialize)]
 struct TrAlbum {
     artist: Option<String>,
     current: Option<Current>,
+    /// Sur une page de morceau : URL (souvent relative) de l'album d'origine.
+    album_url: Option<String>,
     #[serde(default)]
     trackinfo: Vec<TrackInfo>,
     // Champs optionnels lus en `Value` : un type inattendu ne doit jamais empêcher la lecture.
@@ -48,6 +179,7 @@ struct TrackInfo {
     artist: Option<String>,
     track_num: Option<u32>,
     duration: Option<f64>,
+    title_link: Option<String>,
     file: Option<HashMap<String, String>>,
 }
 
@@ -82,7 +214,12 @@ pub fn inspect(url: &str, identity: Option<&str>) -> Result<(Album, String)> {
     Ok((parse_album(&html, url)?, describe_keys(&html)))
 }
 
-fn join_location(current: &str, loc: &str) -> String {
+/// Origine d'une URL (`schéma://hôte/`) — ex. page racine du domaine d'un artiste.
+pub fn origin_of(url: &str) -> String {
+    join_location(url, "/")
+}
+
+pub(crate) fn join_location(current: &str, loc: &str) -> String {
     if loc.starts_with("http://") || loc.starts_with("https://") {
         return loc.to_string();
     }
@@ -92,17 +229,23 @@ fn join_location(current: &str, loc: &str) -> String {
     if loc.starts_with('/') { format!("{base}{loc}") } else { format!("{base}/{loc}") }
 }
 
-fn fetch_page(url: &str, identity: Option<&str>) -> Result<String> {
-    let agent = ureq::AgentBuilder::new().redirects(0).build();
+pub fn fetch_page(url: &str, identity: Option<&str>) -> Result<String> {
+    let agent = agent_noredir();
     let mut current = url.to_string();
     for _ in 0..6 {
-        let mut req = agent.get(&current).set("User-Agent", USER_AGENT);
-        if let Some(id) = identity {
-            if is_bandcamp_host(&current) {
-                req = req.set("Cookie", &format!("identity={id}"));
-            }
-        }
-        let resp = req.call().context("requête échouée")?;
+        // La requête est reconstruite à chaque essai (retry 429) : `call()` la consomme.
+        let resp = call_with_retry(
+            || {
+                let mut r = agent.get(&current).set("User-Agent", USER_AGENT);
+                if let Some(id) = identity {
+                    if is_bandcamp_host(&current) {
+                        r = r.set("Cookie", &format!("identity={id}"));
+                    }
+                }
+                r.call()
+            },
+            true,
+        )?;
         if (300..400).contains(&resp.status()) {
             let loc = resp.header("Location").context("redirection sans destination")?.to_string();
             current = join_location(&current, &loc);
@@ -113,22 +256,50 @@ fn fetch_page(url: &str, identity: Option<&str>) -> Result<String> {
     bail!("trop de redirections")
 }
 
+/// GET JSON vers une API bandcamp.com (sans cookie ; ex. discover). Pool + timeout de l'agent partagé.
+pub fn get_json(url: &str) -> Result<String> {
+    let resp = call_with_retry(
+        || {
+            agent()
+                .get(url)
+                .set("User-Agent", USER_AGENT)
+                .set("Accept", "application/json")
+                .call()
+        },
+        true,
+    )?;
+    Ok(resp.into_string()?)
+}
+
+/// POST JSON vers une API bandcamp.com (sans cookie ; ex. recherche globale).
+pub fn post_json(url: &str, body: &str) -> Result<String> {
+    let resp = call_with_retry(
+        || {
+            agent()
+                .post(url)
+                .set("User-Agent", USER_AGENT)
+                .set("Accept", "application/json")
+                .set("Content-Type", "application/json")
+                .send_string(body)
+        },
+        true,
+    )?;
+    Ok(resp.into_string()?)
+}
+
 /// Télécharge un flux audio en mémoire (mp3 128k : quelques Mo).
 pub fn download(url: &str) -> Result<Vec<u8>> {
     let mut buf = Vec::new();
-    ureq::get(url)
-        .set("User-Agent", USER_AGENT)
-        .call()
-        .with_context(|| "téléchargement du flux échoué")?
-        .into_reader()
-        .read_to_end(&mut buf)?;
+    let resp = call_with_retry(|| agent_stream().get(url).set("User-Agent", USER_AGENT).call(), false)
+        .with_context(|| "téléchargement du flux échoué")?;
+    resp.into_reader().read_to_end(&mut buf)?;
     Ok(buf)
 }
 
 
 /// Extrait la valeur d'un attribut HTML (entre guillemets doubles) et décode
 /// les entités courantes. Suffisant pour `data-tralbum`, dont le JSON est échappé.
-fn extract_attr(html: &str, name: &str) -> Option<String> {
+pub fn extract_attr(html: &str, name: &str) -> Option<String> {
     let needle = format!("{name}=\"");
     let start = html.find(&needle)? + needle.len();
     let len = html[start..].find('"')?;
@@ -142,8 +313,26 @@ fn extract_attr(html: &str, name: &str) -> Option<String> {
     )
 }
 
+/// Comme `extract_attr`, mais en cherchant après `anchor` (ex. `id="PlaylistPage"`).
+pub fn extract_attr_after(html: &str, anchor: &str, name: &str) -> Option<String> {
+    let pos = html.find(anchor)?;
+    extract_attr(&html[pos..], name)
+}
+
+/// URL de l'album indiquée à la racine de `data-tralbum` (présente sur les pages
+/// de morceau : `album_url` y pointe vers l'album d'origine, souvent en relatif).
+pub fn page_album_url(html: &str, page_url: &str) -> Option<String> {
+    let raw = extract_attr(html, "data-tralbum")?;
+    let v: serde_json::Value = serde_json::from_str(&raw).ok()?;
+    v.get("album_url")
+        .and_then(|u| u.as_str())
+        .filter(|u| u.starts_with('/') || u.starts_with("http"))
+        .map(|u| join_location(page_url, u))
+        .filter(|u| u.starts_with("https://"))
+}
+
 /// Date de sortie.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Release {
     pub day: u32,
     pub month: u32,
@@ -158,7 +347,9 @@ impl Release {
     /// « 8 mars 2024 »
     pub fn french(&self) -> String {
         let day = if self.day == 1 { "1er".to_string() } else { self.day.to_string() };
-        format!("{day} {} {}", MOIS[(self.month - 1) as usize], self.year)
+        // `month` peut venir d'un fichier de cache relu tel quel : jamais d'index direct.
+        let month = MOIS.get(self.month.wrapping_sub(1) as usize).copied().unwrap_or("?");
+        format!("{day} {month} {}", self.year)
     }
 }
 
@@ -183,7 +374,7 @@ pub fn parse_release(s: &str) -> Option<Release> {
 }
 
 /// Infos d'album pour l'affichage. Tout est facultatif : une page peut en omettre une partie.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct AlbumInfo {
     pub url: String,
     pub title: String,
@@ -194,12 +385,16 @@ pub struct AlbumInfo {
     pub credits: Option<String>,
     /// Pochette (URL https).
     pub art_url: Option<String>,
+    /// URL de l'album d'origine quand la page est un morceau (`album_url` racine de
+    /// data-tralbum, rendue absolue). Sert notamment à indexer les téléchargements.
+    #[serde(default)]
+    pub page_album_url: Option<String>,
     /// Nombre de pistes de l'album (y compris celles non écoutables en streaming).
     pub track_count: usize,
     pub duration_secs: f64,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Album {
     pub info: AlbumInfo,
     pub tracks: Vec<Track>,
@@ -319,8 +514,19 @@ pub fn parse_tracks(html: &str) -> Result<Vec<Track>> {
     parse_album(html, "").map(|a| a.tracks)
 }
 
-/// Analyse une page d'album ou de morceau : infos + pistes écoutables.
-pub fn parse_album(html: &str, page_url: &str) -> Result<Album> {
+/// Infos d'album seules (sans exiger de piste écoutable) — utile en lecture de playlist,
+/// où l'album d'une piste peut n'être pas écoutable en streaming.
+pub fn parse_album_info(html: &str, page_url: &str) -> Result<AlbumInfo> {
+    Ok(parse_album_parts(html, page_url)?.0)
+}
+
+/// Infos d'album d'une page distante (avec le cookie si fourni).
+pub fn fetch_album_info_auth(url: &str, identity: Option<&str>) -> Result<AlbumInfo> {
+    let html = fetch_page(url, identity)?;
+    parse_album_info(&html, url)
+}
+
+fn parse_album_parts(html: &str, page_url: &str) -> Result<(AlbumInfo, Vec<Track>)> {
     let raw = extract_attr(html, "data-tralbum")
         .ok_or_else(|| anyhow!("données data-tralbum introuvables (page non Bandcamp ou format changé ?)"))?;
 
@@ -344,6 +550,12 @@ pub fn parse_album(html: &str, page_url: &str) -> Result<Album> {
                 .or_else(|| art_id_of(&data.art_id))
                 .map(|id| format!("https://f4.bcbits.com/img/a{id}_16.jpg"))
         });
+    let page_album_url = data
+        .album_url
+        .as_deref()
+        .filter(|u| u.starts_with('/') || u.starts_with("http"))
+        .map(|u| join_location(page_url, u))
+        .filter(|u| u.starts_with("https://"));
     let info = AlbumInfo {
         url: page_url.to_string(),
         title: album.clone(),
@@ -353,6 +565,7 @@ pub fn parse_album(html: &str, page_url: &str) -> Result<Album> {
         about: text_of(&cur.about),
         credits: text_of(&cur.credits),
         art_url,
+        page_album_url,
         track_count,
         duration_secs,
     };
@@ -371,6 +584,12 @@ pub fn parse_album(html: &str, page_url: &str) -> Result<Album> {
                 .map(|k| k.to_string())
                 .or_else(|| files.keys().find(|k| k.starts_with("mp3")).cloned())?;
             let url = files.get(&quality)?.clone();
+            // Page du morceau (title_link, souvent relatif) rendue absolue.
+            let page = t
+                .title_link
+                .filter(|l| l.starts_with('/') || l.starts_with("http"))
+                .map(|l| join_location(page_url, &l))
+                .filter(|u| u.starts_with("https://"));
             Some(Track {
                 number: t.track_num.unwrap_or(i as u32 + 1),
                 title: t.title.unwrap_or_else(|| "(sans titre)".into()),
@@ -379,10 +598,20 @@ pub fn parse_album(html: &str, page_url: &str) -> Result<Album> {
                 duration_secs: t.duration.unwrap_or(0.0),
                 stream_url: url,
                 quality,
+                url: page,
+                art_url: info.art_url.clone(),
+                album_url: None, // l'album est déjà affiché en entier
+                local_file: None,
             })
         })
         .collect();
 
+    Ok((info, tracks))
+}
+
+/// Analyse une page d'album ou de morceau : infos + pistes écoutables.
+pub fn parse_album(html: &str, page_url: &str) -> Result<Album> {
+    let (info, tracks) = parse_album_parts(html, page_url)?;
     if tracks.is_empty() {
         return Err(anyhow!("aucune piste écoutable trouvée sur cette page"));
     }
@@ -438,7 +667,7 @@ mod tests {
         <meta property="og:image" content="https://f4.bcbits.com/img/a123_10.jpg">
         <script type="application/ld+json">{"@type":"MusicAlbum","datePublished":"08 Mar 2024 00:00:00 GMT",
           "image":"https://f4.bcbits.com/img/a999_5.jpg","keywords":["ambient","drone"," experimental "]}</script>
-        <script data-tralbum="{&quot;artist&quot;:&quot;Noah&quot;,&quot;art_id&quot;:456,
+        <script data-tralbum="{&quot;artist&quot;:&quot;Noah&quot;,&quot;art_id&quot;:456,&quot;album_url&quot;:&quot;/album/lacunae&quot;,
           &quot;current&quot;:{&quot;title&quot;:&quot;Lacunae&quot;,&quot;release_date&quot;:&quot;01 Feb 2023 00:00:00 GMT&quot;,
             &quot;about&quot;:&quot;Un album calme.&quot;,&quot;credits&quot;:null,&quot;art_id&quot;:123},
           &quot;trackinfo&quot;:[
@@ -455,6 +684,7 @@ mod tests {
         assert_eq!(i.about.as_deref(), Some("Un album calme."));
         assert_eq!(i.credits, None);
         assert_eq!(i.art_url.as_deref(), Some("https://f4.bcbits.com/img/a123_10.jpg")); // og:image prioritaire
+        assert_eq!(i.page_album_url.as_deref(), Some("https://noah390.bandcamp.com/album/lacunae")); // rendu absolu
         assert_eq!(i.track_count, 2); // y compris le morceau non écoutable
         assert_eq!(a.tracks.len(), 1);
         assert_eq!(i.meta_line(), "1er février 2023 · 2 pistes · 19 min");
@@ -471,6 +701,14 @@ mod tests {
         assert!(a.info.tags.is_empty());
         assert_eq!(a.info.art_url.as_deref(), Some("https://f4.bcbits.com/img/a77_16.jpg")); // repli sur art_id
         assert_eq!(a.info.meta_line(), "1 piste");
+    }
+
+    #[test]
+    fn release_french_ne_panique_pas_sur_mois_invalide() {
+        // Un cache disque édité à la main ne doit jamais faire planter l'UI.
+        assert_eq!(Release { day: 1, month: 0, year: 2024 }.french(), "1er ? 2024");
+        assert_eq!(Release { day: 5, month: 13, year: 2024 }.french(), "5 ? 2024");
+        assert_eq!(Release { day: 8, month: 3, year: 2024 }.french(), "8 mars 2024");
     }
 
     #[test]

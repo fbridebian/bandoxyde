@@ -1,12 +1,14 @@
-use bcplayer::{account::{Account, ListKind}, bandcamp, player, secrets};
+use bcplayer::{account::{Account, ListKind}, bandcamp, config, discover, infocache, library, local, offline, player, playlists, secrets};
 use anyhow::{bail, Result};
-use player::Player;
+use player::{Player, Poll};
 use std::io::{BufRead, IsTerminal};
+use std::path::PathBuf;
+use std::time::{SystemTime, UNIX_EPOCH};
 use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
-const HELP: &str = "Commandes : [Entrée/p] pause  n suivant  b précédent  + / - volume  l liste  <numéro> aller à la piste  q quitter";
+const HELP: &str = "Commandes : [Entrée/p] pause  n suivant  b précédent  s aléatoire  r répéter  + / - volume  l liste  l <texte> chercher dans la liste  <numéro> aller à la piste  q quitter";
 
 fn fmt_duration(secs: f64) -> String {
     let s = secs as u64;
@@ -27,10 +29,336 @@ fn announce(p: &Player) {
 }
 
 fn play(url: String) -> Result<()> {
-
+    // Album déjà téléchargé hors ligne ? -> lecture depuis le disque, sans réseau.
+    for root in offline::offline_roots() {
+        if let Some(album) = offline::try_load_album(&url, &root) {
+            println!("Lecture hors ligne depuis {} ({} piste(s))", root.display(), album.tracks.len());
+            return run_player(album);
+        }
+    }
     println!("Chargement de {url} …");
     let identity = secrets::load();
     let album = bandcamp::fetch_album_auth(&url, identity.as_deref())?;
+    run_player(album)
+}
+
+/// Télécharge un album en mp3 : `bcplayer download <url> [dossier]`
+/// (dossier par défaut : répertoire configuré, sinon ~/.local/share/bcplayer/music).
+fn download_cmd(url: &str, dest: Option<&str>) -> Result<()> {
+    let identity = secrets::load();
+    println!("Chargement de {url} …");
+    let album = bandcamp::fetch_album_auth(url, identity.as_deref())?;
+    let root = match dest {
+        Some(d) => PathBuf::from(d),
+        None => config::download_dir(),
+    };
+    println!("Téléchargement de « {} » ({} piste(s)) dans {} …", album.info.title, album.tracks.len(), root.display());
+    let dir = offline::download_album(&album, &root, identity.as_deref())?;
+    println!("OK : {} ({} piste(s) mp3)", dir.display(), album.tracks.len());
+    println!("La prochaine lecture de cette URL se fera hors ligne depuis ce dossier.");
+    Ok(())
+}
+
+/// Pré-télécharge pochettes + infos d'album de la collection/souhaits (consultation hors ligne).
+fn offline_cmd(max: usize) -> Result<()> {
+    let identity = match secrets::load() {
+        Some(i) => i,
+        None => bail!("aucun cookie enregistré : lance d'abord `bcplayer login`"),
+    };
+    let acc = Account::new(&identity);
+    let (fan, _) = acc.fan()?;
+    println!("Pré-téléchargement hors ligne pour {} (max {max} éléments par liste) …", fan.username);
+    let n = library::prefetch_offline(Some(&identity), fan.id, max)?;
+    println!("{n} élément(s) parcourus ; caches dans ~/.cache/bcplayer (albums/, covers/).");
+    println!("Sans connexion, les onglets Collection/Souhaits restent consultables.");
+    Ok(())
+}
+
+/// Lit une playlist (privée ou publique) du compte connecté.
+fn play_playlist(url: String) -> Result<()> {
+    println!("Chargement de la playlist {url} …");
+    let identity = secrets::load();
+    let pl = match &identity {
+        // Avec le cookie : playlists privées aussi. Sans cookie : playlists publiques seulement.
+        Some(id) => Account::new(id).playlist(&url)?,
+        None => playlists::parse_playlist_page(&bandcamp::fetch_page(&url, None)?, &url)?,
+    };
+    println!("« {} » — {} ({} piste(s) écoutable(s))", pl.title, pl.curator, pl.tracks.len());
+    // Infos de l'album de la première piste (comme en lecture d'album direct).
+    if let Some(au) = pl.tracks.first().and_then(|t| t.album_url.clone()) {
+        if let Ok(i) = infocache::album_info(&au, identity.as_deref()) {
+            let meta = i.meta_line();
+            if !meta.is_empty() {
+                println!("Album : {} — {} ({meta})", i.title, i.artist);
+            }
+            if !i.tags.is_empty() {
+                println!("Tags : {}", i.tags.join(", "));
+            }
+        }
+    }
+    run_player(pl.into_album())
+}
+
+/// Liste les playlists (privées + publiques) du compte connecté.
+fn playlists_cmd(count: u32) -> Result<()> {
+    let identity = match secrets::load() {
+        Some(i) => i,
+        None => bail!("aucun cookie enregistré : lance d'abord `bcplayer login`"),
+    };
+    let acc = Account::new(&identity);
+    let (fan, _) = acc.fan()?;
+    println!("Playlists de {} (fan_id {}) :", fan.username, fan.id);
+    let (page, _raw) = acc.playlists(fan.id, None, count)?;
+    if page.items.is_empty() {
+        println!("(aucune playlist)");
+    }
+    for it in &page.items {
+        println!(
+            "- {} [{}] {} piste(s)\n    {}",
+            it.title,
+            if it.is_private { "privée" } else { "publique" },
+            it.num_tracks,
+            it.url
+        );
+    }
+    if page.next_cursor.is_some() {
+        println!("(page suivante disponible)");
+    }
+    Ok(())
+}
+
+/// Playlists locales : `bcplayer local [list|new|add|rm|del|play] …`.
+fn local_cmd(args: &[String]) -> Result<()> {
+    let identity = secrets::load();
+    let Some(action) = args.first().map(String::as_str) else {
+        return local_list();
+    };
+    match action {
+        "list" | "ls" => local_list(),
+        "new" => {
+            let Some(name) = args.get(1) else { bail!("usage : bcplayer local new <nom>") };
+            local::create(name)?;
+            println!("Playlist locale « {name} » créée.");
+            Ok(())
+        }
+        "add" => {
+            let (Some(name), Some(url)) = (args.get(1), args.get(2)) else {
+                bail!("usage : bcplayer local add <nom> <url d'album ou de morceau>")
+            };
+            println!("Lecture de {url} …");
+            let entry = local::entry_from_url(url, identity.as_deref())?;
+            // La playlist est créée si elle n'existe pas encore.
+            let added = local::add_entry(name, entry.clone(), true)?;
+            println!(
+                "{} « {} » — {} ({}) ajouté à « {name} »{}",
+                if entry.kind == local::EntryKind::Track { "Morceau" } else { "Album" },
+                entry.title,
+                entry.artist,
+                entry.url,
+                if added { "" } else { " (déjà présent)" }
+            );
+            Ok(())
+        }
+        "rename" | "mv" => {
+            let (Some(old), Some(new)) = (args.get(1), args.get(2)) else {
+                bail!("usage : bcplayer local rename <ancien> <nouveau>")
+            };
+            local::rename(old, new)?;
+            println!("Playlist renommée en « {new} ».");
+            Ok(())
+        }
+        "rm" => {
+            let (Some(name), Some(sel)) = (args.get(1), args.get(2)) else {
+                bail!("usage : bcplayer local rm <nom> <url ou n°>")
+            };
+            if local::remove_entry(name, sel)? {
+                println!("Entrée retirée de « {name} ».");
+            } else {
+                println!("Aucune entrée correspondante dans « {name} ».");
+            }
+            Ok(())
+        }
+        "del" => {
+            let Some(name) = args.get(1) else { bail!("usage : bcplayer local del <nom>") };
+            if local::remove_playlist(name)? {
+                println!("Playlist « {name} » supprimée.");
+            } else {
+                println!("Playlist « {name} » introuvable.");
+            }
+            Ok(())
+        }
+        "play" => {
+            let Some(name) = args.get(1) else { bail!("usage : bcplayer local play <nom>") };
+            let album = local::load_as_album(name, identity.as_deref())?;
+            run_player(album)
+        }
+        "move" => {
+            // Déplace une entrée : local move <nom> <url ou n°> <haut|bas>
+            let (Some(name), Some(sel), Some(dir)) = (args.get(1), args.get(2), args.get(3)) else {
+                bail!("usage : bcplayer local move <nom> <url ou n°> <haut|bas>")
+            };
+            let d = match dir.as_str() {
+                "haut" | "up" => local::MoveDir::Up,
+                "bas" | "down" => local::MoveDir::Down,
+                _ => bail!("direction attendue : haut|bas"),
+            };
+            match local::move_entry(name, sel, d)? {
+                Some(i) => println!("Entrée déplacée en position {}.", i + 1),
+                None => println!("Aucune entrée correspondante dans « {name} »."),
+            }
+            Ok(())
+        }
+        "move-pl" => {
+            // Déplace une playlist dans la liste : local move-pl <nom> <haut|bas>
+            let (Some(name), Some(dir)) = (args.get(1), args.get(2)) else {
+                bail!("usage : bcplayer local move-pl <nom> <haut|bas>")
+            };
+            let d = match dir.as_str() {
+                "haut" | "up" => local::MoveDir::Up,
+                "bas" | "down" => local::MoveDir::Down,
+                _ => bail!("direction attendue : haut|bas"),
+            };
+            match local::move_playlist(name, d)? {
+                Some(i) => println!("Playlist « {name} » déplacée en position {}.", i + 1),
+                None => println!("Playlist « {name} » introuvable."),
+            }
+            Ok(())
+        }
+        other => bail!("action inconnue « {other} » : list | new | add | rm | del | play | rename | move | move-pl"),
+    }
+}
+
+fn local_list() -> Result<()> {
+    let db = local::load()?;
+    if db.playlists.is_empty() {
+        println!("(aucune playlist locale — `bcplayer local add <nom> <url>` pour en créer une)");
+        return Ok(());
+    }
+    for pl in &db.playlists {
+        println!("== {} == ({} entrée(s))", pl.name, pl.entries.len());
+        for (i, e) in pl.entries.iter().enumerate() {
+            println!("  {:>2}. [{}] {} — {}\n       {}", i + 1, e.kind.label(), e.title, e.artist, e.url);
+        }
+    }
+    Ok(())
+}
+
+/// Recherche globale Bandcamp : `bcplayer search <texte...> [a|t|b]`
+/// (a = albums, t = morceaux, b = artistes ; rien = tout).
+fn search_cmd(args: &[String]) -> Result<()> {
+    let mut parts: Vec<&str> = args.iter().map(String::as_str).collect();
+    let mut filter = "";
+    if let Some(last) = parts.last() {
+        if matches!(*last, "a" | "t" | "b") {
+            filter = last;
+            parts.pop();
+        }
+    }
+    let query = parts.join(" ");
+    if query.trim().is_empty() {
+        bail!("usage : bcplayer search <texte> [a|t|b]");
+    }
+    let hits = discover::search(query.trim(), filter)?;
+    if hits.is_empty() {
+        println!("(aucun résultat pour « {query} »)");
+        return Ok(());
+    }
+    println!("{} résultat(s) pour « {query} » :", hits.len());
+    for h in &hits {
+        let band = if h.band.is_empty() { String::new() } else { format!(" — {}", h.band) };
+        println!("- [{}] {}{}\n    {}", discover::kind_label(h.kind), h.name, band, h.url);
+    }
+    Ok(())
+}
+
+/// Albums et morceaux d'un artiste : `bcplayer artist <url-artiste> [nom]` (grille #music-grid de sa page).
+fn artist_cmd(args: &[String]) -> Result<()> {
+    let Some(url) = args.first() else { bail!("usage : bcplayer artist <url-artiste> [nom]") };
+    let name = args.get(1).map(String::as_str).unwrap_or("artiste");
+    let hits = discover::artist_albums(url, name)?;
+    println!("{} sortie(s) de « {} » :", hits.len(), name);
+    for h in &hits {
+        println!("- [{}] {}\n    {}", discover::kind_label(h.kind), h.name, h.url);
+    }
+    Ok(())
+}
+
+/// Discover Bandcamp : `bcplayer discover [genre] [--sort new|rec|top] [--tag x] [--loc texte] [--days N] [--page N]`
+/// Les filtres --loc et --days sont appliqués côté client (location_text / date de sortie).
+fn discover_cmd(args: &[String]) -> Result<()> {
+    let mut p = discover::DiscoverParams::default();
+    let mut loc = String::new();
+    let mut days: u32 = 0;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--sort" => {
+                i += 1;
+                p.sort = args.get(i).cloned().unwrap_or_else(|| "top".into());
+            }
+            "--tag" => {
+                i += 1;
+                p.tag = args.get(i).cloned().unwrap_or_default();
+            }
+            "--page" => {
+                i += 1;
+                p.page = args.get(i).and_then(|s| s.parse().ok()).unwrap_or(0);
+            }
+            "--days" => {
+                i += 1;
+                days = args.get(i).and_then(|s| s.parse().ok()).unwrap_or(0);
+            }
+            "--loc" => {
+                i += 1;
+                let mut parts = vec![];
+                while i < args.len() && !args[i].starts_with("--") {
+                    parts.push(args[i].as_str());
+                    i += 1;
+                }
+                loc = parts.join(" ");
+                continue;
+            }
+            other if !other.starts_with("--") && p.genre == "all" => {
+                p.genre = other.to_string();
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    let page = discover::discover(&p)?;
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
+    let shown = page
+        .items
+        .iter()
+        .filter(|it| discover::item_matches(it, &loc, days, now))
+        .collect::<Vec<_>>();
+    println!(
+        "Discover — genre « {} », tri « {} »{} : {} affiché(s) sur {} (page {})",
+        p.genre,
+        p.sort,
+        if loc.is_empty() { String::new() } else { format!(", lieu « {loc} »") },
+        shown.len(),
+        page.total,
+        page.page
+    );
+    for it in shown {
+        let mut extra = vec![];
+        if let Some(l) = &it.location {
+            extra.push(l.clone());
+        }
+        if let Some(r) = &it.released {
+            extra.push(r.french());
+        }
+        let extra = if extra.is_empty() { String::new() } else { format!(" ({})", extra.join(", ")) };
+        println!("- {} — {}{}\n    {}", it.title, it.artist, extra, it.url);
+    }
+    if p.page == 0 && page.total > page.items.len() as u64 {
+        println!("(page suivante : --page 1)");
+    }
+    Ok(())
+}
+
+fn run_player(album: bandcamp::Album) -> Result<()> {
     let tracks = album.tracks;
     println!("« {} » — {}", album.info.title, album.info.artist);
     let meta = album.info.meta_line();
@@ -61,25 +389,32 @@ fn play(url: String) -> Result<()> {
                     let paused = player.toggle_pause();
                     println!("{}", if paused { "⏸ pause" } else { "▶ lecture" });
                 }
-                "n" => {
-                    if player.next()? {
+                "n" => match player.next_skipping_errors() {
+                    Ok(true) => {
+                        for s in player.drain_skipped() {
+                            println!("Piste sautée (flux illisible) : {s}");
+                        }
                         announce(&player);
-                    } else {
-                        println!("Dernière piste.");
                     }
-                }
+                    Ok(false) => println!("Dernière piste."),
+                    Err(e) => println!("{e:#}"),
+                },
                 "b" => {
                     player.previous()?;
                     announce(&player);
                 }
+                "s" => {
+                    let on = player.toggle_shuffle();
+                    println!("Lecture aléatoire : {}", if on { "activée" } else { "désactivée" });
+                }
+                "r" => {
+                    let r = player.cycle_repeat();
+                    println!("Répétition : {}", r.label());
+                }
                 "+" => println!("Volume : {:.0} %", player.change_volume(0.1) * 100.0),
                 "-" => println!("Volume : {:.0} %", player.change_volume(-0.1) * 100.0),
-                "l" => {
-                    for (i, t) in player.queue().iter().enumerate() {
-                        let mark = if i == player.current_index() { "▶" } else { " " };
-                        println!("{mark} {:>2}. {} ({})", i + 1, t.title, fmt_duration(t.duration_secs));
-                    }
-                }
+                "l" => list_queue(&player, ""),
+                other if other.starts_with("l ") => list_queue(&player, other[2..].trim()),
                 "q" => break,
                 other => match other.parse::<usize>() {
                     Ok(n) if n >= 1 && n <= player.queue().len() => {
@@ -90,13 +425,30 @@ fn play(url: String) -> Result<()> {
                 },
             },
             Err(mpsc::RecvTimeoutError::Timeout) => {
-                // Passage automatique à la piste suivante.
-                if player.finished() {
-                    if player.next()? {
-                        announce(&player);
-                    } else {
-                        println!("Fin de l'album.");
-                        break;
+                match player.poll() {
+                    // Piste suivante déjà enchaînée en gapless : elle vient de commencer.
+                    Poll::Advanced(_) => announce(&player),
+                    Poll::Ended => {
+                        // Passage automatique à la piste suivante (en sautant les flux illisibles).
+                        match player.next_auto_skipping_errors() {
+                            Ok(true) => {
+                                for s in player.drain_skipped() {
+                                    println!("Piste sautée (flux illisible) : {s}");
+                                }
+                                announce(&player);
+                            }
+                            Ok(false) => {
+                                println!("Fin de l'album.");
+                                break;
+                            }
+                            Err(e) => {
+                                println!("{e:#}");
+                                break;
+                            }
+                        }
+                    }
+                    Poll::Playing => {
+                        player.prefetch_next(); // relance si le pré-chargement a échoué
                     }
                 }
             }
@@ -106,10 +458,45 @@ fn play(url: String) -> Result<()> {
     Ok(())
 }
 
+fn list_queue(p: &Player, query: &str) {
+    let q = library::fold(query);
+    let mut shown = 0;
+    for (i, t) in p.queue().iter().enumerate() {
+        let hay = library::fold(&format!("{} {} {}", t.title, t.artist, t.album));
+        if !q.is_empty() && !q.split_whitespace().all(|w| hay.contains(w)) {
+            continue;
+        }
+        let mark = if i == p.current_index() { "▶" } else { " " };
+        let local = if t.local_file.is_some() { " [hors ligne]" } else { "" };
+        println!("{mark} {:>2}. {} ({}){local}", i + 1, t.title, fmt_duration(t.duration_secs));
+        shown += 1;
+    }
+    if !q.is_empty() {
+        println!("({shown} piste(s) sur {} pour « {query} »)", p.queue().len());
+    }
+}
+
 const USAGE: &str = "usage :
   bcplayer <url d'album ou de morceau>   lire un album
-  bcplayer login [--force]               enregistrer le cookie « identity » (trousseau du système)
+  bcplayer login [--force]               enregistrer le cookie « identity » copié du navigateur (trousseau)
   bcplayer account [--debug] [--count N] afficher le compte, la collection et les souhaits
+  bcplayer playlists [--count N]          lister les playlists (privées + publiques) du compte connecté
+  bcplayer playlist <url>                 lire une playlist
+  bcplayer local                          lister les playlists locales
+  bcplayer local new <nom>                créer une playlist locale
+  bcplayer local add <nom> <url>          ajouter un morceau (/track/…) ou un album (/album/…) — playlist créée si absente
+  bcplayer local rm <nom> <url|n°>       retirer une entrée d'une playlist locale
+  bcplayer local del <nom>                supprimer une playlist locale
+  bcplayer local play <nom>               lire une playlist locale
+  bcplayer local rename <old> <new>       renommer une playlist locale
+  bcplayer local move <nom> <url|n°> <haut|bas>   déplacer une entrée dans la playlist
+  bcplayer local move-pl <nom> <haut|bas>         déplacer une playlist dans la liste
+  bcplayer download <url> [dossier]       télécharger un album en mp3 (dossier par défaut : ~/.local/share/bcplayer/music)
+  bcplayer download-dir [dossier]         voir / définir le dossier de téléchargement mp3 par défaut
+  bcplayer offline [--max N]              pré-télécharger pochettes + infos de la collection (hors ligne)
+  bcplayer search <texte> [a|t|b]         recherche globale Bandcamp (albums/morceaux/artistes)
+  bcplayer artist <url-artiste> [nom]     albums et morceaux d'un artiste (sa page Bandcamp)
+  bcplayer discover [genre] [--sort new|rec|top] [--tag x] [--loc texte] [--days N] [--page N]
   bcplayer logout                        supprimer le cookie enregistré
   bcplayer info <url>                    infos détectées sur une page (diagnostic)";
 
@@ -124,6 +511,9 @@ fn read_secret(prompt: &str) -> Result<String> {
 }
 
 fn login(force: bool) -> Result<()> {
+    // Seule méthode : le cookie `identity` copié du navigateur (Bandcamp bloque le login par
+    // formulaire hors navigateur — reCAPTCHA Enterprise sur /login_cb). Seul le cookie est
+    // enregistré, jamais de mot de passe.
     println!("Dans ton navigateur connecté à Bandcamp : outils de développement → Stockage (Firefox)");
     println!("ou Application (Chromium) → Cookies → https://bandcamp.com → copie la valeur de « identity ».");
     let identity = secrets::clean(&read_secret("Valeur du cookie (saisie masquée) : ")?);
@@ -225,6 +615,52 @@ fn main() -> Result<()> {
                 .and_then(|n| n.parse().ok())
                 .unwrap_or(10);
             account(debug, count)
+        }
+        Some("playlists") => {
+            let count = args
+                .iter()
+                .position(|a| a == "--count")
+                .and_then(|i| args.get(i + 1))
+                .and_then(|n| n.parse().ok())
+                .unwrap_or(50);
+            playlists_cmd(count)
+        }
+        Some("playlist") => {
+            let Some(url) = args.get(1) else { bail!("usage : bcplayer playlist <url>") };
+            play_playlist(url.to_string())
+        }
+        Some("local") => local_cmd(&args[1..]),
+        Some("download") => {
+            let Some(url) = args.get(1) else { bail!("usage : bcplayer download <url> [dossier]") };
+            download_cmd(url, args.get(2).map(String::as_str))
+        }
+        Some("download-dir") => {
+            if let Some(d) = args.get(1) {
+                let p = PathBuf::from(d);
+                config::set_download_dir(&p)?;
+                println!("Dossier de téléchargement par défaut enregistré : {}", p.display());
+            } else {
+                match config::load().download_dir {
+                    Some(d) => println!("Dossier de téléchargement par défaut (surcharge enregistrée) : {}", d.display()),
+                    None => println!(
+                        "Dossier de téléchargement par défaut (valeur d'usine) : {}",
+                        config::download_dir().display()
+                    ),
+                }
+            }
+            Ok(())
+        }
+        Some("search") => search_cmd(&args[1..]),
+        Some("discover") => discover_cmd(&args[1..]),
+        Some("artist") => artist_cmd(&args[1..]),
+        Some("offline") => {
+            let max = args
+                .iter()
+                .position(|a| a == "--max" || a == "--count")
+                .and_then(|i| args.get(i + 1))
+                .and_then(|n| n.parse().ok())
+                .unwrap_or(100);
+            offline_cmd(max)
         }
         Some(url) => play(url.to_string()),
     }
