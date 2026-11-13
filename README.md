@@ -37,7 +37,7 @@ Test MPRIS : `playerctl -p io.github.bcplayer status` · `playerctl -p io.github
   Champ de recherche au-dessus de la file (filtre les lignes, insensible à la casse et aux accents).
   Boutons dans l'en-tête : « + » (ajouter l'album à une playlist locale), téléchargement mp3 (dossier au choix,
   voir « Hors ligne » ci-dessous), dossier par défaut, et **cœur** (ajouter l'album à la wishlist du compte
-  connecté — `POST /collect_item_cb`). Le **nom de l'artiste est cliquable** : cela ouvre
+  connecté — `POST /collect_item_cb` en JSON avec « crumb » renouvelé si invalide). Le **nom de l'artiste est cliquable** : cela ouvre
   l'onglet Explorer avec la liste de ses albums.
   Tout est facultatif : un champ absent de la page est simplement omis. La pochette est aussi affichée dans la barre du bas
   et transmise à MPRIS (applet du bureau).

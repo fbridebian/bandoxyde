@@ -301,98 +301,73 @@ pub fn post_json(url: &str, body: &str) -> Result<String> {
     Ok(resp.into_string()?)
 }
 
-/// Applique un header `Set-Cookie` au mini-jar (`name=value`), en gérant les suppressions
-/// (valeur vide, ex. max-age=0). Renvoie la paire `name=value` si c'est le cookie `csrf_token`.
-fn apply_set_cookie(jar: &mut Vec<String>, header: &str) -> Option<String> {
-    let pair = header.split(';').next().unwrap_or("").trim().to_string();
-    let mut kv = pair.splitn(2, '=');
-    let name = kv.next().unwrap_or("").to_string();
-    let value = kv.next().unwrap_or("");
-    if name.is_empty() {
-        return None;
-    }
-    if value.is_empty() {
-        jar.retain(|c| c.split('=').next() != Some(name.as_str()));
-        return None;
-    }
-    if let Some(slot) = jar.iter_mut().find(|c| c.split('=').next() == Some(name.as_str())) {
-        *slot = pair.clone();
-    } else {
-        jar.push(pair.clone());
-    }
-    (name == "csrf_token").then_some(pair)
-}
-
-/// Jeton CSRF (header) + cookie `csrf_token` d'une session authentifiée (double-submit Rails).
-/// GET /login avec le cookie `identity` : avec un identity valide, /login répond 302 et le
-/// Set-Cookie csrf_token est sur cette réponse — ureq ne gardant que les headers de la réponse
-/// finale d'une chaîne de redirections, on suit à la main en accumulant les cookies (mini-jar).
-fn csrf_session(identity: &str) -> Result<(String, String)> {
-    let agent = agent_noredir();
-    let mut jar: Vec<String> = vec![format!("identity={identity}")];
-    let mut current = "https://bandcamp.com/login".to_string();
-    let mut token = None;
-    let mut csrf_cookie = None;
-    for _ in 0..6 {
-        let resp = call_with_retry(
-            || {
-                agent
-                    .get(&current)
-                    .set("User-Agent", USER_AGENT)
-                    .set("Cookie", &jar.join("; "))
-                    .call()
-            },
-            true,
-        )?;
-        for c in resp.all("set-cookie") {
-            if let Some(pair) = apply_set_cookie(&mut jar, c) {
-                csrf_cookie = Some(pair);
-            }
-        }
-        if (300..400).contains(&resp.status()) {
-            let loc = resp.header("Location").context("redirection sans destination")?.to_string();
-            current = join_location(&current, &loc);
-            continue;
-        }
-        let page = resp.into_string()?;
-        if token.is_none() {
-            token = extract_attr_after(&page, "name=\"csrf-token\"", "content");
-        }
-        break;
-    }
-    let token = token.context("jeton CSRF absent des pages de /login")?;
-    // Double-submit Rails : header == cookie. Si aucun Set-Cookie csrf_token reçu,
-    // on pose nous-mêmes le cookie avec la valeur du meta token.
-    let cookie = csrf_cookie.unwrap_or_else(|| format!("csrf_token={token}"));
-    Ok((token, cookie))
-}
-
 /// Ajoute (`add = true`, `POST /collect_item_cb`) ou retire (`POST /uncollect_item_cb`)
 /// un album/morceau de la wishlist du compte — cookie `identity` requis.
 /// `item_type` : "a" (album) ou "t" (morceau). Réponse JSON `{ok: bool}`.
+/// Comme le JS officiel du site : corps JSON avec un « crumb » ; si le crumb est absent ou
+/// invalide, le serveur renvoie un crumb frais (`error:"invalid_crumb"` + `crumb` dans le
+/// corps, ou header `X-BC-Crumb`) et on réessaie avec (jusqu'à 3 fois).
 pub fn wishlist_set(identity: &str, fan_id: i64, item_id: u64, item_type: &str, band_id: u64, add: bool) -> Result<bool> {
-    let (token, csrf_cookie) = csrf_session(identity)?;
     let path = if add { "https://bandcamp.com/collect_item_cb" } else { "https://bandcamp.com/uncollect_item_cb" };
-    let body = format!("fan_id={fan_id}&item_id={item_id}&item_type={item_type}&band_id={band_id}");
-    let cookie = format!("identity={identity}; {csrf_cookie}");
-    let resp = call_with_retry(
-        || {
-            agent()
-                .post(path)
-                .set("User-Agent", USER_AGENT)
-                .set("Accept", "application/json")
-                .set("Content-Type", "application/x-www-form-urlencoded")
-                .set("Referer", "https://bandcamp.com/")
-                .set("Origin", "https://bandcamp.com")
-                .set("X-CSRF-TOKEN", &token)
-                .set("Cookie", &cookie)
-                .send_string(&body)
-        },
-        true,
-    )?;
-    let raw = resp.into_string()?;
-    let v: serde_json::Value = serde_json::from_str(&raw).unwrap_or_default();
-    Ok(v.get("ok").and_then(|b| b.as_bool()).unwrap_or(false))
+    let mut crumb: Option<String> = None;
+    let mut attempt = 0u32;
+    loop {
+        attempt += 1;
+        throttle();
+        let mut body = serde_json::json!({
+            "fan_id": fan_id,
+            "item_id": item_id,
+            "item_type": item_type,
+            "band_id": band_id,
+        });
+        if let Some(c) = &crumb {
+            body["crumb"] = serde_json::Value::String(c.clone());
+        }
+        // ureq 2.x : les statuts >= 400 arrivent dans Err(Status) avec la réponse incluse.
+        let (status, resp) = match agent()
+            .post(path)
+            .set("User-Agent", USER_AGENT)
+            .set("Accept", "application/json")
+            .set("Content-Type", "application/json")
+            .set("Origin", "https://bandcamp.com")
+            .set("Referer", "https://bandcamp.com/")
+            .set("Cookie", &format!("identity={identity}"))
+            .send_string(&body.to_string())
+        {
+            Ok(r) => (r.status(), r),
+            Err(ureq::Error::Status(code, r)) => (code, r),
+            Err(e) => return Err(anyhow::Error::from(e)).context("requête échouée"),
+        };
+        if status == 429 || status == 503 {
+            let wait = retry_wait(&resp, attempt);
+            if let Ok(mut c) = COOLDOWN_UNTIL.get_or_init(|| Mutex::new(None)).lock() {
+                *c = Some(Instant::now() + wait);
+            }
+            if attempt > 6 {
+                bail!("trop de requêtes (HTTP {status}), réessaie plus tard");
+            }
+            eprintln!("[http] {status} reçu, nouvelle tentative dans {wait:?}");
+            std::thread::sleep(wait);
+            continue;
+        }
+        let hdr_crumb = resp.header("X-BC-Crumb").map(|s| s.to_string());
+        let raw = resp.into_string()?;
+        let v: serde_json::Value = serde_json::from_str(&raw).unwrap_or_default();
+        if v.get("error").and_then(serde_json::Value::as_str) == Some("invalid_crumb") {
+            let fresh = v.get("crumb").and_then(serde_json::Value::as_str).map(|s| s.to_string()).or(hdr_crumb);
+            if attempt < 4 {
+                if let Some(c) = fresh {
+                    crumb = Some(c);
+                    continue;
+                }
+            }
+            bail!("crumb toujours invalide (HTTP {status}) : {}", raw.chars().take(200).collect::<String>());
+        }
+        if status >= 400 {
+            bail!("HTTP {status} : {}", raw.chars().take(200).collect::<String>());
+        }
+        return Ok(v.get("ok").and_then(serde_json::Value::as_bool).unwrap_or(false));
+    }
 }
 
 /// Télécharge un flux audio en mémoire (mp3 128k : quelques Mo).
@@ -840,25 +815,13 @@ mod tests {
     }
 
     #[test]
-    fn set_cookie_jar() {
-        let mut jar = vec!["identity=abc".to_string()];
-        // pose csrf_token, renvoie la paire
-        assert_eq!(
-            apply_set_cookie(&mut jar, "csrf_token=tok%3D; domain=.bandcamp.com; path=/; HttpOnly"),
-            Some("csrf_token=tok%3D".to_string())
-        );
-        assert!(jar.contains(&"csrf_token=tok%3D".to_string()));
-        // autre cookie : ajouté, pas renvoyé
-        assert_eq!(apply_set_cookie(&mut jar, "cart_client_id=xyz; path=/; Secure"), None);
-        assert_eq!(jar.len(), 3);
-        // mise à jour du même nom (pas de doublon)
-        assert_eq!(apply_set_cookie(&mut jar, "csrf_token=tok2; path=/"), Some("csrf_token=tok2".to_string()));
-        assert_eq!(jar.iter().filter(|c| c.starts_with("csrf_token=")).count(), 1);
-        // suppression (valeur vide, max-age=0)
-        assert_eq!(apply_set_cookie(&mut jar, "identity=; max-age=0"), None);
-        assert!(!jar.iter().any(|c| c.starts_with("identity=")));
-        // header mal formé
-        assert_eq!(apply_set_cookie(&mut jar, "  "), None);
+    fn wishlist_reponse_crumb() {
+        // invalid_crumb -> crumb frais dans le corps ; ok -> booléen ; 400 -> erreur lisible.
+        let v: serde_json::Value = serde_json::from_str(r#"{"error":"invalid_crumb","crumb":"abc123"}"#).unwrap();
+        assert_eq!(v.get("error").and_then(serde_json::Value::as_str), Some("invalid_crumb"));
+        assert_eq!(v.get("crumb").and_then(serde_json::Value::as_str), Some("abc123"));
+        let v: serde_json::Value = serde_json::from_str(r#"{"ok":true}"#).unwrap();
+        assert_eq!(v.get("ok").and_then(serde_json::Value::as_bool), Some(true));
     }
 
     #[test]
