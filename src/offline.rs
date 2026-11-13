@@ -90,10 +90,8 @@ pub fn load_index(root: &Path) -> Index {
 
 fn save_index(root: &Path, idx: &Index) -> Result<()> {
     fs::create_dir_all(root)?;
-    let p = index_path(root);
-    let tmp = p.with_extension("json.tmp");
-    fs::write(&tmp, serde_json::to_vec_pretty(idx)?)?;
-    fs::rename(&tmp, &p)?;
+    // écriture atomique 0600 (tmp unique : téléchargements concurrents possibles)
+    crate::covers::write_atomic_private(&index_path(root), &serde_json::to_vec_pretty(idx)?)?;
     Ok(())
 }
 

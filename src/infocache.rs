@@ -54,9 +54,8 @@ fn write_in(base: &std::path::Path, url: &str, info: &AlbumInfo) -> Result<()> {
         fs::create_dir_all(d)?;
     }
     let entry = Entry { at: now(), info: info.clone() };
-    let tmp = p.with_extension("json.tmp");
-    fs::write(&tmp, serde_json::to_vec(&entry)?)?;
-    fs::rename(&tmp, &p)?; // écriture atomique
+    // écriture atomique 0600 (tmp unique : deux threads de rafraîchissement peuvent viser la même URL)
+    crate::covers::write_atomic_private(&p, &serde_json::to_vec(&entry)?)?;
     if let Some(dir) = p.parent() {
         crate::covers::evict_oldest(dir, MAX_ENTRIES); // plafond du cache disque
     }

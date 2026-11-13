@@ -62,6 +62,8 @@ enum Event {
     ListMsg { kind: ListKind, msg: Msg },
     SyncDone { kind: ListKind, result: Result<(), String> },
     Cover(String, Vec<u8>),
+    /// Échec de téléchargement d'une pochette : on libère l'URL pour permettre un nouvel essai.
+    CoverFailed(String),
     /// Page de la liste des playlists (privées + publiques) du compte connecté.
     Playlists { page: Result<PlaylistPage, String>, append: bool },
     /// Infos complètes de l'album de la piste en cours (lecture de playlist) :
@@ -291,8 +293,17 @@ impl CoverCache {
         }
     }
 
+    /// Pochette reçue mais illisible : on abandonne cette URL (nouvel essai possible plus tard).
+    fn failed(&self, url: &str) {
+        self.waiting.borrow_mut().remove(url);
+        self.requested.borrow_mut().remove(url);
+    }
+
     fn arrived(&self, url: String, bytes: Vec<u8>) {
-        let Ok(tex) = gtk::gdk::Texture::from_bytes(&glib::Bytes::from_owned(bytes)) else { return };
+        let Ok(tex) = gtk::gdk::Texture::from_bytes(&glib::Bytes::from_owned(bytes)) else {
+            self.failed(&url);
+            return;
+        };
         if let Some(waiting) = self.waiting.borrow_mut().remove(&url) {
             for w in waiting {
                 if let Some(img) = w.upgrade() {
@@ -1265,8 +1276,13 @@ fn build_ui(app: &adw::Application) {
         thread::spawn(move || loop {
             let Ok(guard) = rx.lock() else { break };
             let Ok(url) = guard.recv() else { break };
-            if let Ok(bytes) = covers::fetch(&url) {
-                let _ = ev_tx.send_blocking(Event::Cover(url, bytes));
+            match covers::fetch(&url) {
+                Ok(bytes) => {
+                    let _ = ev_tx.send_blocking(Event::Cover(url, bytes));
+                }
+                Err(_) => {
+                    let _ = ev_tx.send_blocking(Event::CoverFailed(url));
+                }
             }
         });
     }
@@ -2622,6 +2638,7 @@ fn build_ui(app: &adw::Application) {
                     toasts.add_toast(adw::Toast::new(&msg));
                 }
                 Event::Cover(url, bytes) => covers.arrived(url, bytes),
+                Event::CoverFailed(url) => covers.failed(&url),
             }
         }
     });

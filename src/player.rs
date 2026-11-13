@@ -5,9 +5,20 @@ use crate::bandcamp::{self, Track};
 use anyhow::{anyhow, Context, Result};
 use rodio::cpal::traits::{DeviceTrait, HostTrait};
 use rodio::{cpal, Decoder, OutputStream, OutputStreamHandle, Sink, Source};
+use std::collections::HashMap;
 use std::io::Cursor;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+
+/// Nombre maximal de tentatives de pré-téléchargement par piste : évite de marteler
+/// une URL morte (souvent expirée) à chaque tick (~250 ms) de la boucle d'interface.
+const MAX_PREFETCH_TRIES: u32 = 3;
+
+/// La boucle d'interface relance `prefetch_next` tant que la piste n'est pas prête :
+/// au-delà de MAX_PREFETCH_TRIES échecs, on abandonne (la piste sera sautée à l'avance auto).
+fn retry_prefetch(tries: u32) -> bool {
+    tries < MAX_PREFETCH_TRIES
+}
 
 /// Mode de répétition en fin de file / de piste.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -121,6 +132,8 @@ pub struct Player {
     bytes: Option<Arc<[u8]>>,
     /// Piste suivante pré-téléchargée (index, octets) : évite le blanc entre deux pistes.
     prefetched: Arc<Mutex<Option<(usize, Arc<[u8]>)>>>,
+    /// Tentatives de pré-téléchargement échouées par index de piste (plafonné, voir MAX_PREFETCH_TRIES).
+    prefetch_fail: Arc<Mutex<HashMap<usize, u32>>>,
     /// Titres des pistes sautées par `next_skipping_errors` (flux illisible), vidés par `drain_skipped`.
     skipped: Vec<String>,
     /// Position de départ du sink actuel (non nulle après un déplacement).
@@ -159,6 +172,7 @@ impl Player {
             volume: 1.0,
             bytes: None,
             prefetched: Arc::new(Mutex::new(None)),
+            prefetch_fail: Arc::new(Mutex::new(HashMap::new())),
             skipped: Vec::new(),
             base: Duration::ZERO,
             shuffle: false,
@@ -175,6 +189,9 @@ impl Player {
         self.queue = queue;
         self.current = 0;
         self.pending_next = None;
+        if let Ok(mut m) = self.prefetch_fail.lock() {
+            m.clear();
+        }
     }
 
     pub fn stop(&mut self) {
@@ -237,11 +254,21 @@ impl Player {
                 return;
             }
         }
+        let tries = self.prefetch_fail.lock().ok().and_then(|m| m.get(&expected).copied()).unwrap_or(0);
+        if !retry_prefetch(tries) {
+            return; // URL morte : on arrête de réessayer en boucle
+        }
         let pf = self.prefetched.clone();
-        std::thread::spawn(move || {
-            if let Ok(bytes) = track_bytes(&next) {
+        let fail = self.prefetch_fail.clone();
+        std::thread::spawn(move || match track_bytes(&next) {
+            Ok(bytes) => {
                 if let Ok(mut p) = pf.lock() {
                     *p = Some((expected, bytes));
+                }
+            }
+            Err(_) => {
+                if let Ok(mut m) = fail.lock() {
+                    *m.entry(expected).or_insert(0) += 1;
                 }
             }
         });
@@ -536,6 +563,14 @@ mod tests {
             }
         }
         assert_eq!(pick_next(1, 0, true), None); // file d'une piste : rien après
+    }
+
+    #[test]
+    fn prefetch_retry_plafonne() {
+        assert!(retry_prefetch(0));
+        assert!(retry_prefetch(2));
+        assert!(!retry_prefetch(3));
+        assert!(!retry_prefetch(10));
     }
 
     #[test]
