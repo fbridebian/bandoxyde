@@ -486,6 +486,9 @@ impl Player {
                 self.base = Duration::ZERO;
                 self.pending_next = pick_next(self.queue.len(), i, self.shuffle);
                 self.prefetch_next();
+                if std::env::var_os("BCPLAYER_DEBUG").is_some() {
+                    eprintln!("[gapless] transition sans blanc vers la piste {i}");
+                }
                 return Poll::Advanced(i);
             }
             if len == 0 {
@@ -530,6 +533,9 @@ impl Player {
         }
         let Some(sink) = self.sink.as_ref() else { return };
         sink.append(src);
+        if std::env::var_os("BCPLAYER_DEBUG").is_some() {
+            eprintln!("[gapless] piste {idx} ajoutee a la suite dans le sink courant");
+        }
         if let Ok(mut p) = self.prefetched.lock() {
             if p.as_ref().is_some_and(|(i, _)| *i == idx) {
                 *p = None;
