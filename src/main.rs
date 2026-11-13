@@ -1,6 +1,6 @@
 use bcplayer::{account::{Account, ListKind}, bandcamp, config, discover, infocache, library, local, offline, player, playlists, secrets};
 use anyhow::{bail, Result};
-use player::Player;
+use player::{Player, Poll};
 use std::io::{BufRead, IsTerminal};
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -425,24 +425,30 @@ fn run_player(album: bandcamp::Album) -> Result<()> {
                 },
             },
             Err(mpsc::RecvTimeoutError::Timeout) => {
-                player.prefetch_next(); // relance si le pré-chargement a échoué
-                // Passage automatique à la piste suivante (en sautant les flux illisibles).
-                if player.finished() {
-                    match player.next_auto_skipping_errors() {
-                        Ok(true) => {
-                            for s in player.drain_skipped() {
-                                println!("Piste sautée (flux illisible) : {s}");
+                match player.poll() {
+                    // Piste suivante déjà enchaînée en gapless : elle vient de commencer.
+                    Poll::Advanced(_) => announce(&player),
+                    Poll::Ended => {
+                        // Passage automatique à la piste suivante (en sautant les flux illisibles).
+                        match player.next_auto_skipping_errors() {
+                            Ok(true) => {
+                                for s in player.drain_skipped() {
+                                    println!("Piste sautée (flux illisible) : {s}");
+                                }
+                                announce(&player);
                             }
-                            announce(&player);
+                            Ok(false) => {
+                                println!("Fin de l'album.");
+                                break;
+                            }
+                            Err(e) => {
+                                println!("{e:#}");
+                                break;
+                            }
                         }
-                        Ok(false) => {
-                            println!("Fin de l'album.");
-                            break;
-                        }
-                        Err(e) => {
-                            println!("{e:#}");
-                            break;
-                        }
+                    }
+                    Poll::Playing => {
+                        player.prefetch_next(); // relance si le pré-chargement a échoué
                     }
                 }
             }

@@ -145,7 +145,8 @@ Pendant la lecture, `pw-top` (PipeWire) montre la fréquence réellement utilis�
 - **Anti-429** : limitation de débit côté client (300 ms minimum entre deux requêtes vers bandcamp.com) et retries automatiques sur HTTP 429/503 (respect de `Retry-After` plafonné à 30 s, sinon backoff 2^n, 6 tentatives max) sur les pages, API JSON et formulaires. Après un 429, **toutes** les requêtes bandcamp.com sont suspendues le temps indiqué : Bandcamp limite aussi le volume (≈100 pages HTML d'affilée avant 429, mesuré), cette pause laisse le compteur se remplir au lieu d'enchaîner les échecs. Le pré-téléchargement hors-ligne (arrière-plan, après synchro) est allégé et espacé (100 éléments par liste, ~1 s entre chaque) pour ne pas saturer.
 - Si le téléchargement d'une piste échoue (URL signée expirée…), la lecture en cours n'est pas interrompue ; en enchaînement automatique, les pistes illisibles sont **sautées** (signalées) au lieu d'arrêter toute la file.
 - Infos d'album mises en cache sur disque (`~/.cache/bcplayer/albums/`, fraîcheur 7 jours, entrées périmées rafraîchies en arrière-plan) : en lecture de playlist, l'en-tête reprend les infos de l'album de la piste **instantanément** dès la deuxième lecture.
-- La piste suivante est pré-téléchargée en arrière-plan (moins de blanc entre deux pistes) ; les infos d'album des pistes à venir sont pré-chargées dans le même cache.
+- La piste suivante est pré-téléchargée en arrière-plan ; les infos d'album des pistes à venir sont pré-chargées dans le même cache.
+- **Lecture gapless** : à moins de 3 s de la fin d'une piste, la suivante (déjà pré-téléchargée) est ajoutée à la suite dans le même sink rodio — aucun blanc entre les pistes quand leur format est identique à la sortie (cas général : mp3 44,1 kHz stéréo). Sinon (fréquence/canaux différents), repli sur le remplacement de sink habituel. Désactivable avec la variable d'environnement `BCPLAYER_NOGAPLESS=1`.
 - Lecture d'une playlist locale : les pages de ses entrées sont rechargées en parallèle borné (4 threads).
 - Caches disque plafonnés (éviction des plus anciennes) : pochettes ~1500 fichiers, infos d'album ~2000. Textures en mémoire : 60 max (~30 Mo).
 - Un cache disque illisible ou édité à la main ne fait jamais planter l'appli (repli propre).
@@ -162,7 +163,7 @@ Pendant la lecture, `pw-top` (PipeWire) montre la fréquence réellement utilis�
 - `src/discover.rs` : recherche globale (`bcsearch_public_api/1/autocomplete_elastic`) + discover
   (`discover/2/get`) de Bandcamp, sans cookie ; filtres lieu/période côté client
 - `src/infocache.rs` : cache disque des infos d'album (`~/.cache/bcplayer/albums/`, fraîcheur 7 jours)
-- `src/player.rs`  : lecteur + file d'attente (rodio/symphonia), indépendant de l'interface
+- `src/player.rs`  : lecteur + file d'attente (rodio/symphonia), indépendant de l'interface — enchaînement gapless via `Sink::append` + sondage `Player::poll`
 - `src/main.rs`    : CLI minimale
 - `src/bin/bcplayer-gtk.rs` : interface GTK4/libadwaita (thread audio + canaux Cmd/Event)
 

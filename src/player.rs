@@ -53,6 +53,27 @@ fn rand_below(n: usize) -> usize {
     ((x.wrapping_mul(0x2545_F491_4F6C_DD1D) >> 32) as usize) % n
 }
 
+/// Seuil (en secondes avant la fin) à partir duquel on enchaîne la piste suivante dans le
+/// même sink (gapless) : la boucle d'interface sonde toutes les ~250 ms, la marge est large.
+const GAPLESS_AHEAD_SECS: f64 = 3.0;
+
+/// Résultat du sondage périodique de la boucle d'interface (`Player::poll`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Poll {
+    /// Lecture en cours (ou aucune piste chargée).
+    Playing,
+    /// La piste suivante, déjà en file dans le sink (gapless), vient de commencer.
+    Advanced(usize),
+    /// Le sink est vide : fin de la piste en cours (sans enchaînement) ou fin de file.
+    Ended,
+}
+
+/// Décide de l'enchaînement gapless (fonction pure, testée) :
+/// activé, piste suivante connue, et assez proche de la fin de la piste en cours.
+fn should_append_gapless(gapless: bool, has_next: bool, remaining_secs: f64) -> bool {
+    gapless && has_next && remaining_secs <= GAPLESS_AHEAD_SECS
+}
+
 /// Prochain index (sans boucler) : shuffle -> aléatoire (≠ courant), sinon current+1.
 fn pick_next(n: usize, current: usize, shuffle: bool) -> Option<usize> {
     if n == 0 {
@@ -90,6 +111,8 @@ pub struct Player {
     device: cpal::Device,
     /// Fréquence (Hz) à laquelle la sortie est ouverte.
     stream_rate: u32,
+    /// Nombre de canaux de la sortie ouverte.
+    stream_channels: u16,
     sink: Option<Sink>,
     queue: Vec<Track>,
     current: usize,
@@ -108,6 +131,11 @@ pub struct Player {
     repeat: RepeatMode,
     /// Prochaine piste prévue (préchargée) : mise à jour à chaque `play_index`.
     pending_next: Option<usize>,
+    /// Piste suivante déjà ajoutée au sink en cours (gapless) : (index, octets).
+    /// Elle devient la piste en cours quand `sink.len()` retombe à 1.
+    appended: Option<(usize, Arc<[u8]>)>,
+    /// Enchaînement gapless activé (désactivable avec BCPLAYER_NOGAPLESS).
+    gapless: bool,
 }
 
 impl Player {
@@ -115,13 +143,16 @@ impl Player {
         let device = cpal::default_host()
             .default_output_device()
             .context("aucune sortie audio disponible")?;
-        let stream_rate = device.default_output_config().context("configuration audio illisible")?.sample_rate().0;
+        let cfg = device.default_output_config().context("configuration audio illisible")?;
+        let stream_rate = cfg.sample_rate().0;
+        let stream_channels = cfg.channels();
         let (_stream, handle) = OutputStream::try_from_device(&device).context("ouverture de la sortie audio impossible")?;
         Ok(Self {
             _stream,
             handle,
             device,
             stream_rate,
+            stream_channels,
             sink: None,
             queue,
             current: 0,
@@ -133,6 +164,8 @@ impl Player {
             shuffle: false,
             repeat: RepeatMode::Off,
             pending_next: None,
+            appended: None,
+            gapless: std::env::var_os("BCPLAYER_NOGAPLESS").is_none(),
         })
     }
 
@@ -145,6 +178,7 @@ impl Player {
     }
 
     pub fn stop(&mut self) {
+        self.appended = None;
         if let Some(s) = self.sink.take() {
             s.stop();
         }
@@ -241,6 +275,8 @@ impl Player {
         if let Some(old) = self.sink.replace(sink) {
             old.stop();
         }
+        // Nouveau sink = file neuve : l'éventuelle piste enchaînée (gapless) meurt avec l'ancien.
+        self.appended = None;
         self.base = start;
         Ok(())
     }
@@ -253,10 +289,12 @@ impl Player {
             .max_by_key(|c| (c.sample_format() == cpal::SampleFormat::F32) as u8);
         let Some(range) = best else { return };
         let config = range.with_sample_rate(cpal::SampleRate(rate));
+        let channels = config.channels();
         if let Ok((stream, handle)) = OutputStream::try_from_device_config(&self.device, config) {
             self._stream = stream;
             self.handle = handle;
             self.stream_rate = rate;
+            self.stream_channels = channels;
         }
     }
 
@@ -404,6 +442,76 @@ impl Player {
     pub fn finished(&self) -> bool {
         self.sink.as_ref().map_or(false, |s| s.empty())
     }
+
+    /// Sondage périodique (~250 ms) de la boucle d'interface :
+    /// détecte le démarrage de la piste enchaînée en gapless et les fins de piste.
+    pub fn poll(&mut self) -> Poll {
+        if self.sink.is_none() {
+            return Poll::Playing;
+        }
+        let len = self.sink.as_ref().map_or(0, |s| s.len());
+        if self.appended.is_some() {
+            if len == 1 {
+                // La source en file est devenue la source en cours (len est passé de 2 à 1).
+                let (i, bytes) = self.appended.take().unwrap();
+                self.current = i;
+                self.bytes = Some(bytes);
+                self.base = Duration::ZERO;
+                self.pending_next = pick_next(self.queue.len(), i, self.shuffle);
+                self.prefetch_next();
+                return Poll::Advanced(i);
+            }
+            if len == 0 {
+                self.appended = None;
+                return Poll::Ended;
+            }
+            return Poll::Playing; // len == 2 : la piste en cours joue encore
+        }
+        let (empty, paused) = self.sink.as_ref().map_or((true, false), |s| (s.empty(), s.is_paused()));
+        if empty {
+            return Poll::Ended;
+        }
+        if !paused && self.gapless {
+            let remaining = self.current_track().map(|t| t.duration_secs - self.position()).unwrap_or(0.0);
+            let expected = self.pending_next.or_else(|| self.peek_next_wrapped());
+            if should_append_gapless(true, expected.is_some(), remaining) {
+                if let Some(idx) = expected {
+                    self.try_append(idx);
+                }
+            }
+        }
+        Poll::Playing
+    }
+
+    /// Ajoute la piste `idx` à la suite dans le sink en cours (gapless), si ses octets sont
+    /// préchargés et si son format correspond exactement à la sortie ouverte — sinon, on
+    /// laisse le sink se vider et l'enchaînement classique (`next_auto_skipping_errors`)
+    /// reprendra avec réouverture de la sortie si besoin.
+    fn try_append(&mut self, idx: usize) {
+        if self.appended.is_some() {
+            return;
+        }
+        let bytes = self
+            .prefetched
+            .lock()
+            .ok()
+            .and_then(|p| p.as_ref().filter(|(i, _)| *i == idx).map(|(_, b)| b.clone()));
+        let Some(bytes) = bytes else { return };
+        let Ok(src) = Decoder::new(Cursor::new(bytes.clone())) else { return };
+        if src.sample_rate() != self.stream_rate || src.channels() != self.stream_channels {
+            return;
+        }
+        let Some(sink) = self.sink.as_ref() else { return };
+        sink.append(src);
+        if let Ok(mut p) = self.prefetched.lock() {
+            if p.as_ref().is_some_and(|(i, _)| *i == idx) {
+                *p = None;
+            }
+        }
+        self.appended = Some((idx, bytes));
+        self.pending_next = pick_next(self.queue.len(), idx, self.shuffle);
+        self.prefetch_next();
+    }
 }
 
 #[cfg(test)]
@@ -428,5 +536,15 @@ mod tests {
             }
         }
         assert_eq!(pick_next(1, 0, true), None); // file d'une piste : rien après
+    }
+
+    #[test]
+    fn gapless_seuil() {
+        assert!(should_append_gapless(true, true, 2.9));
+        assert!(should_append_gapless(true, true, 0.0));
+        assert!(should_append_gapless(true, true, -0.5)); // piste déjà terminée côté métadonnées
+        assert!(!should_append_gapless(true, true, 3.1));
+        assert!(!should_append_gapless(true, false, 1.0)); // pas de piste suivante
+        assert!(!should_append_gapless(false, true, 1.0)); // gapless désactivé
     }
 }

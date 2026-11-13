@@ -8,7 +8,7 @@
 use adw::prelude::*;
 use bcplayer::account::{Account, Fan, Item, ListKind};
 use bcplayer::bandcamp::{self, Album, AlbumInfo, Track};
-use bcplayer::player::{Player, RepeatMode};
+use bcplayer::player::{Player, Poll, RepeatMode};
 use bcplayer::library::{self, Msg};
 use bcplayer::discover::{self, DiscoverParams, GENRES, SORTS, TIME_WINDOWS};
 use bcplayer::local;
@@ -159,28 +159,37 @@ fn audio_thread(cmd_rx: mpsc::Receiver<Cmd>, ev_tx: async_channel::Sender<Event>
                 }
             }
             Err(mpsc::RecvTimeoutError::Timeout) => {
-                if player.finished() {
-                    // Enchaînement automatique des pistes (repeat One = rejoue la piste),
-                    // en sautant les flux illisibles.
-                    match player.next_auto_skipping_errors() {
-                        Ok(true) => {
-                            for s in player.drain_skipped() {
-                                send(Event::Error(format!("Piste sautée (flux illisible) : {s}")));
+                match player.poll() {
+                    // Piste suivante déjà enchaînée en gapless : elle vient de commencer.
+                    Poll::Advanced(i) => {
+                        send(Event::Now(i));
+                    }
+                    Poll::Ended => {
+                        // Enchaînement automatique des pistes (repeat One = rejoue la piste),
+                        // en sautant les flux illisibles.
+                        match player.next_auto_skipping_errors() {
+                            Ok(true) => {
+                                for s in player.drain_skipped() {
+                                    send(Event::Error(format!("Piste sautée (flux illisible) : {s}")));
+                                }
+                                send(Event::Now(player.current_index()));
                             }
-                            send(Event::Now(player.current_index()));
-                        }
-                        Ok(false) => {
-                            player.stop();
-                            send(Event::Ended);
-                        }
-                        Err(e) => {
-                            player.stop(); // évite de rejouer l'erreur en boucle
-                            send(Event::Error(format!("{e:#}")));
+                            Ok(false) => {
+                                player.stop();
+                                send(Event::Ended);
+                            }
+                            Err(e) => {
+                                player.stop(); // évite de rejouer l'erreur en boucle
+                                send(Event::Error(format!("{e:#}")));
+                            }
                         }
                     }
-                } else if player.has_sink() && !player.is_paused() {
-                    player.prefetch_next(); // relance si le pré-chargement a échoué
-                    send(Event::Position(player.position()));
+                    Poll::Playing => {
+                        if player.has_sink() && !player.is_paused() {
+                            player.prefetch_next(); // relance si le pré-chargement a échoué
+                            send(Event::Position(player.position()));
+                        }
+                    }
                 }
             }
             Err(mpsc::RecvTimeoutError::Disconnected) => break,
