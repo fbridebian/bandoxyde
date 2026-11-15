@@ -1,0 +1,34 @@
+//! Importations communes à tous les modules de l'interface (une seule liste à maintenir).
+
+pub(crate) use adw::prelude::*;
+pub(crate) use bcplayer::account::{Account, Fan, Item, ListKind};
+pub(crate) use bcplayer::bandcamp::{self, Album, AlbumInfo, Track};
+pub(crate) use bcplayer::discover::{self, DiscoverParams, GENRES, SORTS, TIME_WINDOWS};
+pub(crate) use bcplayer::library::{self, Msg};
+pub(crate) use bcplayer::local;
+pub(crate) use bcplayer::offline;
+pub(crate) use bcplayer::player::{Player, Poll, RepeatMode};
+pub(crate) use bcplayer::playlists::{PlaylistPage, PlaylistSummary};
+pub(crate) use bcplayer::{covers, infocache, secrets};
+pub(crate) use gtk::glib;
+pub(crate) use mpris_server::{LoopStatus, Metadata, PlaybackStatus, Player as MprisPlayer, Time, TrackId};
+pub(crate) use std::cell::{Cell, RefCell};
+pub(crate) use std::collections::{HashMap, HashSet, VecDeque};
+pub(crate) use std::rc::Rc;
+pub(crate) use std::sync::mpsc::{self, Sender};
+pub(crate) use std::sync::{Arc, Mutex};
+pub(crate) use std::thread;
+pub(crate) use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+pub(crate) use crate::actions::*;
+pub(crate) use crate::audio::*;
+pub(crate) use crate::collection::*;
+pub(crate) use crate::common::*;
+pub(crate) use crate::cover_cache::*;
+pub(crate) use crate::dialogs::*;
+pub(crate) use crate::events::*;
+pub(crate) use crate::explorer::*;
+pub(crate) use crate::info_header::*;
+pub(crate) use crate::local_page::*;
+pub(crate) use crate::playlists_page::*;
+pub(crate) use crate::ui::*;

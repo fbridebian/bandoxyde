@@ -281,11 +281,7 @@ mod tests {
             let n = (count as usize).min(self.cap);
             let items = self.items.borrow();
             let end = (start + n).min(items.len());
-            Ok(Page {
-                items: items[start..end].to_vec(),
-                last_token: Some(end.to_string()),
-                more_available: end < items.len(),
-            })
+            Ok(Page { items: items[start..end].to_vec(), last_token: Some(end.to_string()), more_available: end < items.len() })
         }
     }
 
@@ -326,7 +322,13 @@ mod tests {
             // 1. Premier lancement : tout est chargé par morceaux, 3 pages de 100/100/50.
             let msgs = run(&m, false, 1_000);
             assert_eq!(m.calls.get(), 3);
-            let shown: usize = msgs.iter().map(|x| match x { Msg::Insert { items, .. } => items.len(), _ => 0 }).sum();
+            let shown: usize = msgs
+                .iter()
+                .map(|x| match x {
+                    Msg::Insert { items, .. } => items.len(),
+                    _ => 0,
+                })
+                .sum();
             assert_eq!(shown, 250);
             assert_eq!(load(ListKind::Collection, 7).unwrap().items.len(), 250);
 

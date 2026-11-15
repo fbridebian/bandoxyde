@@ -1,0 +1,73 @@
+//! Commandes envoyées au thread audio et événements renvoyés à l'interface.
+
+use crate::prelude::*;
+
+#[derive(Clone)]
+pub(crate) enum Cmd {
+    Load(Vec<Track>),
+    Play(usize),
+    Toggle,
+    Stop,
+    Next,
+    Prev,
+    Seek(f64),
+    Volume(f32),
+    ToggleShuffle,
+    CycleRepeat,
+    SetShuffle(bool),
+    SetRepeat(RepeatMode),
+    /// Cookie de session (ou `None`) : sert à renouveler les flux expirés.
+    Identity(Option<String>),
+}
+
+pub(crate) enum Event {
+    Tracks(Result<Album, String>),
+    Now(usize),
+    Paused(bool),
+    Position(f64),
+    Seeked(f64),
+    Volume(f64),
+    /// État shuffle/répétition (boutons de la barre + MPRIS).
+    Modes(bool, RepeatMode),
+    Ended,
+    Error(String),
+    /// Compte vérifié : (fan, identité + cookie gardé en mémoire, persisté sur disque ?).
+    Account(Result<(Fan, String, bool), String>),
+    /// Aucun cookie enregistré au démarrage.
+    NoAccount,
+    /// Mise à jour d'une liste (cache, nouveautés…), voir `library::sync`.
+    ListMsg {
+        kind: ListKind,
+        msg: Msg,
+    },
+    SyncDone {
+        kind: ListKind,
+        result: Result<(), String>,
+    },
+    Cover(String, Vec<u8>),
+    /// Échec de téléchargement d'une pochette : on libère l'URL pour permettre un nouvel essai.
+    CoverFailed(String),
+    /// Page de la liste des playlists (privées + publiques) du compte connecté.
+    Playlists {
+        page: Result<PlaylistPage, String>,
+        append: bool,
+    },
+    /// Infos complètes de l'album de la piste en cours (lecture de playlist) :
+    /// ne met à jour que l'en-tête, pas la file d'attente.
+    AlbumInfo {
+        url: String,
+        result: Result<AlbumInfo, String>,
+    },
+    /// Changement sur les playlists locales (ajout/suppression/création) ; message pour toast.
+    Local(Result<String, String>),
+    /// Message simple affiché en toast (ex. téléchargement terminé).
+    Toast(Result<String, String>),
+    /// Résultats de l'onglet Explorer (recherche globale ou discover) : lignes + total serveur.
+    Explorer {
+        mode: XMode,
+        page: u32,
+        result: Result<(Vec<XRow>, u64), String>,
+        append: bool,
+    },
+    ShowLogin,
+}

@@ -11,3 +11,4 @@ pub mod offline;
 pub mod player;
 pub mod playlists;
 pub mod secrets;
+pub mod sequence;

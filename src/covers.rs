@@ -17,10 +17,8 @@ const MAX_COVER_FILES: usize = 1500;
 /// Utilisé aussi par `infocache` pour son propre cache.
 pub(crate) fn evict_oldest(dir: &Path, max_files: usize) {
     let Ok(rd) = fs::read_dir(dir) else { return };
-    let mut files: Vec<(SystemTime, PathBuf)> = rd
-        .filter_map(|e| e.ok())
-        .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
-        .collect();
+    let mut files: Vec<(SystemTime, PathBuf)> =
+        rd.filter_map(|e| e.ok()).filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path()))).collect();
     let excess = files.len().saturating_sub(max_files);
     if excess == 0 {
         return;
@@ -145,10 +143,7 @@ mod tests {
             fs::File::options().write(true).open(&p).unwrap().set_modified(t).unwrap();
         }
         evict_oldest(&d, 3);
-        let mut left: Vec<String> = fs::read_dir(&d)
-            .unwrap()
-            .map(|e| e.unwrap().file_name().to_string_lossy().to_string())
-            .collect();
+        let mut left: Vec<String> = fs::read_dir(&d).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().to_string()).collect();
         left.sort();
         assert_eq!(left, vec!["f2", "f3", "f4"]);
         evict_oldest(&d, 100); // sous le plafond : rien à faire

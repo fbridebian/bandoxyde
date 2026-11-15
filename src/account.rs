@@ -83,9 +83,14 @@ struct RawItem {
     item_art_id: Option<serde_json::Value>,
 }
 
-fn snippet(s: &str) -> String {
-    let t: String = s.chars().take(300).collect();
-    t.replace('\n', " ")
+/// Le cookie ne part que vers bandcamp.com (ou un sous-domaine) en https.
+fn cookie_target_ok(url: &str) -> bool {
+    url.starts_with("https://") && crate::bandcamp::is_bandcamp_host(url)
+}
+
+/// 307/308 conservent la méthode et le corps ; un GET reste un GET ; toute autre redirection est refusée.
+fn redirect_keeps_semantics(status: u16, method: &str) -> bool {
+    matches!(status, 307 | 308) || method == "GET"
 }
 
 impl Account {
@@ -98,22 +103,43 @@ impl Account {
     }
 
     pub(crate) fn request(&self, method: &str, url: &str, body: Option<String>) -> Result<String> {
-        let req = crate::bandcamp::agent().request(method, url)
-            .set("User-Agent", USER_AGENT)
-            .set("Accept", "application/json")
-            .set("Cookie", &format!("identity={}", self.identity));
-        let res = match body {
-            Some(b) => req.set("Content-Type", "application/json").send_string(&b),
-            None => req.call(),
-        };
-        match res {
-            Ok(r) => Ok(r.into_string()?),
-            Err(ureq::Error::Status(code, r)) => {
-                let body = r.into_string().unwrap_or_default();
-                bail!("HTTP {code} sur {url} : {}", snippet(&body))
+        use crate::bandcamp::{agent_noredir, call_with_retry, join_location};
+        let mut current = url.to_string();
+        let method = method.to_string();
+        for _ in 0..4 {
+            // Le cookie ne part jamais ailleurs que vers bandcamp.com en https : ni au premier appel,
+            // ni après une redirection (suivie à la main, une destination étrangère est refusée).
+            if !cookie_target_ok(&current) {
+                bail!("adresse refusée, le cookie n'est envoyé qu'à bandcamp.com en https : {current}");
             }
-            Err(e) => Err(anyhow!(e)).context("requête échouée"),
+            // Même limiteur de débit et même reprise sur 429/503 que les autres appels bandcamp.com.
+            let resp = call_with_retry(
+                || {
+                    let req = agent_noredir()
+                        .request(&method, &current)
+                        .set("User-Agent", USER_AGENT)
+                        .set("Accept", "application/json")
+                        .set("Cookie", &format!("identity={}", self.identity));
+                    match &body {
+                        Some(b) => req.set("Content-Type", "application/json").send_string(b),
+                        None => req.call(),
+                    }
+                },
+                true,
+            )?;
+            let status = resp.status();
+            if (300..400).contains(&status) {
+                let loc = resp.header("Location").context("redirection sans destination")?.to_string();
+                current = join_location(&current, &loc);
+                // 307/308 conservent la méthode et le corps ; un GET reste un GET ; le reste est inattendu.
+                if !redirect_keeps_semantics(status, &method) {
+                    bail!("redirection inattendue (HTTP {status}) sur une requête {method}");
+                }
+                continue;
+            }
+            return Ok(resp.into_string()?);
         }
+        bail!("trop de redirections")
     }
 
     /// Identité du compte connecté. Échoue si le cookie est invalide ou expiré.
@@ -189,6 +215,29 @@ pub fn parse_page(raw: &str) -> Result<Page> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cookie_only_goes_to_bandcamp_over_https() {
+        assert!(cookie_target_ok("https://bandcamp.com/api/fan/2/collection_summary"));
+        assert!(cookie_target_ok("https://noah390.bandcamp.com/album/lacunae"));
+        assert!(!cookie_target_ok("http://bandcamp.com/api/x"), "pas de http en clair");
+        assert!(!cookie_target_ok("https://evil.com/.bandcamp.com"));
+        assert!(!cookie_target_ok("https://bandcamp.com.evil.com/x"));
+        assert!(!cookie_target_ok("https://bandcamp.com@evil.com/x"));
+        assert!(!cookie_target_ok("https://music.artiste-perso.com/album/x"), "domaine personnalisé d'artiste");
+        assert!(!cookie_target_ok(""));
+    }
+
+    #[test]
+    fn redirect_policy() {
+        assert!(redirect_keeps_semantics(301, "GET"));
+        assert!(redirect_keeps_semantics(302, "GET"));
+        assert!(redirect_keeps_semantics(307, "POST"));
+        assert!(redirect_keeps_semantics(308, "POST"));
+        assert!(!redirect_keeps_semantics(301, "POST"));
+        assert!(!redirect_keeps_semantics(302, "POST"));
+        assert!(!redirect_keeps_semantics(303, "POST"));
+    }
 
     #[test]
     fn fan_from_summary() {

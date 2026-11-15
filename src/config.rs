@@ -48,7 +48,7 @@ pub fn save(c: &Config) -> Result<()> {
 
 pub(crate) fn save_in(base: &Path, c: &Config) -> Result<()> {
     let dir = dir_in(base);
-    fs::DirBuilder::new().recursive(true).mode(0o700).create(&dir)?;
+    fs::DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
     let p = path_in(base);
     let tmp = p.with_extension("json.tmp");
     let mut f = fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&tmp)?;
@@ -81,8 +81,7 @@ mod tests {
         let _ = fs::remove_dir_all(&base);
         // Absent -> défaut.
         assert!(load_in(&base).download_dir.is_none());
-        let mut c = Config::default();
-        c.download_dir = Some(PathBuf::from("/tmp/ma-musique"));
+        let c = Config { download_dir: Some(PathBuf::from("/tmp/ma-musique")) };
         save_in(&base, &c).unwrap();
         assert_eq!(load_in(&base).download_dir, Some(PathBuf::from("/tmp/ma-musique")));
         // Fichier illisible -> défaut, pas de panic.

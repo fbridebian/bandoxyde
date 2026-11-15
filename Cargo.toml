@@ -2,7 +2,9 @@
 name = "bcplayer"
 version = "0.1.0"
 edition = "2021"
-description = "Lecteur Bandcamp léger et natif (prototype CLI)"
+description = "Lecteur Bandcamp léger et natif (GTK4/libadwaita, MPRIS, mode hors ligne)"
+# Version minimale effective avec le Cargo.lock fourni (format 4) : la dépendance la plus exigeante déclare 1.88.
+rust-version = "1.88"
 
 [features]
 default = ["gui"]
@@ -14,7 +16,7 @@ path = "src/main.rs"
 
 [[bin]]
 name = "bcplayer-gtk"
-path = "src/bin/bcplayer-gtk.rs"
+path = "src/bin/bcplayer-gtk/main.rs"
 required-features = ["gui"]
 
 [dependencies]
