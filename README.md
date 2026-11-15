@@ -95,6 +95,9 @@ Test MPRIS : `playerctl -p io.github.bcplayer status` · `playerctl -p io.github
 - **Lecture hors ligne automatique** : quand on sélectionne une URL déjà téléchargée (clic dans la
   collection, URL collée, `bcplayer <url>`, entrée d'une playlist locale), les pistes sont lues depuis le disque
   (`Track::local_file`), sans réseau ; la pochette vient du `cover.jpg` local. En CLI, `l` marque `[hors ligne]`.
+  Même si la file a été chargée **en ligne**, chaque piste dont la page est téléchargée retombe sur le mp3
+  local à la lecture (repli via l'index hors ligne) : perdre la connexion en plein album ne saute donc
+  plus les pistes suivantes.
 - **Cache hors-ligne du compte connecté** : les listes (collection/souhaits/playlists) sont déjà en cache disque
   et restent consultables sans connexion ; après chaque synchro réussie, l'appli pré-télécharge en arrière-plan
   les infos d'album et les pochettes (jusqu'à 100 éléments par liste, une fois par session). En CLI :

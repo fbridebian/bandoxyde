@@ -285,6 +285,39 @@ pub fn try_load_album(page_url: &str, root: &Path) -> Option<Album> {
     album_from_dir(&entry.dir).ok()
 }
 
+/// Fichier local d'une piste dont la page (morceau ou album) a été téléchargée : cherché dans
+/// `roots` via l'index, la piste est retrouvée dans l'album par son titre, puis son numéro
+/// (un album à un seul morceau ne peut désigner que celui-là). Renvoie le chemin absolu du mp3,
+/// ou None si l'album n'est pas téléchargé.
+/// Sert de repli à la lecture : une file chargée depuis le réseau peut ainsi être lue hors ligne.
+pub fn local_track_file_in(roots: &[PathBuf], page_urls: &[&str], title: &str, number: u32) -> Option<PathBuf> {
+    let title_folded = crate::library::fold(title);
+    for root in roots {
+        let idx = load_index(root);
+        for u in page_urls.iter().filter(|u| !u.is_empty()) {
+            let Some(entry) = idx.albums.get(*u) else { continue };
+            let Ok(album) = album_from_dir(&entry.dir) else { continue };
+            let t = album
+                .tracks
+                .iter()
+                .find(|t| crate::library::fold(&t.title) == title_folded)
+                .or_else(|| album.tracks.iter().find(|t| t.number == number))
+                .or_else(|| (album.tracks.len() == 1).then(|| &album.tracks[0]));
+            if let Some(p) = t.and_then(|t| t.local_file.clone()) {
+                if p.exists() {
+                    return Some(p);
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Comme `local_track_file_in` sur toutes les racines hors ligne configurées.
+pub fn local_track_file(page_urls: &[&str], title: &str, number: u32) -> Option<PathBuf> {
+    local_track_file_in(&offline_roots(), page_urls, title, number)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -378,6 +411,41 @@ mod tests {
         let empty = temp_root().join("x");
         fs::create_dir_all(&empty).unwrap();
         assert!(album_from_dir(&empty).is_err());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn local_track_file_retrouve_la_piste() {
+        // tmp(tag) unique : temp_root() partage le même chemin entre tests parallèles.
+        let root = tmp("local-track-file");
+        let album = sample_album("https://noah390.bandcamp.com/album/lacunae");
+        let dir = album_dir_for(&album.info, &root);
+        fs::create_dir_all(&dir).unwrap();
+        let mut saved = album.clone();
+        for t in &mut saved.tracks {
+            let f = format!("{:02} - {}.mp3", t.number, t.title);
+            fs::write(dir.join(&f), b"ID3fake").unwrap();
+            t.local_file = Some(PathBuf::from(f));
+            t.quality = "local".into();
+        }
+        fs::write(dir.join("album.json"), serde_json::to_vec_pretty(&saved).unwrap()).unwrap();
+        let entry = IndexEntry { dir: dir.clone(), title: "Lacunae".into(), artist: "Noah".into(), at: 1, tracks: 2 };
+        let mut idx = Index::default();
+        idx.albums.insert(album.info.url.clone(), entry.clone());
+        idx.albums.insert("https://noah390.bandcamp.com/track/drifting".into(), entry);
+        save_index(&root, &idx).unwrap();
+
+        let roots = vec![root.clone()];
+        // Par URL de page de morceau : retrouve le bon mp3 dans le dossier de l'album.
+        let p = local_track_file_in(&roots, &["https://noah390.bandcamp.com/track/drifting"], "Drifting", 2).unwrap();
+        assert!(p.exists());
+        assert!(p.ends_with("02 - Drifting.mp3"));
+        // Par URL d'album + titre (insensible à la casse/accents via fold).
+        assert!(local_track_file_in(&roots, &["https://noah390.bandcamp.com/album/lacunae"], "lacunae", 1).is_some());
+        // Par numéro seul quand le titre ne correspond pas.
+        assert!(local_track_file_in(&roots, &["https://noah390.bandcamp.com/album/lacunae"], "inconnu", 2).is_some());
+        // Page jamais téléchargée -> None (pas de repli).
+        assert!(local_track_file_in(&roots, &["https://x.bandcamp.com/album/y"], "Lacunae", 1).is_none());
         let _ = fs::remove_dir_all(&root);
     }
 

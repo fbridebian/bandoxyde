@@ -136,6 +136,16 @@ fn track_bytes(t: &Track, identity: Option<&str>) -> Result<(Arc<[u8]>, Option<S
         let bytes = std::fs::read(p).with_context(|| format!("lecture de {} impossible", p.display()))?;
         return Ok((bytes.into(), None));
     }
+    // Repli hors ligne : si la page de cette piste (morceau ou album) a été téléchargée, on lit le
+    // mp3 sur disque — même si la file courante a été chargée depuis le réseau. Ainsi, perdre la
+    // connexion ne saute plus les pistes d'un album pourtant téléchargé.
+    let urls: Vec<&str> = [&t.url, &t.album_url].into_iter().flatten().map(String::as_str).collect();
+    if !urls.is_empty() {
+        if let Some(p) = crate::offline::local_track_file(&urls, &t.title, t.number) {
+            let bytes = std::fs::read(&p).with_context(|| format!("lecture de {} impossible", p.display()))?;
+            return Ok((bytes.into(), None));
+        }
+    }
     let first = match bandcamp::download(&t.stream_url) {
         Ok(b) => return Ok((b.into(), None)),
         Err(e) => e,
