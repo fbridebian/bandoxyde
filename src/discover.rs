@@ -49,13 +49,8 @@ pub const SORTS: &[(&str, &str)] = &[("new", "Nouveautés"), ("rec", "Recommand�
 /// Fenêtres de temps proposées (jours, libellé). Le paramètre serveur `w` n'est pas fiable
 /// (seules 0/90/365 sont acceptées, les autres donnent 0 résultat) : le filtrage par
 /// période se fait donc côté client sur la date de sortie de chaque item (`item_matches`).
-pub const TIME_WINDOWS: &[(u32, &str)] = &[
-    (0, "Depuis toujours"),
-    (7, "7 derniers jours"),
-    (30, "30 derniers jours"),
-    (180, "6 derniers mois"),
-    (365, "Cette année"),
-];
+pub const TIME_WINDOWS: &[(u32, &str)] =
+    &[(0, "Depuis toujours"), (7, "7 derniers jours"), (30, "30 derniers jours"), (180, "6 derniers mois"), (365, "Cette année")];
 
 /// Jours depuis l'epoch civil (algorithme de H. Hinnant) — évite une dépendance chrono.
 pub fn days_from_civil(y: i64, m: u32, d: u32) -> i64 {
@@ -150,10 +145,7 @@ pub fn parse_search(raw: &str) -> Result<Vec<SearchHit>> {
                 band: text(r, "band_name").unwrap_or_default(),
                 url,
                 // art_id (albums/morceaux) ou img direct (artistes).
-                art_url: r
-                    .get("art_id")
-                    .and_then(art_url_from_id)
-                    .or_else(|| text(r, "img").filter(|u| u.starts_with("https://"))),
+                art_url: r.get("art_id").and_then(art_url_from_id).or_else(|| text(r, "img").filter(|u| u.starts_with("https://"))),
             });
         }
     }
@@ -194,8 +186,7 @@ pub fn parse_artist_albums(html: &str, page_url: &str, artist: &str) -> Vec<Sear
         if !seen.insert(url.clone()) {
             continue;
         }
-        let art_url =
-            bandcamp::extract_attr_after(seg, "<img", "src").filter(|s| s.starts_with("https://"));
+        let art_url = bandcamp::extract_attr_after(seg, "<img", "src").filter(|s| s.starts_with("https://"));
         let name = seg
             .find("<p class=\"title\">")
             .map(|i| {
@@ -267,10 +258,7 @@ pub fn discover(p: &DiscoverParams) -> Result<DiscoverPage> {
 pub fn parse_discover(raw: &str, page: u32) -> Result<DiscoverPage> {
     let v: Value = serde_json::from_str(raw).context("réponse discover illisible")?;
     if v.get("error").and_then(Value::as_bool).unwrap_or(false) {
-        return Err(anyhow!(
-            "API discover en erreur : {}",
-            v.get("error_message").and_then(Value::as_str).unwrap_or("?")
-        ));
+        return Err(anyhow!("API discover en erreur : {}", v.get("error_message").and_then(Value::as_str).unwrap_or("?")));
     }
     let total = v.get("total_count").and_then(Value::as_u64).unwrap_or(0);
     let mut items = vec![];
@@ -358,11 +346,9 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "réseau : cargo test -- --ignored"]
     fn live_artist_albums() {
-        // Lancé seulement avec BCPLAYER_LIVE=1.
-        if std::env::var_os("BCPLAYER_LIVE").is_none() {
-            return;
-        }
+        // Réseau requis (ignoré par défaut) : .
         // Page /music normale : grille #music-grid (albums + singles).
         let hits = artist_albums("https://noah390.bandcamp.com/", "Noah").unwrap();
         assert!(!hits.is_empty());
@@ -441,20 +427,18 @@ mod tests {
         assert!(item_matches(&p.items[1], "paris", 0, now));
         assert!(!item_matches(&p.items[0], "paris", 0, now));
         assert!(item_matches(&p.items[0], "offenbach germany", 0, now)); // mots dans le désordre OK
-        // ancienneté : l'item de 2021 a plus de 365 jours en nov. 2026
+                                                                         // ancienneté : l'item de 2021 a plus de 365 jours en nov. 2026
         assert!(!item_matches(&p.items[0], "", 365, now));
         assert!(item_matches(&p.items[1], "", 365, now)); // nov. 2026 < 365 jours
         assert!(item_matches(&p.items[0], "", 2000 * 365, now)); // limite large
-        // les deux filtres combinés
+                                                                 // les deux filtres combinés
         assert!(item_matches(&p.items[1], "france", 30, now));
         assert!(!item_matches(&p.items[0], "france", 365, now));
     }
 
     #[test]
+    #[ignore = "réseau : cargo test -- --ignored"]
     fn live_search() {
-        if std::env::var_os("BCPLAYER_LIVE").is_none() {
-            return;
-        }
         let hits = search("lacunae", "").unwrap();
         assert!(!hits.is_empty());
         assert!(hits.iter().any(|h| h.kind == 'a' && h.url.starts_with("https://")));
@@ -468,10 +452,8 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "réseau : cargo test -- --ignored"]
     fn live_discover() {
-        if std::env::var_os("BCPLAYER_LIVE").is_none() {
-            return;
-        }
         let p = DiscoverParams { genre: "electronic".into(), sort: "top".into(), ..Default::default() };
         let page = discover(&p).unwrap();
         assert!(!page.items.is_empty());

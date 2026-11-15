@@ -1,12 +1,15 @@
-use bcplayer::{account::{Account, ListKind}, bandcamp, config, discover, infocache, library, local, offline, player, playlists, secrets};
 use anyhow::{bail, Result};
+use bcplayer::{
+    account::{Account, ListKind},
+    bandcamp, config, discover, infocache, library, local, offline, player, playlists, secrets,
+};
 use player::{Player, Poll};
 use std::io::{BufRead, IsTerminal};
 use std::path::PathBuf;
-use std::time::{SystemTime, UNIX_EPOCH};
 use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 const HELP: &str = "Commandes : [Entrée/p] pause  n suivant  b précédent  s aléatoire  r répéter  + / - volume  l liste  l <texte> chercher dans la liste  <numéro> aller à la piste  q quitter";
 
@@ -17,14 +20,7 @@ fn fmt_duration(secs: f64) -> String {
 
 fn announce(p: &Player) {
     if let Some(t) = p.current_track() {
-        println!(
-            "▶ [{}/{}] {} — {} ({})",
-            p.current_index() + 1,
-            p.queue().len(),
-            t.artist,
-            t.title,
-            fmt_duration(t.duration_secs)
-        );
+        println!("▶ [{}/{}] {} — {} ({})", p.current_index() + 1, p.queue().len(), t.artist, t.title, fmt_duration(t.duration_secs));
     }
 }
 
@@ -113,13 +109,7 @@ fn playlists_cmd(count: u32) -> Result<()> {
         println!("(aucune playlist)");
     }
     for it in &page.items {
-        println!(
-            "- {} [{}] {} piste(s)\n    {}",
-            it.title,
-            if it.is_private { "privée" } else { "publique" },
-            it.num_tracks,
-            it.url
-        );
+        println!("- {} [{}] {} piste(s)\n    {}", it.title, if it.is_private { "privée" } else { "publique" }, it.num_tracks, it.url);
     }
     if page.next_cursor.is_some() {
         println!("(page suivante disponible)");
@@ -160,17 +150,13 @@ fn local_cmd(args: &[String]) -> Result<()> {
             Ok(())
         }
         "rename" | "mv" => {
-            let (Some(old), Some(new)) = (args.get(1), args.get(2)) else {
-                bail!("usage : bcplayer local rename <ancien> <nouveau>")
-            };
+            let (Some(old), Some(new)) = (args.get(1), args.get(2)) else { bail!("usage : bcplayer local rename <ancien> <nouveau>") };
             local::rename(old, new)?;
             println!("Playlist renommée en « {new} ».");
             Ok(())
         }
         "rm" => {
-            let (Some(name), Some(sel)) = (args.get(1), args.get(2)) else {
-                bail!("usage : bcplayer local rm <nom> <url ou n°>")
-            };
+            let (Some(name), Some(sel)) = (args.get(1), args.get(2)) else { bail!("usage : bcplayer local rm <nom> <url ou n°>") };
             if local::remove_entry(name, sel)? {
                 println!("Entrée retirée de « {name} ».");
             } else {
@@ -210,9 +196,7 @@ fn local_cmd(args: &[String]) -> Result<()> {
         }
         "move-pl" => {
             // Déplace une playlist dans la liste : local move-pl <nom> <haut|bas>
-            let (Some(name), Some(dir)) = (args.get(1), args.get(2)) else {
-                bail!("usage : bcplayer local move-pl <nom> <haut|bas>")
-            };
+            let (Some(name), Some(dir)) = (args.get(1), args.get(2)) else { bail!("usage : bcplayer local move-pl <nom> <haut|bas>") };
             let d = match dir.as_str() {
                 "haut" | "up" => local::MoveDir::Up,
                 "bas" | "down" => local::MoveDir::Down,
@@ -327,11 +311,7 @@ fn discover_cmd(args: &[String]) -> Result<()> {
     }
     let page = discover::discover(&p)?;
     let now = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
-    let shown = page
-        .items
-        .iter()
-        .filter(|it| discover::item_matches(it, &loc, days, now))
-        .collect::<Vec<_>>();
+    let shown = page.items.iter().filter(|it| discover::item_matches(it, &loc, days, now)).collect::<Vec<_>>();
     println!(
         "Discover — genre « {} », tri « {} »{} : {} affiché(s) sur {} (page {})",
         p.genre,
@@ -526,10 +506,9 @@ fn login(force: bool) -> Result<()> {
             println!("Connecté en tant que « {} ».", fan.username);
             match where_ {
                 secrets::Stored::Keyring => println!("Cookie enregistré dans le trousseau du système."),
-                secrets::Stored::File(p) => println!(
-                    "Trousseau indisponible : cookie enregistré dans {} (lecture réservée à ton utilisateur).",
-                    p.display()
-                ),
+                secrets::Stored::File(p) => {
+                    println!("Trousseau indisponible : cookie enregistré dans {} (lecture réservée à ton utilisateur).", p.display())
+                }
             }
             Ok(())
         }
@@ -561,13 +540,7 @@ fn account(debug: bool, count: u32) -> Result<()> {
                     println!("[debug] réponse (extrait) : {}", raw.chars().take(900).collect::<String>());
                 }
                 for it in page.items.iter().take(count as usize) {
-                    println!(
-                        "- {} — {} [{}] {}",
-                        it.artist,
-                        it.title,
-                        it.kind,
-                        it.url.as_deref().unwrap_or("(pas de lien)")
-                    );
+                    println!("- {} — {} [{}] {}", it.artist, it.title, it.kind, it.url.as_deref().unwrap_or("(pas de lien)"));
                 }
                 println!("({} élément(s) reçus, suite disponible : {})", page.items.len(), page.more_available);
             }
@@ -594,8 +567,11 @@ fn main() -> Result<()> {
             println!("Résumé   : {}", i.meta_line());
             println!("Tags     : {}", if i.tags.is_empty() { "(aucun)".to_string() } else { i.tags.join(", ") });
             println!("Pochette : {}", i.art_url.as_deref().unwrap_or("(non trouvée)"));
-            println!("À propos : {} caractères · Crédits : {} caractères",
-                i.about.as_deref().map_or(0, |s| s.chars().count()), i.credits.as_deref().map_or(0, |s| s.chars().count()));
+            println!(
+                "À propos : {} caractères · Crédits : {} caractères",
+                i.about.as_deref().map_or(0, |s| s.chars().count()),
+                i.credits.as_deref().map_or(0, |s| s.chars().count())
+            );
             println!("Flux     : {} piste(s) écoutable(s), qualité {}", album.tracks.len(), album.tracks[0].quality);
             println!("\nChamps détectés dans la page :\n{keys}");
             Ok(())
@@ -608,21 +584,11 @@ fn main() -> Result<()> {
         }
         Some("account") => {
             let debug = args.iter().any(|a| a == "--debug");
-            let count = args
-                .iter()
-                .position(|a| a == "--count")
-                .and_then(|i| args.get(i + 1))
-                .and_then(|n| n.parse().ok())
-                .unwrap_or(10);
+            let count = args.iter().position(|a| a == "--count").and_then(|i| args.get(i + 1)).and_then(|n| n.parse().ok()).unwrap_or(10);
             account(debug, count)
         }
         Some("playlists") => {
-            let count = args
-                .iter()
-                .position(|a| a == "--count")
-                .and_then(|i| args.get(i + 1))
-                .and_then(|n| n.parse().ok())
-                .unwrap_or(50);
+            let count = args.iter().position(|a| a == "--count").and_then(|i| args.get(i + 1)).and_then(|n| n.parse().ok()).unwrap_or(50);
             playlists_cmd(count)
         }
         Some("playlist") => {
@@ -642,10 +608,7 @@ fn main() -> Result<()> {
             } else {
                 match config::load().download_dir {
                     Some(d) => println!("Dossier de téléchargement par défaut (surcharge enregistrée) : {}", d.display()),
-                    None => println!(
-                        "Dossier de téléchargement par défaut (valeur d'usine) : {}",
-                        config::download_dir().display()
-                    ),
+                    None => println!("Dossier de téléchargement par défaut (valeur d'usine) : {}", config::download_dir().display()),
                 }
             }
             Ok(())

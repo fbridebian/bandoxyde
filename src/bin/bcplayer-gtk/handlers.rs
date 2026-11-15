@@ -1,0 +1,445 @@
+//! Gestionnaires d'événements : tout ce que le thread audio et les tâches de fond renvoient à l'interface.
+
+use crate::prelude::*;
+
+/// Aiguille un événement vers le gestionnaire de son thème.
+pub(crate) async fn handle_event(ui: &Ui, act: &Actions, mpris: &Option<MprisPlayer>, ev: Event) {
+    match ev {
+        Event::Now(_) | Event::Paused(_) | Event::Position(_) | Event::Seeked(_) | Event::Volume(_) | Event::Modes(..) | Event::Ended => {
+            on_playback(ui, mpris, ev).await
+        }
+        Event::Tracks(_) | Event::AlbumInfo { .. } => on_album(ui, ev),
+        Event::ShowLogin | Event::NoAccount | Event::Account(_) => on_account(ui, act, ev),
+        Event::ListMsg { .. } | Event::SyncDone { .. } | Event::Playlists { .. } => on_lists(ui, ev),
+        Event::Error(_) | Event::Toast(_) | Event::Explorer { .. } | Event::Local(_) | Event::Cover(..) | Event::CoverFailed(_) => {
+            on_misc(ui, act, ev)
+        }
+    }
+}
+
+/// Lecture : piste en cours, pause, position, volume, modes, fin de lecture (met aussi MPRIS à jour).
+async fn on_playback(ui: &Ui, mpris: &Option<MprisPlayer>, ev: Event) {
+    let Ui {
+        covers,
+        state,
+        elapsed,
+        total,
+        progress,
+        now_title,
+        now_sub,
+        now_cover,
+        play_btn,
+        shuffle_btn,
+        repeat_btn,
+        tracks,
+        rows,
+        cur_pos,
+        now_idx,
+        album_art,
+        header_url,
+        playing,
+        seeking,
+        ev_tx,
+        ..
+    } = ui;
+    match ev {
+        Event::Now(idx) => {
+            now_idx.set(idx);
+            // Clone : aucun borrow de `tracks` ne doit rester actif pendant les await MPRIS
+            // ci-dessous (un borrow_mut d'un callback du main context paniquerait sinon).
+            let tr: Vec<bandcamp::Track> = tracks.borrow().clone();
+            for (j, (_, num)) in rows.borrow().iter().enumerate() {
+                if let Some(t) = tr.get(j) {
+                    if j == idx {
+                        num.set_label("▶");
+                    } else {
+                        num.set_label(&t.number.to_string());
+                    }
+                }
+            }
+            playing.set(true);
+            cur_pos.set(0.0);
+            play_btn.set_icon_name("media-playback-pause-symbolic");
+            if let Some(t) = tr.get(idx) {
+                now_title.set_label(&t.title);
+                now_sub.set_label(&format!("{} — {}", t.artist, t.album));
+                // Pochette de la piste en cours (dans une playlist, elle peut différer de l'album).
+                let art = t.art_url.clone().or_else(|| album_art.borrow().clone());
+                covers.show(now_cover, art.as_deref());
+                // En lecture de playlist, l'en-tête reprend les infos complètes de l'album
+                // de la piste en cours (date de sortie, tags, à propos, crédits, lien),
+                // comme en lecture d'album direct.
+                if let Some(au) = t.album_url.clone() {
+                    if au != *header_url.borrow() {
+                        *header_url.borrow_mut() = au.clone();
+                        let identity = state.identity.borrow().clone();
+                        let ev_tx = ev_tx.clone();
+                        thread::spawn(move || {
+                            // Cache disque : instantané si déjà vu, sinon réseau + mise en cache.
+                            let r = infocache::album_info(&au, identity.as_deref()).map_err(|e| format!("{e:#}"));
+                            let _ = ev_tx.send_blocking(Event::AlbumInfo { url: au, result: r });
+                        });
+                    }
+                }
+                // Pré-chargement des infos de l'album de la piste suivante (cache disque).
+                if let Some(nt) = tr.get(idx + 1) {
+                    if let Some(nau) = nt.album_url.clone() {
+                        infocache::prefetch(&nau, state.identity.borrow().as_deref());
+                    }
+                }
+                progress.set_range(0.0, t.duration_secs.max(1.0));
+                progress.set_value(0.0);
+                elapsed.set_label("0:00");
+                total.set_label(&fmt_duration(t.duration_secs));
+                if let Some(m) = &mpris {
+                    let mut md = Metadata::builder()
+                        .title(t.title.clone())
+                        .artist([t.artist.clone()])
+                        .album(t.album.clone())
+                        .length(micros(t.duration_secs));
+                    if let Ok(id) = TrackId::try_from(format!("/io/github/bcplayer/track/{idx}")) {
+                        md = md.trackid(id);
+                    }
+                    if let Some(u) = t.art_url.clone().or_else(|| album_art.borrow().clone()) {
+                        md = md.art_url(u);
+                    }
+                    let _ = m.set_metadata(md.build()).await;
+                    m.set_position(Time::ZERO);
+                    let _ = m.set_can_go_previous(idx > 0).await;
+                    let _ = m.set_can_go_next(idx + 1 < tr.len()).await;
+                    let _ = m.set_playback_status(PlaybackStatus::Playing).await;
+                }
+            }
+        }
+        Event::Paused(p) => {
+            playing.set(!p);
+            play_btn.set_icon_name(if p { "media-playback-start-symbolic" } else { "media-playback-pause-symbolic" });
+            if let Some(m) = &mpris {
+                let _ = m.set_playback_status(if p { PlaybackStatus::Paused } else { PlaybackStatus::Playing }).await;
+            }
+        }
+        Event::Position(p) => {
+            cur_pos.set(p);
+            if !seeking.get() {
+                progress.set_value(p);
+                elapsed.set_label(&fmt_duration(p));
+            }
+            if let Some(m) = &mpris {
+                m.set_position(micros(p)); // pas de signal : les clients interrogent la position
+            }
+        }
+        Event::Seeked(p) => {
+            cur_pos.set(p);
+            progress.set_value(p);
+            elapsed.set_label(&fmt_duration(p));
+            if let Some(m) = &mpris {
+                let _ = m.seeked(micros(p)).await;
+            }
+        }
+        Event::Volume(v) => {
+            if let Some(m) = &mpris {
+                let _ = m.set_volume(v).await;
+            }
+        }
+        Event::Modes(shuffle, repeat) => {
+            shuffle_btn.set_active(shuffle);
+            repeat_btn.set_active(repeat != RepeatMode::Off);
+            repeat_btn.set_icon_name(match repeat {
+                RepeatMode::One => "media-playlist-repeat-song-symbolic",
+                _ => "media-playlist-repeat-symbolic",
+            });
+            repeat_btn.set_tooltip_text(Some(&format!("{} (Ctrl+R)", repeat.label())));
+            if let Some(m) = &mpris {
+                let _ = m.set_shuffle(shuffle).await;
+                let _ = m
+                    .set_loop_status(match repeat {
+                        RepeatMode::Off => LoopStatus::None,
+                        RepeatMode::All => LoopStatus::Playlist,
+                        RepeatMode::One => LoopStatus::Track,
+                    })
+                    .await;
+            }
+        }
+        Event::Ended => {
+            playing.set(false);
+            cur_pos.set(0.0);
+            play_btn.set_icon_name("media-playback-start-symbolic");
+            now_sub.set_label("Lecture terminée");
+            progress.set_value(0.0);
+            elapsed.set_label("0:00");
+            if let Some(m) = &mpris {
+                let _ = m.set_playback_status(PlaybackStatus::Stopped).await;
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Chargement d'un album ou d'une playlist dans l'onglet Lecteur.
+fn on_album(ui: &Ui, ev: Event) {
+    let Ui {
+        load_btn,
+        list,
+        album_header,
+        toasts,
+        covers,
+        state,
+        view_stack,
+        now_cover,
+        tracks,
+        rows,
+        album_art,
+        header_url,
+        current_page_url,
+        tx,
+        ..
+    } = ui;
+    match ev {
+        Event::Tracks(Ok(album)) => {
+            let Album { info, tracks: new_tracks } = album;
+            set_album(album_header, &info, covers);
+            *header_url.borrow_mut() = info.url.clone();
+            // Page album/morceau chargée (vide si playlist) : active le « + » de l'en-tête.
+            *current_page_url.borrow_mut() = local::page_kind(&info.url).map(|_| info.url.clone()).unwrap_or_default();
+            album_header.add_btn.set_sensitive(!current_page_url.borrow().is_empty());
+            album_header.dl_btn.set_sensitive(!current_page_url.borrow().is_empty());
+            covers.show(now_cover, info.art_url.as_deref());
+            *album_art.borrow_mut() = info.art_url.clone();
+            load_btn.set_sensitive(true);
+            view_stack.set_visible_child_name("player");
+            while let Some(child) = list.first_child() {
+                list.remove(&child);
+            }
+            rows.borrow_mut().clear();
+            for (i, t) in new_tracks.iter().enumerate() {
+                let subtitle = if t.album.is_empty() {
+                    format!("{} · {}", t.artist, fmt_duration(t.duration_secs))
+                } else {
+                    format!("{} — {} · {}", t.artist, t.album, fmt_duration(t.duration_secs))
+                };
+                let row = adw::ActionRow::builder()
+                    .title(glib::markup_escape_text(&t.title))
+                    .subtitle(glib::markup_escape_text(&subtitle))
+                    .activatable(true)
+                    .build();
+                let num = gtk::Label::new(Some(&t.number.to_string()));
+                num.add_css_class("dim-label");
+                num.set_width_chars(3);
+                row.add_prefix(&num);
+                let tx = tx.clone();
+                row.connect_activated(move |_| {
+                    let _ = tx.send(Cmd::Play(i));
+                });
+                list.append(&row);
+                rows.borrow_mut().push((row, num));
+            }
+            *tracks.borrow_mut() = new_tracks.clone();
+            // Pré-chargement des infos d'album des premières pistes distinctes (lecture de playlist).
+            {
+                let identity = state.identity.borrow().clone();
+                let mut seen: HashSet<String> = HashSet::new();
+                for t in &new_tracks {
+                    if let Some(au) = &t.album_url {
+                        if seen.insert(au.clone()) {
+                            infocache::prefetch(au, identity.as_deref());
+                        }
+                        if seen.len() >= 3 {
+                            break;
+                        }
+                    }
+                }
+            }
+            let _ = tx.send(Cmd::Load(new_tracks));
+        }
+        Event::Tracks(Err(msg)) => {
+            load_btn.set_sensitive(true);
+            toasts.add_toast(toast(&msg));
+        }
+        Event::AlbumInfo { url, result } => {
+            // Une autre piste est passée entre-temps : on ignore.
+            if url != *header_url.borrow() {
+                return;
+            }
+            match result {
+                Ok(info) => {
+                    set_album(album_header, &info, covers);
+                }
+                Err(msg) => toasts.add_toast(toast(&msg)),
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Connexion, déconnexion et vérification de la session.
+fn on_account(ui: &Ui, act: &Actions, ev: Event) {
+    let Ui { account_btn, toasts, state, col_view, wish_view, pl_view, window, tx, ev_tx, .. } = ui;
+    let Actions { request, request_playlists, .. } = act;
+    match ev {
+        Event::ShowLogin => show_login(window, ev_tx.clone()),
+        Event::NoAccount => {
+            let _ = tx.send(Cmd::Identity(None));
+            *state.identity.borrow_mut() = None;
+            *state.fan.borrow_mut() = None;
+            for lv in [&col_view, &wish_view] {
+                lv.store.remove_all();
+                lv.syncing.set(false);
+                lv.root.set_visible_child_name("login");
+                update_status(lv);
+            }
+            pl_view.store.remove_all();
+            pl_view.syncing.set(false);
+            *pl_view.next_cursor.borrow_mut() = None;
+            pl_view.more_btn.set_visible(false);
+            pl_view.root.set_visible_child_name("login");
+            update_playlist_status(pl_view);
+            account_btn.set_tooltip_text(Some("Se connecter à Bandcamp"));
+        }
+        Event::Account(Ok((fan, id, _persist))) => {
+            let _ = tx.send(Cmd::Identity(Some(id.clone())));
+            account_btn.set_tooltip_text(Some(&format!("Connecté : {}", fan.username)));
+            toasts.add_toast(toast(&format!("Connecté en tant que « {} »", fan.username)));
+            *state.identity.borrow_mut() = Some(id);
+            *state.fan.borrow_mut() = Some(fan);
+            for lv in [&col_view, &wish_view] {
+                lv.store.remove_all();
+                lv.root.set_visible_child_name("content");
+                request(lv.kind, false);
+            }
+            pl_view.store.remove_all();
+            pl_view.root.set_visible_child_name("content");
+            request_playlists(false);
+        }
+        Event::Account(Err(msg)) => {
+            toasts.add_toast(toast(&msg));
+        }
+        _ => {}
+    }
+}
+
+/// Collection, Souhaits et playlists du compte.
+fn on_lists(ui: &Ui, ev: Event) {
+    let Ui { toasts, state, col_view, wish_view, pl_view, offline_prefetched, .. } = ui;
+    match ev {
+        Event::ListMsg { kind, msg } => {
+            // Message tardif d'une session déjà fermée : on l'ignore.
+            if state.identity.borrow().is_none() {
+                return;
+            }
+            let lv = if kind == ListKind::Collection { &col_view } else { &wish_view };
+            let wrap = |items: Vec<Item>| items.into_iter().map(glib::BoxedAnyObject::new).collect::<Vec<_>>();
+            match msg {
+                Msg::Replace(items) => lv.store.splice(0, lv.store.n_items(), &wrap(items)),
+                Msg::Insert { at, items } => {
+                    let at = (at as u32).min(lv.store.n_items());
+                    lv.store.splice(at, 0, &wrap(items));
+                }
+            }
+            update_status(lv);
+        }
+        Event::SyncDone { kind, result } => {
+            let lv = if kind == ListKind::Collection { &col_view } else { &wish_view };
+            lv.syncing.set(false);
+            lv.refresh_btn.set_sensitive(true);
+            update_status(lv);
+            match result {
+                Err(msg) => toasts.add_toast(toast(&msg)),
+                Ok(()) => {
+                    // Cache hors ligne : après une synchro réussie, pré-télécharge en
+                    // arrière-plan les infos d'album + pochettes (une fois par session).
+                    if !offline_prefetched.replace(true) {
+                        if let (Some(id), Some(fan)) = (state.identity.borrow().clone(), state.fan.borrow().clone()) {
+                            thread::spawn(move || {
+                                let _ = library::prefetch_offline(Some(&id), fan.id, 100);
+                            });
+                        }
+                    }
+                }
+            }
+        }
+        Event::Playlists { page, append } => {
+            // Message tardif d'une session déjà fermée : on l'ignore.
+            if state.identity.borrow().is_none() {
+                return;
+            }
+            match page {
+                Ok(p) => {
+                    let items: Vec<glib::BoxedAnyObject> = p.items.clone().into_iter().map(glib::BoxedAnyObject::new).collect();
+                    if append {
+                        let at = pl_view.store.n_items();
+                        pl_view.store.splice(at, 0, &items);
+                    } else {
+                        pl_view.store.splice(0, pl_view.store.n_items(), &items);
+                    }
+                    *pl_view.next_cursor.borrow_mut() = p.next_cursor.clone();
+                    pl_view.more_btn.set_visible(p.next_cursor.is_some());
+                }
+                Err(msg) => toasts.add_toast(toast(&msg)),
+            }
+            pl_view.syncing.set(false);
+            pl_view.refresh_btn.set_sensitive(true);
+            update_playlist_status(pl_view);
+        }
+        _ => {}
+    }
+}
+
+/// Erreurs, notifications, Explorer, playlists locales et pochettes.
+fn on_misc(ui: &Ui, act: &Actions, ev: Event) {
+    let Ui { toasts, covers, xv, x_state, downloading, .. } = ui;
+    let Actions { rebuild_local, .. } = act;
+    match ev {
+        Event::Error(msg) => {
+            toasts.add_toast(toast(&msg));
+        }
+        Event::Toast(result) => {
+            downloading.set(false);
+            let msg = match result {
+                Ok(m) => m,
+                Err(m) => format!("Erreur : {m}"),
+            };
+            toasts.add_toast(toast(&msg));
+        }
+        Event::Explorer { mode, page, result, append } => {
+            // Mise à jour différée à l'idle : évite de modifier la vue pendant la
+            // présentation d'une frame (warning Gdk « discarded frame » au changement d'onglet).
+            let (xv, x_state, toasts) = (xv.clone(), x_state.clone(), toasts.clone());
+            glib::idle_add_local_once(move || {
+                xv.filters.set_visible(mode == XMode::Discover);
+                match result {
+                    Ok((rows, total)) => {
+                        let wrap = |items: Vec<XRow>| items.into_iter().map(glib::BoxedAnyObject::new).collect::<Vec<_>>();
+                        if append {
+                            let at = xv.store.n_items();
+                            xv.store.splice(at, 0, &wrap(rows));
+                        } else {
+                            xv.store.splice(0, xv.store.n_items(), &wrap(rows));
+                        }
+                        *x_state.borrow_mut() = (page, total);
+                        let n = xv.store.n_items();
+                        xv.status.set_label(&match mode {
+                            XMode::Search => format!("{n} résultat(s)"),
+                            XMode::Discover => format!("{n} affiché(s) sur {total}"),
+                        });
+                        xv.more_btn.set_visible(mode == XMode::Discover && (n as u64) < total);
+                    }
+                    Err(msg) => {
+                        xv.status.set_label(&format!("Erreur : {msg}"));
+                        toasts.add_toast(toast(&msg));
+                    }
+                }
+            });
+        }
+        Event::Local(result) => {
+            rebuild_local();
+            let msg = match result {
+                Ok(m) => m,
+                Err(m) => format!("Erreur : {m}"),
+            };
+            toasts.add_toast(toast(&msg));
+        }
+        Event::Cover(url, bytes) => covers.arrived(url, bytes),
+        Event::CoverFailed(url) => covers.failed(&url),
+        _ => {}
+    }
+}

@@ -74,11 +74,7 @@ pub fn parse_playlists_list(raw: &str) -> Result<PlaylistPage> {
                 title: text(it, "title").unwrap_or_else(|| "(sans titre)".into()),
                 url,
                 art_url: it.get("imageId").and_then(art_url_from_id),
-                num_tracks: it
-                    .get("tracksSummary")
-                    .and_then(|t| t.get("totalCount"))
-                    .and_then(Value::as_u64)
-                    .unwrap_or(0) as u32,
+                num_tracks: it.get("tracksSummary").and_then(|t| t.get("totalCount")).and_then(Value::as_u64).unwrap_or(0) as u32,
                 is_private: it.get("isPrivate").and_then(Value::as_bool).unwrap_or(false),
             });
         }
@@ -117,9 +113,7 @@ pub fn parse_playlist_page(html: &str, page_url: &str) -> Result<Playlist> {
         let Some(stream_url) = text(t, "streamUrl") else { continue };
         let album = t.get("album");
         let album_title = album.and_then(|a| text(a, "title")).unwrap_or_default();
-        let album_url = album
-            .and_then(|a| text(a, "url"))
-            .filter(|u| u.starts_with("https://"));
+        let album_url = album.and_then(|a| text(a, "url")).filter(|u| u.starts_with("https://"));
         tracks.push(Track {
             number: (i + 1) as u32,
             title: text(t, "title").unwrap_or_else(|| "(sans titre)".into()),
@@ -137,14 +131,7 @@ pub fn parse_playlist_page(html: &str, page_url: &str) -> Result<Playlist> {
     if tracks.is_empty() {
         return Err(anyhow!("aucune piste écoutable dans cette playlist"));
     }
-    Ok(Playlist {
-        title,
-        url: page_url.to_string(),
-        curator,
-        description,
-        art_url,
-        tracks,
-    })
+    Ok(Playlist { title, url: page_url.to_string(), curator, description, art_url, tracks })
 }
 
 impl Playlist {
@@ -152,11 +139,7 @@ impl Playlist {
     /// nombre de pistes), chaque piste garde sa propre pochette dans `Track::art_url`.
     pub fn into_album(self) -> Album {
         let duration_secs: f64 = self.tracks.iter().map(|t| t.duration_secs).sum();
-        let artist = if self.curator.is_empty() {
-            "Playlist".to_string()
-        } else {
-            format!("Playlist de {}", self.curator)
-        };
+        let artist = if self.curator.is_empty() { "Playlist".to_string() } else { format!("Playlist de {}", self.curator) };
         let info = AlbumInfo {
             url: self.url.clone(),
             title: self.title.clone(),
@@ -268,11 +251,9 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "réseau : cargo test -- --ignored"]
     fn live_public_playlists() {
-        // Lancé seulement avec BCPLAYER_LIVE=1 : liste publique (sans cookie) d'un fan connu.
-        if std::env::var_os("BCPLAYER_LIVE").is_none() {
-            return;
-        }
+        // Réseau requis (ignoré par défaut) : liste publique (sans cookie) d'un fan connu.
         let raw = ureq::post(PLAYLISTS_URL)
             .set("User-Agent", "Mozilla/5.0")
             .set("Accept", "application/json")
@@ -286,7 +267,6 @@ mod tests {
         let html = bandcamp::fetch_page(&p.items[0].url, None).unwrap();
         let pl = parse_playlist_page(&html, &p.items[0].url).unwrap();
         assert!(!pl.tracks.is_empty());
-        assert!(pl.tracks.iter().all(|t| t.art_url.is_some() || true));
         assert!(pl.tracks[0].stream_url.starts_with("https://"));
     }
 }

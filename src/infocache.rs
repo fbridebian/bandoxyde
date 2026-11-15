@@ -7,9 +7,11 @@ use crate::bandcamp::{self, AlbumInfo};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::hash_map::DefaultHasher;
+use std::collections::HashSet;
 use std::fs;
 use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
+use std::sync::{Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const FRESH_SECS: u64 = 7 * 86_400;
@@ -67,10 +69,36 @@ fn write(url: &str, info: &AlbumInfo) -> Result<()> {
     write_in(&b, url, info)
 }
 
+/// URLs dont le chargement est en cours : une même page n'est jamais demandée deux fois en parallèle
+/// (la boucle d'interface déclenche ces chargements à chaque changement de piste).
+static IN_FLIGHT: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+
+/// Réserve le chargement de `url` ; `None` s'il est déjà en cours. La réservation est libérée à la
+/// destruction du jeton, même si le thread panique.
+fn begin(url: &str) -> Option<InFlight> {
+    let set = IN_FLIGHT.get_or_init(Default::default);
+    let mut g = set.lock().ok()?;
+    g.insert(url.to_string()).then(|| InFlight(url.to_string()))
+}
+
+struct InFlight(String);
+
+impl Drop for InFlight {
+    fn drop(&mut self) {
+        if let Some(set) = IN_FLIGHT.get() {
+            if let Ok(mut g) = set.lock() {
+                g.remove(&self.0);
+            }
+        }
+    }
+}
+
 fn refresh(url: &str, identity: Option<&str>) {
+    let Some(token) = begin(url) else { return };
     let url = url.to_string();
     let id = identity.map(str::to_string);
     std::thread::spawn(move || {
+        let _token = token;
         if let Ok(info) = bandcamp::fetch_album_info_auth(&url, id.as_deref()) {
             let _ = write(&url, &info);
         }
@@ -97,17 +125,52 @@ pub fn cached(url: &str) -> bool {
 }
 
 /// Pré-chargement en arrière-plan des infos d'album (si absentes du cache).
+///
+/// Ne bloque jamais l'appelant (souvent le fil de l'interface) : même la lecture du cache sur
+/// disque se fait dans le thread de fond. Un chargement déjà en cours pour cette URL est ignoré.
 pub fn prefetch(url: &str, identity: Option<&str>) {
-    if read(url).is_some() {
-        return;
-    }
-    refresh(url, identity);
+    let Some(token) = begin(url) else { return };
+    let url = url.to_string();
+    let id = identity.map(str::to_string);
+    std::thread::spawn(move || {
+        let _token = token;
+        if read(&url).is_some() {
+            return;
+        }
+        if let Ok(info) = bandcamp::fetch_album_info_auth(&url, id.as_deref()) {
+            let _ = write(&url, &info);
+        }
+    });
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::bandcamp::Release;
+
+    #[test]
+    fn in_flight_reservation_is_exclusive_and_released_on_drop() {
+        // URLs propres à ce test : l'ensemble est partagé entre tests parallèles.
+        let a = "https://test-infocache.bandcamp.com/album/a";
+        let b = "https://test-infocache.bandcamp.com/album/b";
+        let first = begin(a).expect("première réservation");
+        assert!(begin(a).is_none(), "même URL en parallèle refusée");
+        assert!(begin(b).is_some(), "une autre URL reste possible");
+        drop(first);
+        assert!(begin(a).is_some(), "libérée quand le jeton est détruit");
+    }
+
+    #[test]
+    fn in_flight_is_released_even_if_the_thread_panics() {
+        let u = "https://test-infocache.bandcamp.com/album/panic";
+        let token = begin(u).unwrap();
+        let h = std::thread::spawn(move || {
+            let _t = token;
+            panic!("échec simulé");
+        });
+        assert!(h.join().is_err());
+        assert!(begin(u).is_some(), "le jeton doit être libéré par le dépilage de la panique");
+    }
 
     #[test]
     fn roundtrip() {

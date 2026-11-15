@@ -107,7 +107,7 @@ pub fn agent() -> &'static ureq::Agent {
 }
 
 /// Agent sans redirection : elles sont suivies à la main pour garder le contrôle du cookie.
-fn agent_noredir() -> &'static ureq::Agent {
+pub(crate) fn agent_noredir() -> &'static ureq::Agent {
     AGENT_NOREDIR.get_or_init(|| ureq::AgentBuilder::new().redirects(0).timeout(Duration::from_secs(30)).build())
 }
 
@@ -226,7 +226,11 @@ pub(crate) fn join_location(current: &str, loc: &str) -> String {
     let scheme_end = current.find("://").map(|i| i + 3).unwrap_or(0);
     let host_end = current[scheme_end..].find('/').map(|i| i + scheme_end).unwrap_or(current.len());
     let base = &current[..host_end];
-    if loc.starts_with('/') { format!("{base}{loc}") } else { format!("{base}/{loc}") }
+    if loc.starts_with('/') {
+        format!("{base}{loc}")
+    } else {
+        format!("{base}/{loc}")
+    }
 }
 
 pub fn fetch_page(url: &str, identity: Option<&str>) -> Result<String> {
@@ -258,16 +262,7 @@ pub fn fetch_page(url: &str, identity: Option<&str>) -> Result<String> {
 
 /// GET JSON vers une API bandcamp.com (sans cookie ; ex. discover). Pool + timeout de l'agent partagé.
 pub fn get_json(url: &str) -> Result<String> {
-    let resp = call_with_retry(
-        || {
-            agent()
-                .get(url)
-                .set("User-Agent", USER_AGENT)
-                .set("Accept", "application/json")
-                .call()
-        },
-        true,
-    )?;
+    let resp = call_with_retry(|| agent().get(url).set("User-Agent", USER_AGENT).set("Accept", "application/json").call(), true)?;
     Ok(resp.into_string()?)
 }
 
@@ -296,7 +291,6 @@ pub fn download(url: &str) -> Result<Vec<u8>> {
     Ok(buf)
 }
 
-
 /// Extrait la valeur d'un attribut HTML (entre guillemets doubles) et décode
 /// les entités courantes. Suffisant pour `data-tralbum`, dont le JSON est échappé.
 pub fn extract_attr(html: &str, name: &str) -> Option<String> {
@@ -305,11 +299,7 @@ pub fn extract_attr(html: &str, name: &str) -> Option<String> {
     let len = html[start..].find('"')?;
     let raw = &html[start..start + len];
     Some(
-        raw.replace("&quot;", "\"")
-            .replace("&#39;", "'")
-            .replace("&lt;", "<")
-            .replace("&gt;", ">")
-            .replace("&amp;", "&"), // en dernier, pour ne pas double-décoder
+        raw.replace("&quot;", "\"").replace("&#39;", "'").replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&"), // en dernier, pour ne pas double-décoder
     )
 }
 
@@ -339,9 +329,8 @@ pub struct Release {
     pub year: i32,
 }
 
-const MOIS: [&str; 12] = [
-    "janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre",
-];
+const MOIS: [&str; 12] =
+    ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre"];
 
 impl Release {
     /// « 8 mars 2024 »
@@ -359,8 +348,18 @@ pub fn parse_release(s: &str) -> Option<Release> {
     let parts: Vec<&str> = s.split_whitespace().collect();
     let (day, month, year) = if parts.len() >= 3 && parts[0].chars().all(|c| c.is_ascii_digit()) {
         let month = match parts[1].get(..3)?.to_ascii_lowercase().as_str() {
-            "jan" => 1, "feb" => 2, "mar" => 3, "apr" => 4, "may" => 5, "jun" => 6,
-            "jul" => 7, "aug" => 8, "sep" => 9, "oct" => 10, "nov" => 11, "dec" => 12,
+            "jan" => 1,
+            "feb" => 2,
+            "mar" => 3,
+            "apr" => 4,
+            "may" => 5,
+            "jun" => 6,
+            "jul" => 7,
+            "aug" => 8,
+            "sep" => 9,
+            "oct" => 10,
+            "nov" => 11,
+            "dec" => 12,
             _ => return None,
         };
         (parts[0].parse::<u32>().ok()?, month, parts[2].parse::<i32>().ok()?)
@@ -369,8 +368,7 @@ pub fn parse_release(s: &str) -> Option<Release> {
     } else {
         return None;
     };
-    ((1..=31).contains(&day) && (1..=12).contains(&month) && (1900..=2100).contains(&year))
-        .then_some(Release { day, month, year })
+    ((1..=31).contains(&day) && (1..=12).contains(&month) && (1900..=2100).contains(&year)).then_some(Release { day, month, year })
 }
 
 /// Infos d'album pour l'affichage. Tout est facultatif : une page peut en omettre une partie.
@@ -402,7 +400,11 @@ pub struct Album {
 
 fn fmt_total(secs: f64) -> String {
     let mins = (secs / 60.0).round() as u64;
-    if mins >= 60 { format!("{} h {:02}", mins / 60, mins % 60) } else { format!("{mins} min") }
+    if mins >= 60 {
+        format!("{} h {:02}", mins / 60, mins % 60)
+    } else {
+        format!("{mins} min")
+    }
 }
 
 impl AlbumInfo {
@@ -545,11 +547,7 @@ fn parse_album_parts(html: &str, page_url: &str) -> Result<(AlbumInfo, Vec<Track
     let art_url = meta_content(html, "og:image")
         .or_else(|| ld.image.clone())
         .filter(|u| u.starts_with("https://"))
-        .or_else(|| {
-            art_id_of(&cur.art_id)
-                .or_else(|| art_id_of(&data.art_id))
-                .map(|id| format!("https://f4.bcbits.com/img/a{id}_16.jpg"))
-        });
+        .or_else(|| art_id_of(&cur.art_id).or_else(|| art_id_of(&data.art_id)).map(|id| format!("https://f4.bcbits.com/img/a{id}_16.jpg")));
     let page_album_url = data
         .album_url
         .as_deref()

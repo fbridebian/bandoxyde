@@ -1,13 +1,15 @@
 # bcplayer — lecteur Bandcamp léger (CLI + GTK4)
 
-Étape 1 : analyse d'une page Bandcamp + lecture en streaming (mp3 128k) avec file d'attente.
+Lecteur Bandcamp léger et natif pour Linux (GTK4/libadwaita, sans Electron) : lecture, collection, souhaits, playlists,
+exploration, mode hors ligne et MPRIS. Une interface graphique (`bcplayer-gtk`) et un petit client terminal (`bcplayer`).
 
 ## Dépendances système
-- Rust (cargo) — idéalement via rustup
-- Debian/Ubuntu : `sudo apt install libasound2-dev pkg-config`
+- Rust **≥ 1.88** (champ `rust-version` de `Cargo.toml`, imposé par le `Cargo.lock` fourni) — installe-le avec rustup. Le cargo
+  des distributions plus anciennes (ex. Ubuntu 24.04 : 1.75) est trop vieux et ne sait pas lire ce `Cargo.lock` (format 4).
+- Debian/Ubuntu : `sudo apt install libasound2-dev libgtk-4-dev libadwaita-1-dev libdbus-1-dev pkg-config`
 - Arch : `sudo pacman -S --needed rust alsa-lib pkgconf base-devel gtk4 libadwaita`
 - Fedora : `sudo dnf install alsa-lib-devel gtk4-devel libadwaita-devel`
-- Interface GTK : GTK ≥ 4.10 et libadwaita ≥ 1.4 requis (sans l'UI : `--no-default-features`, seul alsa est nécessaire)
+- Interface GTK : GTK ≥ 4.12 et libadwaita ≥ 1.4 requis (sans l'UI : `--no-default-features`, seul alsa est nécessaire)
 
 ## Build et usage
     cargo build --release
@@ -134,6 +136,13 @@ que par un vrai navigateur), donc l'appli ne le propose pas. La case
 « Ne pas enregistrer ce compte » ouvre une **session éphémère** : le cookie reste en mémoire, rien n'est écrit
 sur disque, et la déconnexion est implicite à la fermeture.
 
+## Ordre de lecture (`src/sequence.rs`)
+- **Aléatoire « en sac »** : chaque piste est jouée une fois par cycle, dans un ordre tiré au hasard (pas de répétition tant que le cycle
+  n'est pas fini). Sans répétition, la lecture s'arrête à la fin du cycle ; avec « répéter toute la file », un nouveau cycle commence, sans
+  rejouer tout de suite la piste qui vient de finir. « Précédent » revient à la piste jouée juste avant (historique).
+- **Répéter le morceau** rejoue la piste en cours, y compris avec la lecture sans blanc (gapless) activée.
+- Cette logique est pure (aucun audio) et testée à fond : `cargo test sequence`.
+
 ## Diagnostic audio
 `BCPLAYER_DEBUG=1 ./target/release/bcplayer-gtk` affiche sur stderr la fréquence de chaque piste et celle de la sortie.
 Pendant la lecture, `pw-top` (PipeWire) montre la fréquence réellement utilisée par le flux.
@@ -141,9 +150,13 @@ Pendant la lecture, `pw-top` (PipeWire) montre la fréquence réellement utilis�
 ## Performances et robustesse
 - Agents HTTP partagés (pool de connexions réutilisées) avec timeout de 30 s sur les pages/API. Les flux audio n'ont **pas de plafond global** (un morceau long doit pouvoir durer) mais des timeouts de connexion (10 s) et d'inactivité par lecture (30 s) : un flux bloqué échoue vite, un flux lent mais vivant réussit.
 - **Anti-429** : limitation de débit côté client (300 ms minimum entre deux requêtes vers bandcamp.com) et retries automatiques sur HTTP 429/503 (respect de `Retry-After` plafonné à 30 s, sinon backoff 2^n, 6 tentatives max) sur les pages, API JSON et formulaires. Après un 429, **toutes** les requêtes bandcamp.com sont suspendues le temps indiqué : Bandcamp limite aussi le volume (≈100 pages HTML d'affilée avant 429, mesuré), cette pause laisse le compteur se remplir au lieu d'enchaîner les échecs. Le pré-téléchargement hors-ligne (arrière-plan, après synchro) est allégé et espacé (100 éléments par liste, ~1 s entre chaque) pour ne pas saturer.
-- Si le téléchargement d'une piste échoue (URL signée expirée…), la lecture en cours n'est pas interrompue ; en enchaînement automatique, les pistes illisibles sont **sautées** (signalées) au lieu d'arrêter toute la file.
+- Si le téléchargement d'une piste échoue (URL signée expirée…), la lecture en cours n'est pas interrompue. L'appli relit alors la page
+  d'origine de la piste (une seule fois) pour obtenir une adresse fraîche, avec ton cookie si tu es connecté. Si cela échoue aussi, la
+  piste est **sautée** (signalée) et la suivante est essayée : le saut fonctionne dans tous les modes (normal, aléatoire, répétition).
 - Infos d'album mises en cache sur disque (`~/.cache/bcplayer/albums/`, fraîcheur 7 jours, entrées périmées rafraîchies en arrière-plan) : en lecture de playlist, l'en-tête reprend les infos de l'album de la piste **instantanément** dès la deuxième lecture.
-- La piste suivante est pré-téléchargée en arrière-plan (3 tentatives max par piste, pour ne pas marteler une URL expirée) ; les infos d'album des pistes à venir sont pré-chargées dans le même cache.
+- La piste suivante est pré-téléchargée en arrière-plan (3 tentatives max par piste, un seul téléchargement à la fois par piste). Les octets
+  sont repérés par l'**identité de la piste** (son flux ou son fichier), jamais par sa position dans la file : changer d'album ne peut donc pas
+  faire jouer la piste d'un autre album. Les infos d'album des pistes à venir sont pré-chargées dans le même cache, sans bloquer l'interface.
 - **Lecture gapless** : à moins de 3 s de la fin d'une piste, la suivante (déjà pré-téléchargée) est ajoutée à la suite dans le même sink rodio — aucun blanc entre les pistes quand leur format est identique à la sortie (cas général : mp3 44,1 kHz stéréo). Sinon (fréquence/canaux différents), repli sur le remplacement de sink habituel. Désactivable avec la variable d'environnement `BCPLAYER_NOGAPLESS=1`.
 - Lecture d'une playlist locale : les pages de ses entrées sont rechargées en parallèle borné (4 threads).
 - Caches disque plafonnés (éviction des plus anciennes) : pochettes ~1500 fichiers, infos d'album ~2000. Textures en mémoire : 60 max (~30 Mo).
@@ -163,10 +176,24 @@ Pendant la lecture, `pw-top` (PipeWire) montre la fréquence réellement utilis�
   (`discover/2/get`) de Bandcamp, sans cookie ; filtres lieu/période côté client
 - `src/infocache.rs` : cache disque des infos d'album (`~/.cache/bcplayer/albums/`, fraîcheur 7 jours)
 - `src/player.rs`  : lecteur + file d'attente (rodio/symphonia), indépendant de l'interface — enchaînement gapless via `Sink::append` + sondage `Player::poll`
+- `src/sequence.rs` : ordre de lecture pur (suivant/précédent, aléatoire en sac, répétition, candidates à essayer en cas d'erreur)
+- `src/account.rs`, `src/library.rs`, `src/covers.rs`, `src/secrets.rs` : compte (cookie), cache + synchronisation des listes, pochettes, trousseau
 - `src/main.rs`    : CLI minimale
-- `src/bin/bcplayer-gtk.rs` : interface GTK4/libadwaita (thread audio + canaux Cmd/Event)
+- `src/bin/bcplayer-gtk/` : interface GTK4/libadwaita, découpée par rôle :
+  - `main.rs` (orchestration, ~70 lignes) · `ui.rs` (widgets et états partagés `Ui`) · `actions.rs` (chargements en arrière-plan)
+  - `wiring.rs` (une fonction `wire_*` par groupe de widgets) · `handlers.rs` (un gestionnaire par thème d'événement) · `mpris.rs`
+  - `audio.rs` (thread audio) · `events.rs` (`Cmd` / `Event`) · `common.rs` · `prelude.rs`
+  - une page par module : `collection.rs`, `playlists_page.rs`, `local_page.rs`, `explorer.rs`, `info_header.rs`, `dialogs.rs`, `cover_cache.rs`
 
 ## Suite prévue
 5. Glisser-déposer pour réordonner (au lieu des boutons haut/bas)
 
-Note : le Cargo.lock fige quelques dépendances pour compiler avec Cargo 1.75 ; avec un Rust récent, tu peux le supprimer.
+## Développement
+    cargo fmt --check                            # style (rustfmt.toml)
+    cargo clippy --all-targets -- -D warnings    # aucun avertissement toléré
+    cargo test                                   # tests sans réseau
+    cargo test -- --ignored                      # tests `live_*` : ils interrogent vraiment Bandcamp
+    xvfb-run -a dbus-run-session -- bash scripts/smoke-gui.sh   # test de fumée de l'interface (écran virtuel)
+
+L'intégration continue (`.github/workflows/ci.yml`) enchaîne ces vérifications. Ne modifie pas `Cargo.lock` à la main : il est au format 4 et
+fixe des versions qui exigent Rust ≥ 1.88.

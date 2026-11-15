@@ -303,10 +303,7 @@ pub fn rename(old: &str, new: &str) -> Result<()> {
 
 fn get_in(base: &Path, name: &str) -> Result<LocalPlaylist> {
     let db = load_in(base)?;
-    db.playlists
-        .into_iter()
-        .find(|p| p.name == name.trim())
-        .with_context(|| format!("playlist locale « {} » introuvable", name.trim()))
+    db.playlists.into_iter().find(|p| p.name == name.trim()).with_context(|| format!("playlist locale « {} » introuvable", name.trim()))
 }
 
 /// Une playlist par son nom.
@@ -366,11 +363,7 @@ fn assemble(pl: &LocalPlaylist, resolved: &[(&LocalEntry, Result<Album>)]) -> Re
     }
     let duration_secs: f64 = tracks.iter().map(|t| t.duration_secs).sum();
     let art_url = tracks.iter().find_map(|t| t.art_url.clone());
-    let about = if errors.is_empty() {
-        None
-    } else {
-        Some(format!("{} entrée(s) en échec : {}", errors.len(), errors.join(" ; ")))
-    };
+    let about = if errors.is_empty() { None } else { Some(format!("{} entrée(s) en échec : {}", errors.len(), errors.join(" ; "))) };
     let info = AlbumInfo {
         url: String::new(), // pas de page Bandcamp : l'en-tête passe par l'album_url de chaque piste
         title: pl.name.clone(),
@@ -419,12 +412,9 @@ fn load_as_album_in(base: &Path, name: &str, identity: Option<&str>) -> Result<A
         for (ci, part) in entries.chunks(chunk).enumerate() {
             let id = id.clone();
             let base_i = ci * chunk;
-            handles.push(s.spawn(move || {
-                part.iter()
-                    .enumerate()
-                    .map(|(j, e)| (base_i + j, fetch_entry(e, id.as_deref())))
-                    .collect::<Vec<_>>()
-            }));
+            handles.push(
+                s.spawn(move || part.iter().enumerate().map(|(j, e)| (base_i + j, fetch_entry(e, id.as_deref()))).collect::<Vec<_>>()),
+            );
         }
         for h in handles {
             if let Ok(v) = h.join() {
@@ -585,7 +575,7 @@ mod tests {
                 credits: None,
                 art_url: Some("https://f4.bcbits.com/img/a1_10.jpg".into()),
                 page_album_url: None,
-            track_count: tracks.len(),
+                track_count: tracks.len(),
                 duration_secs: 60.0 * tracks.len() as f64,
             },
             tracks,
@@ -597,15 +587,28 @@ mod tests {
         let pl = LocalPlaylist {
             name: "mix".into(),
             entries: vec![
-                LocalEntry { kind: EntryKind::Album, url: "https://a.bandcamp.com/album/x".into(), title: "Al".into(), artist: "A".into(), art_url: None, album_url: None, added_at: 0 },
-                LocalEntry { kind: EntryKind::Track, url: "https://a.bandcamp.com/track/y".into(), title: "T2".into(), artist: "B".into(), art_url: None, album_url: Some("https://a.bandcamp.com/album/z".into()), added_at: 0 },
+                LocalEntry {
+                    kind: EntryKind::Album,
+                    url: "https://a.bandcamp.com/album/x".into(),
+                    title: "Al".into(),
+                    artist: "A".into(),
+                    art_url: None,
+                    album_url: None,
+                    added_at: 0,
+                },
+                LocalEntry {
+                    kind: EntryKind::Track,
+                    url: "https://a.bandcamp.com/track/y".into(),
+                    title: "T2".into(),
+                    artist: "B".into(),
+                    art_url: None,
+                    album_url: Some("https://a.bandcamp.com/album/z".into()),
+                    added_at: 0,
+                },
             ],
             created_at: 0,
         };
-        let resolved = vec![
-            (&pl.entries[0], Ok(album(vec![track("T1"), track("T2")]))),
-            (&pl.entries[1], Ok(album(vec![track("T3")]))),
-        ];
+        let resolved = vec![(&pl.entries[0], Ok(album(vec![track("T1"), track("T2")]))), (&pl.entries[1], Ok(album(vec![track("T3")])))];
         let a = assemble(&pl, &resolved).unwrap();
         assert_eq!(a.info.title, "mix");
         assert_eq!(a.info.artist, "Playlist locale");
@@ -619,10 +622,7 @@ mod tests {
         assert!(a.info.meta_line().contains("3 pistes"));
 
         // Une entrée en échec ne bloque pas les autres, mais est signalée.
-        let mixed = vec![
-            (&pl.entries[0], Err(anyhow::anyhow!("réseau"))),
-            (&pl.entries[1], Ok(album(vec![track("T3")]))),
-        ];
+        let mixed = vec![(&pl.entries[0], Err(anyhow::anyhow!("réseau"))), (&pl.entries[1], Ok(album(vec![track("T3")])))];
         let a = assemble(&pl, &mixed).unwrap();
         assert_eq!(a.tracks.len(), 1);
         assert!(a.info.about.as_deref().unwrap_or("").contains("en échec"));
@@ -635,11 +635,9 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "réseau : cargo test -- --ignored"]
     fn live_load_local_playlist() {
-        // Lancé seulement avec BCPLAYER_LIVE=1 : résolution parallèle d'une playlist locale.
-        if std::env::var_os("BCPLAYER_LIVE").is_none() {
-            return;
-        }
+        // Réseau requis (ignoré par défaut) : résolution parallèle d'une playlist locale.
         let base = temp_base();
         create_in(&base, "mix").unwrap();
         add_entry_in(&base, "mix", entry_from_url("https://noah390.bandcamp.com/track/lacunae", None).unwrap(), true).unwrap();
@@ -653,11 +651,9 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "réseau : cargo test -- --ignored"]
     fn live_entry_from_url() {
-        // Lancé seulement avec BCPLAYER_LIVE=1 : page de morceau connue (publique).
-        if std::env::var_os("BCPLAYER_LIVE").is_none() {
-            return;
-        }
+        // Réseau requis (ignoré par défaut) : page de morceau connue (publique).
         // Morceau rattaché à un album : album_url résolu en absolu.
         let e = entry_from_url("https://noah390.bandcamp.com/track/lacunae", None).unwrap();
         assert_eq!(e.kind, EntryKind::Track);

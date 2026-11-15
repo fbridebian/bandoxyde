@@ -2,13 +2,16 @@
 //! la future UI GTK (et MPRIS) pourra l'utiliser telle quelle.
 
 use crate::bandcamp::{self, Track};
+use crate::sequence::Sequencer;
 use anyhow::{anyhow, Context, Result};
 use rodio::cpal::traits::{DeviceTrait, HostTrait};
 use rodio::{cpal, Decoder, OutputStream, OutputStreamHandle, Sink, Source};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::Cursor;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+
+pub use crate::sequence::RepeatMode;
 
 /// Nombre maximal de tentatives de pré-téléchargement par piste : évite de marteler
 /// une URL morte (souvent expirée) à chaque tick (~250 ms) de la boucle d'interface.
@@ -18,50 +21,6 @@ const MAX_PREFETCH_TRIES: u32 = 3;
 /// au-delà de MAX_PREFETCH_TRIES échecs, on abandonne (la piste sera sautée à l'avance auto).
 fn retry_prefetch(tries: u32) -> bool {
     tries < MAX_PREFETCH_TRIES
-}
-
-/// Mode de répétition en fin de file / de piste.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RepeatMode {
-    Off,
-    All,
-    One,
-}
-
-impl RepeatMode {
-    pub fn cycle(self) -> Self {
-        match self {
-            Self::Off => Self::All,
-            Self::All => Self::One,
-            Self::One => Self::Off,
-        }
-    }
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Off => "répétition désactivée",
-            Self::All => "répéter toute la file",
-            Self::One => "répéter le morceau en cours",
-        }
-    }
-}
-
-/// Petit PRNG (xorshift64*) : évite d'ajouter une dépendance pour un simple shuffle.
-fn rand_below(n: usize) -> usize {
-    use std::sync::atomic::{AtomicU64, Ordering};
-    use std::time::{SystemTime, UNIX_EPOCH};
-    static SEED: AtomicU64 = AtomicU64::new(0);
-    if n == 0 {
-        return 0;
-    }
-    let mut x = SEED.load(Ordering::Relaxed);
-    if x == 0 {
-        x = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(0x9E37_79B9_7F4A_7C15) | 1;
-    }
-    x ^= x >> 12;
-    x ^= x << 25;
-    x ^= x >> 27;
-    SEED.store(x, Ordering::Relaxed);
-    ((x.wrapping_mul(0x2545_F491_4F6C_DD1D) >> 32) as usize) % n
 }
 
 /// Seuil (en secondes avant la fin) à partir duquel on enchaîne la piste suivante dans le
@@ -80,39 +39,123 @@ pub enum Poll {
 }
 
 /// Décide de l'enchaînement gapless (fonction pure, testée) :
-/// activé, piste suivante connue, et assez proche de la fin de la piste en cours.
-fn should_append_gapless(gapless: bool, has_next: bool, remaining_secs: f64) -> bool {
-    gapless && has_next && remaining_secs <= GAPLESS_AHEAD_SECS
+/// activé, piste suivante connue, assez proche de la fin de la piste en cours, et surtout pas en
+/// mode « répéter le morceau » (la piste en cours doit alors se rejouer, pas laisser place à la suivante).
+fn should_append_gapless(gapless: bool, has_next: bool, remaining_secs: f64, repeat: RepeatMode) -> bool {
+    gapless && has_next && repeat != RepeatMode::One && remaining_secs <= GAPLESS_AHEAD_SECS
 }
 
-/// Prochain index (sans boucler) : shuffle -> aléatoire (≠ courant), sinon current+1.
-fn pick_next(n: usize, current: usize, shuffle: bool) -> Option<usize> {
-    if n == 0 {
-        return None;
+/// Identité d'une piste pour le pré-téléchargement : son fichier local, sinon son adresse de flux.
+/// Deux pistes différentes n'ont jamais la même clé ; le numéro dans la file n'est PAS une identité
+/// (il change dès que la file est remplacée).
+fn track_key(t: &Track) -> String {
+    match &t.local_file {
+        Some(p) => format!("file:{}", p.display()),
+        None => format!("url:{}", t.stream_url),
     }
-    if shuffle {
-        if n == 1 {
-            return None;
+}
+
+/// Pré-téléchargement de la piste suivante. Tout est repéré par la CLÉ de la piste, jamais par son
+/// index : des octets téléchargés pour l'ancienne file ne peuvent donc pas être joués à la place d'une
+/// piste de la nouvelle (ni fausser ses compteurs d'échecs).
+#[derive(Default)]
+struct Prefetch {
+    slot: Mutex<Option<(String, Arc<[u8]>)>>,
+    fails: Mutex<HashMap<String, u32>>,
+    inflight: Mutex<HashSet<String>>,
+}
+
+impl Prefetch {
+    fn put(&self, key: String, bytes: Arc<[u8]>) {
+        if let Ok(mut g) = self.slot.lock() {
+            *g = Some((key, bytes));
         }
-        let mut i = rand_below(n - 1);
-        if i >= current {
-            i += 1; // décale pour exclure `current`
-        }
-        Some(i)
-    } else if current + 1 < n {
-        Some(current + 1)
-    } else {
-        None
     }
+    /// Prend les octets si, et seulement si, ils sont ceux de `key` (sinon le tampon reste intact).
+    fn take_for(&self, key: &str) -> Option<Arc<[u8]>> {
+        let mut g = self.slot.lock().ok()?;
+        if g.as_ref().is_some_and(|(k, _)| k == key) {
+            g.take().map(|(_, b)| b)
+        } else {
+            None
+        }
+    }
+    fn peek_for(&self, key: &str) -> Option<Arc<[u8]>> {
+        let g = self.slot.lock().ok()?;
+        g.as_ref().filter(|(k, _)| k == key).map(|(_, b)| b.clone())
+    }
+    fn has(&self, key: &str) -> bool {
+        self.slot.lock().map(|g| g.as_ref().is_some_and(|(k, _)| k == key)).unwrap_or(false)
+    }
+    fn clear_slot(&self) {
+        if let Ok(mut g) = self.slot.lock() {
+            *g = None;
+        }
+    }
+    fn tries(&self, key: &str) -> u32 {
+        self.fails.lock().ok().and_then(|m| m.get(key).copied()).unwrap_or(0)
+    }
+    fn bump(&self, key: &str) {
+        if let Ok(mut m) = self.fails.lock() {
+            *m.entry(key.to_string()).or_insert(0) += 1;
+        }
+    }
+    fn clear_fails(&self) {
+        if let Ok(mut m) = self.fails.lock() {
+            m.clear();
+        }
+    }
+    /// Réserve le téléchargement de `key` ; `false` s'il est déjà en cours (pas de doublon).
+    fn begin(&self, key: &str) -> bool {
+        self.inflight.lock().map(|mut s| s.insert(key.to_string())).unwrap_or(false)
+    }
+    fn end(&self, key: &str) {
+        if let Ok(mut s) = self.inflight.lock() {
+            s.remove(key);
+        }
+    }
+}
+
+/// Retrouve `wanted` parmi les pistes (fraîches) d'une page : par titre d'abord, puis par numéro ;
+/// une page qui ne contient qu'un morceau ne peut désigner que celui-là.
+fn pick_fresh<'a>(list: &'a [Track], wanted: &Track) -> Option<&'a Track> {
+    let norm = |s: &str| s.trim().to_lowercase();
+    list.iter()
+        .find(|x| norm(&x.title) == norm(&wanted.title))
+        .or_else(|| list.iter().find(|x| x.number == wanted.number))
+        .or_else(|| (list.len() == 1).then(|| &list[0]))
 }
 
 /// Octets d'une piste : fichier mp3 local (hors ligne) s'il existe, sinon flux téléchargé.
-fn track_bytes(t: &Track) -> Result<Arc<[u8]>> {
+///
+/// Les adresses de flux sont signées et finissent par expirer. Si le téléchargement échoue, on relit
+/// la page d'origine (une seule fois) pour obtenir une adresse fraîche. Renvoie aussi cette nouvelle
+/// adresse quand elle a dû être renouvelée, pour que l'appelant la garde.
+fn track_bytes(t: &Track, identity: Option<&str>) -> Result<(Arc<[u8]>, Option<String>)> {
     if let Some(p) = &t.local_file {
         let bytes = std::fs::read(p).with_context(|| format!("lecture de {} impossible", p.display()))?;
-        return Ok(bytes.into());
+        return Ok((bytes.into(), None));
     }
-    Ok(bandcamp::download(&t.stream_url)?.into())
+    let first = match bandcamp::download(&t.stream_url) {
+        Ok(b) => return Ok((b.into(), None)),
+        Err(e) => e,
+    };
+    // Pas de page connue, page illisible ou même adresse : on renvoie l'erreur d'origine.
+    let Some(page) = t.url.as_deref().or(t.album_url.as_deref()) else { return Err(first) };
+    let fresh = bandcamp::fetch_album_auth(page, identity)
+        .ok()
+        .and_then(|a| pick_fresh(&a.tracks, t).map(|x| x.stream_url.clone()))
+        .filter(|u| u != &t.stream_url);
+    let Some(url) = fresh else { return Err(first) };
+    let bytes = bandcamp::download(&url)?;
+    Ok((bytes.into(), Some(url)))
+}
+
+/// Sens de la navigation qui démarre une piste (pour tenir l'historique du mode aléatoire à jour).
+#[derive(Clone, Copy)]
+enum Nav {
+    Forward,
+    Back,
 }
 
 pub struct Player {
@@ -130,20 +173,16 @@ pub struct Player {
     volume: f32,
     /// Données de la piste en cours, gardées pour pouvoir se déplacer sans retélécharger.
     bytes: Option<Arc<[u8]>>,
-    /// Piste suivante pré-téléchargée (index, octets) : évite le blanc entre deux pistes.
-    prefetched: Arc<Mutex<Option<(usize, Arc<[u8]>)>>>,
-    /// Tentatives de pré-téléchargement échouées par index de piste (plafonné, voir MAX_PREFETCH_TRIES).
-    prefetch_fail: Arc<Mutex<HashMap<usize, u32>>>,
+    /// Piste suivante pré-téléchargée : évite le blanc entre deux pistes (voir `Prefetch`).
+    prefetch: Arc<Prefetch>,
     /// Titres des pistes sautées par `next_skipping_errors` (flux illisible), vidés par `drain_skipped`.
     skipped: Vec<String>,
     /// Position de départ du sink actuel (non nulle après un déplacement).
     base: Duration,
-    /// Lecture aléatoire (shuffle).
-    shuffle: bool,
-    /// Mode de répétition.
-    repeat: RepeatMode,
-    /// Prochaine piste prévue (préchargée) : mise à jour à chaque `play_index`.
-    pending_next: Option<usize>,
+    /// Ordre de lecture : suivant, précédent, lecture aléatoire, répétition (voir `Sequencer`).
+    seq: Sequencer,
+    /// Cookie de session, pour renouveler un flux expiré sur une page réservée au compte.
+    identity: Option<String>,
     /// Piste suivante déjà ajoutée au sink en cours (gapless) : (index, octets).
     /// Elle devient la piste en cours quand `sink.len()` retombe à 1.
     appended: Option<(usize, Arc<[u8]>)>,
@@ -153,13 +192,17 @@ pub struct Player {
 
 impl Player {
     pub fn new(queue: Vec<Track>) -> Result<Self> {
-        let device = cpal::default_host()
-            .default_output_device()
-            .context("aucune sortie audio disponible")?;
+        let device = cpal::default_host().default_output_device().context("aucune sortie audio disponible")?;
         let cfg = device.default_output_config().context("configuration audio illisible")?;
         let stream_rate = cfg.sample_rate().0;
         let stream_channels = cfg.channels();
         let (_stream, handle) = OutputStream::try_from_device(&device).context("ouverture de la sortie audio impossible")?;
+        let seed = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos() as u64)
+            .unwrap_or(0x9E37_79B9_7F4A_7C15);
+        let mut seq = Sequencer::new(seed);
+        seq.reset(queue.len());
         Ok(Self {
             _stream,
             handle,
@@ -171,13 +214,11 @@ impl Player {
             current: 0,
             volume: 1.0,
             bytes: None,
-            prefetched: Arc::new(Mutex::new(None)),
-            prefetch_fail: Arc::new(Mutex::new(HashMap::new())),
+            prefetch: Arc::new(Prefetch::default()),
             skipped: Vec::new(),
             base: Duration::ZERO,
-            shuffle: false,
-            repeat: RepeatMode::Off,
-            pending_next: None,
+            seq,
+            identity: None,
             appended: None,
             gapless: std::env::var_os("BCPLAYER_NOGAPLESS").is_none(),
         })
@@ -188,10 +229,14 @@ impl Player {
         self.stop();
         self.queue = queue;
         self.current = 0;
-        self.pending_next = None;
-        if let Ok(mut m) = self.prefetch_fail.lock() {
-            m.clear();
-        }
+        self.seq.reset(self.queue.len());
+        self.prefetch.clear_slot();
+        self.prefetch.clear_fails();
+    }
+
+    /// Cookie de session (ou `None` après déconnexion), utilisé pour renouveler les flux expirés.
+    pub fn set_identity(&mut self, identity: Option<String>) {
+        self.identity = identity;
     }
 
     pub fn stop(&mut self) {
@@ -228,17 +273,30 @@ impl Player {
 
     /// Joue la piste `index` de la file.
     pub fn play_index(&mut self, index: usize) -> Result<()> {
+        self.play_inner(index, Nav::Forward)
+    }
+
+    fn play_inner(&mut self, index: usize, nav: Nav) -> Result<()> {
         let track = self.queue.get(index).context("index hors file")?.clone();
-        // Octets déjà pré-téléchargés (piste suivante) : démarrage immédiat.
+        // Octets déjà pré-téléchargés pour CETTE piste : démarrage immédiat.
         // Le téléchargement a lieu AVANT d'arrêter l'ancien morceau : si l'URL a expiré,
         // la lecture en cours continue au lieu de s'interrompre en silence.
-        let bytes: Arc<[u8]> = match self.prefetched.lock().ok().and_then(|mut p| p.take()) {
-            Some((i, b)) if i == index => b,
-            _ => track_bytes(&track)?,
+        let bytes: Arc<[u8]> = match self.prefetch.take_for(&track_key(&track)) {
+            Some(b) => b,
+            None => {
+                let (b, fresh) = track_bytes(&track, self.identity.as_deref())?;
+                if let Some(url) = fresh {
+                    self.queue[index].stream_url = url; // garde l'adresse renouvelée pour la suite
+                }
+                b
+            }
         };
         self.bytes = Some(bytes);
         self.current = index;
-        self.pending_next = pick_next(self.queue.len(), index, self.shuffle);
+        match nav {
+            Nav::Forward => self.seq.play(index),
+            Nav::Back => self.seq.commit_back(index),
+        }
         let r = self.start_at(Duration::ZERO, false); // remplace (et stoppe) l'ancien sink
         self.prefetch_next();
         r
@@ -246,31 +304,30 @@ impl Player {
 
     /// Pré-télécharge la piste suivante en arrière-plan (évite le blanc entre deux pistes).
     pub fn prefetch_next(&self) {
-        let expected = self.pending_next.or_else(|| pick_next(self.queue.len(), self.current, self.shuffle));
+        // Si une piste est déjà enchaînée (gapless), la suivante à préparer est celle d'après.
+        let expected = match &self.appended {
+            Some((i, _)) => self.seq.after(*i),
+            None => self.seq.peek(),
+        };
         let Some(expected) = expected else { return };
         let Some(next) = self.queue.get(expected).cloned() else { return };
-        if let Ok(p) = self.prefetched.lock() {
-            if p.as_ref().is_some_and(|(i, _)| *i == expected) {
-                return;
-            }
+        let key = track_key(&next);
+        if self.prefetch.has(&key) {
+            return;
         }
-        let tries = self.prefetch_fail.lock().ok().and_then(|m| m.get(&expected).copied()).unwrap_or(0);
-        if !retry_prefetch(tries) {
+        if !retry_prefetch(self.prefetch.tries(&key)) {
             return; // URL morte : on arrête de réessayer en boucle
         }
-        let pf = self.prefetched.clone();
-        let fail = self.prefetch_fail.clone();
-        std::thread::spawn(move || match track_bytes(&next) {
-            Ok(bytes) => {
-                if let Ok(mut p) = pf.lock() {
-                    *p = Some((expected, bytes));
-                }
+        if !self.prefetch.begin(&key) {
+            return; // déjà en cours de téléchargement
+        }
+        let (pf, identity) = (self.prefetch.clone(), self.identity.clone());
+        std::thread::spawn(move || {
+            match track_bytes(&next, identity.as_deref()) {
+                Ok((bytes, _)) => pf.put(key.clone(), bytes),
+                Err(_) => pf.bump(&key),
             }
-            Err(_) => {
-                if let Ok(mut m) = fail.lock() {
-                    *m.entry(expected).or_insert(0) += 1;
-                }
-            }
+            pf.end(&key);
         });
     }
 
@@ -342,9 +399,7 @@ impl Player {
 
     /// Position de lecture dans la piste, en secondes.
     pub fn position(&self) -> f64 {
-        self.sink
-            .as_ref()
-            .map_or(0.0, |s| (self.base + s.get_pos()).as_secs_f64())
+        self.sink.as_ref().map_or(0.0, |s| (self.base + s.get_pos()).as_secs_f64())
     }
 
     pub fn is_paused(&self) -> bool {
@@ -352,48 +407,38 @@ impl Player {
     }
 
     pub fn shuffle(&self) -> bool {
-        self.shuffle
+        self.seq.shuffle()
     }
 
     pub fn set_shuffle(&mut self, on: bool) {
-        self.shuffle = on;
-        self.pending_next = pick_next(self.queue.len(), self.current, on);
+        self.seq.set_shuffle(on);
         self.prefetch_next();
     }
 
     pub fn toggle_shuffle(&mut self) -> bool {
-        self.set_shuffle(!self.shuffle);
-        self.shuffle
+        self.set_shuffle(!self.seq.shuffle());
+        self.seq.shuffle()
     }
 
     pub fn repeat(&self) -> RepeatMode {
-        self.repeat
+        self.seq.repeat()
     }
 
     pub fn set_repeat(&mut self, r: RepeatMode) {
-        self.repeat = r;
+        self.seq.set_repeat(r);
+        self.prefetch_next(); // le bouclage de fin de file change la « prochaine » piste
     }
 
     pub fn cycle_repeat(&mut self) -> RepeatMode {
-        self.repeat = self.repeat.cycle();
-        self.repeat
+        let r = self.seq.repeat().cycle();
+        self.set_repeat(r);
+        r
     }
 
-    /// Prochain index avec bouclage si repeat = All (shuffle : l'aléatoire boucle de lui-même).
-    fn peek_next_wrapped(&self) -> Option<usize> {
-        pick_next(self.queue.len(), self.current, self.shuffle).or_else(|| {
-            if self.repeat == RepeatMode::All && !self.queue.is_empty() && !self.shuffle {
-                Some(0)
-            } else {
-                None
-            }
-        })
-    }
-
-    /// Piste suivante (bouton « suivant ») : shuffle-aware ; boucle en fin de file si repeat = All.
-    pub fn next(&mut self) -> Result<bool> {
-        let i = self.pending_next.take().or_else(|| self.peek_next_wrapped());
-        let Some(i) = i else { return Ok(false) };
+    /// Piste suivante (bouton « suivant ») : suit l'ordre aléatoire si activé ; boucle en fin de
+    /// file si repeat = All.
+    pub fn next_track(&mut self) -> Result<bool> {
+        let Some(i) = self.seq.peek() else { return Ok(false) };
         self.play_index(i)?;
         Ok(true)
     }
@@ -401,43 +446,29 @@ impl Player {
     /// Enchaînement automatique en fin de piste, en sautant les flux illisibles :
     /// repeat One rejoue le morceau en cours, sinon on avance (avec bouclage si repeat = All).
     pub fn next_auto_skipping_errors(&mut self) -> Result<bool> {
-        if self.repeat == RepeatMode::One && !self.queue.is_empty() && self.play_index(self.current).is_ok() {
+        if self.seq.repeat() == RepeatMode::One && !self.queue.is_empty() && self.play_index(self.current).is_ok() {
             return Ok(true);
         }
         self.next_skipping_errors()
     }
 
-    /// Avance à la piste suivante en sautant celles dont le flux est illisible
-    /// (URL signée expirée…), borné à la taille de la file. `Ok(false)` = fin de file ;
-    /// les titres sautés sont ensuite lisibles via `drain_skipped`.
+    /// Avance à la piste suivante en sautant celles dont le flux est illisible (adresse expirée et
+    /// impossible à renouveler…). `Ok(false)` = fin de file ; les titres sautés sont ensuite lisibles
+    /// via `drain_skipped`. Les candidates viennent de l'ordre de lecture : une piste en échec
+    /// laisse donc la place à la suivante (et non à elle-même, ce qui bloquait la lecture).
     pub fn next_skipping_errors(&mut self) -> Result<bool> {
         self.skipped.clear();
-        let n = self.queue.len();
-        if n == 0 {
+        let candidates = self.seq.candidates();
+        if candidates.is_empty() {
             return Ok(false);
         }
-        let mut tried: Vec<usize> = Vec::new();
-        loop {
-            let i = match self.pending_next.take().or_else(|| self.peek_next_wrapped()) {
-                Some(i) if !tried.contains(&i) => i,
-                _ => break,
-            };
-            if tried.len() >= n {
-                break; // sécurité anti-boucle (shuffle)
-            }
-            tried.push(i);
+        for i in candidates {
             match self.play_index(i) {
                 Ok(()) => return Ok(true),
-                Err(e) => {
-                    self.skipped.push(format!("{} ({e:#})", self.queue[i].title));
-                }
+                Err(e) => self.skipped.push(format!("{} ({e:#})", self.queue[i].title)),
             }
         }
-        if self.skipped.is_empty() {
-            Ok(false)
-        } else {
-            Err(anyhow!("pistes illisibles : {}", self.skipped.join(" ; ")))
-        }
+        Err(anyhow!("pistes illisibles : {}", self.skipped.join(" ; ")))
     }
 
     /// Vide la liste des pistes sautées par `next_skipping_errors`.
@@ -445,14 +476,24 @@ impl Player {
         std::mem::take(&mut self.skipped)
     }
 
+    /// Piste précédente : en lecture aléatoire, celle jouée juste avant (historique).
     pub fn previous(&mut self) -> Result<()> {
-        self.play_index(self.current.saturating_sub(1))
+        match self.seq.back() {
+            Some(i) => self.play_inner(i, Nav::Back),
+            None => Ok(()),
+        }
     }
 
     pub fn toggle_pause(&mut self) -> bool {
         match &self.sink {
-            Some(s) if s.is_paused() => { s.play(); false }
-            Some(s) => { s.pause(); true }
+            Some(s) if s.is_paused() => {
+                s.play();
+                false
+            }
+            Some(s) => {
+                s.pause();
+                true
+            }
             None => false,
         }
     }
@@ -484,7 +525,7 @@ impl Player {
                 self.current = i;
                 self.bytes = Some(bytes);
                 self.base = Duration::ZERO;
-                self.pending_next = pick_next(self.queue.len(), i, self.shuffle);
+                self.seq.play(i);
                 self.prefetch_next();
                 if std::env::var_os("BCPLAYER_DEBUG").is_some() {
                     eprintln!("[gapless] transition sans blanc vers la piste {i}");
@@ -503,8 +544,8 @@ impl Player {
         }
         if !paused && self.gapless {
             let remaining = self.current_track().map(|t| t.duration_secs - self.position()).unwrap_or(0.0);
-            let expected = self.pending_next.or_else(|| self.peek_next_wrapped());
-            if should_append_gapless(true, expected.is_some(), remaining) {
+            let expected = self.seq.peek();
+            if should_append_gapless(true, expected.is_some(), remaining, self.seq.repeat()) {
                 if let Some(idx) = expected {
                     self.try_append(idx);
                 }
@@ -521,12 +562,8 @@ impl Player {
         if self.appended.is_some() {
             return;
         }
-        let bytes = self
-            .prefetched
-            .lock()
-            .ok()
-            .and_then(|p| p.as_ref().filter(|(i, _)| *i == idx).map(|(_, b)| b.clone()));
-        let Some(bytes) = bytes else { return };
+        let Some(key) = self.queue.get(idx).map(track_key) else { return };
+        let Some(bytes) = self.prefetch.peek_for(&key) else { return };
         let Ok(src) = Decoder::new(Cursor::new(bytes.clone())) else { return };
         if src.sample_rate() != self.stream_rate || src.channels() != self.stream_channels {
             return;
@@ -536,14 +573,9 @@ impl Player {
         if std::env::var_os("BCPLAYER_DEBUG").is_some() {
             eprintln!("[gapless] piste {idx} ajoutee a la suite dans le sink courant");
         }
-        if let Ok(mut p) = self.prefetched.lock() {
-            if p.as_ref().is_some_and(|(i, _)| *i == idx) {
-                *p = None;
-            }
-        }
+        self.prefetch.take_for(&key); // les octets sont désormais dans le sink
         self.appended = Some((idx, bytes));
-        self.pending_next = pick_next(self.queue.len(), idx, self.shuffle);
-        self.prefetch_next();
+        self.prefetch_next(); // prépare la piste d'après
     }
 }
 
@@ -551,41 +583,111 @@ impl Player {
 mod tests {
     use super::*;
 
-    #[test]
-    fn pick_next_sans_shuffle() {
-        assert_eq!(pick_next(0, 0, false), None);
-        assert_eq!(pick_next(3, 0, false), Some(1));
-        assert_eq!(pick_next(3, 1, false), Some(2));
-        assert_eq!(pick_next(3, 2, false), None); // fin de file
+    fn track(n: u32, title: &str, url: &str) -> Track {
+        Track {
+            number: n,
+            title: title.into(),
+            artist: "A".into(),
+            album: "B".into(),
+            duration_secs: 1.0,
+            stream_url: url.into(),
+            quality: "mp3-128".into(),
+            url: None,
+            art_url: None,
+            album_url: None,
+            local_file: None,
+        }
     }
 
-    #[test]
-    fn pick_next_shuffle_exclut_courant() {
-        for cur in 0..5 {
-            for _ in 0..20 {
-                let i = pick_next(5, cur, true).unwrap();
-                assert_ne!(i, cur);
-                assert!(i < 5);
-            }
-        }
-        assert_eq!(pick_next(1, 0, true), None); // file d'une piste : rien après
+    fn bytes(tag: u8) -> Arc<[u8]> {
+        vec![tag; 4].into()
     }
 
     #[test]
     fn prefetch_retry_plafonne() {
         assert!(retry_prefetch(0));
-        assert!(retry_prefetch(2));
-        assert!(!retry_prefetch(3));
-        assert!(!retry_prefetch(10));
+        assert!(retry_prefetch(MAX_PREFETCH_TRIES - 1));
+        assert!(!retry_prefetch(MAX_PREFETCH_TRIES));
     }
 
     #[test]
-    fn gapless_seuil() {
-        assert!(should_append_gapless(true, true, 2.9));
-        assert!(should_append_gapless(true, true, 0.0));
-        assert!(should_append_gapless(true, true, -0.5)); // piste déjà terminée côté métadonnées
-        assert!(!should_append_gapless(true, true, 3.1));
-        assert!(!should_append_gapless(true, false, 1.0)); // pas de piste suivante
-        assert!(!should_append_gapless(false, true, 1.0)); // gapless désactivé
+    fn gapless_seuil_et_repeat_one() {
+        use RepeatMode::*;
+        assert!(should_append_gapless(true, true, 2.0, Off));
+        assert!(should_append_gapless(true, true, 2.0, All));
+        assert!(!should_append_gapless(true, true, 10.0, Off)); // trop tôt
+        assert!(!should_append_gapless(true, false, 2.0, Off)); // pas de suivante
+        assert!(!should_append_gapless(false, true, 2.0, Off)); // désactivé
+                                                                // « répéter le morceau » : jamais d'enchaînement sur la piste suivante
+        assert!(!should_append_gapless(true, true, 2.0, One));
+    }
+
+    #[test]
+    fn prefetch_is_matched_by_track_identity_not_index() {
+        let p = Prefetch::default();
+        p.put(track_key(&track(2, "A2", "https://a/2")), bytes(1));
+        // Une autre file, une autre piste : même position, mais pas les mêmes octets.
+        let other = track_key(&track(2, "B2", "https://b/2"));
+        assert!(p.take_for(&other).is_none(), "ne doit jamais rendre les octets d'une autre piste");
+        assert!(p.peek_for(&other).is_none());
+        assert!(!p.has(&other));
+        // Le tampon est resté intact pour la bonne piste.
+        let mine = track_key(&track(2, "A2", "https://a/2"));
+        assert!(p.has(&mine));
+        assert_eq!(&p.peek_for(&mine).unwrap()[..], &[1, 1, 1, 1]);
+        assert_eq!(&p.take_for(&mine).unwrap()[..], &[1, 1, 1, 1]);
+        assert!(p.take_for(&mine).is_none(), "les octets ne se prennent qu'une fois");
+    }
+
+    #[test]
+    fn prefetch_clear_and_overwrite() {
+        let p = Prefetch::default();
+        p.put("k1".into(), bytes(1));
+        p.put("k2".into(), bytes(2)); // un seul tampon : le plus récent gagne
+        assert!(!p.has("k1") && p.has("k2"));
+        p.clear_slot();
+        assert!(!p.has("k2"));
+    }
+
+    #[test]
+    fn prefetch_failures_are_per_track_and_no_duplicate_downloads() {
+        let p = Prefetch::default();
+        assert_eq!(p.tries("a"), 0);
+        p.bump("a");
+        p.bump("a");
+        p.bump("b");
+        assert_eq!((p.tries("a"), p.tries("b")), (2, 1)); // compteurs indépendants par piste
+        p.clear_fails();
+        assert_eq!(p.tries("a"), 0);
+        assert!(p.begin("a"), "premier téléchargement autorisé");
+        assert!(!p.begin("a"), "pas de second téléchargement identique en parallèle");
+        assert!(p.begin("b"));
+        p.end("a");
+        assert!(p.begin("a"), "de nouveau possible une fois le premier terminé");
+    }
+
+    #[test]
+    fn track_key_distinguishes_streams_and_local_files() {
+        let a = track(1, "x", "https://a/1");
+        let mut b = track(1, "x", "https://b/1");
+        assert_ne!(track_key(&a), track_key(&b));
+        b.local_file = Some("/tmp/x.mp3".into());
+        assert!(track_key(&b).starts_with("file:"));
+        assert_ne!(track_key(&a), track_key(&b));
+    }
+
+    #[test]
+    fn pick_fresh_by_title_then_number_then_single() {
+        let page = vec![track(1, "Un", "u1"), track(2, "Deux", "u2"), track(3, "Trois", "u3")];
+        // titre identique (casse et espaces ignorés), même si le numéro a changé
+        assert_eq!(pick_fresh(&page, &track(9, "  deux ", "")).unwrap().stream_url, "u2");
+        // titre modifié : repli sur le numéro
+        assert_eq!(pick_fresh(&page, &track(3, "Trois (remaster)", "")).unwrap().stream_url, "u3");
+        // ni titre ni numéro : introuvable
+        assert!(pick_fresh(&page, &track(7, "Inconnu", "")).is_none());
+        assert!(pick_fresh(&[], &track(1, "Un", "")).is_none());
+        // page d'un seul morceau : c'est forcément lui
+        let single = vec![track(1, "Titre actuel", "fresh")];
+        assert_eq!(pick_fresh(&single, &track(5, "Ancien titre", "")).unwrap().stream_url, "fresh");
     }
 }
