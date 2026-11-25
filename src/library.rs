@@ -80,7 +80,7 @@ fn dir() -> Option<PathBuf> {
         Some(x) => PathBuf::from(x),
         None => PathBuf::from(std::env::var_os("HOME")?).join(".cache"),
     };
-    Some(base.join("bcplayer").join("library"))
+    Some(base.join("bandoxyde").join("library"))
 }
 
 fn path(kind: ListKind, fan_id: i64) -> Option<PathBuf> {
@@ -144,6 +144,8 @@ pub fn clear() {
     if let Some(d) = dir() {
         let _ = fs::remove_dir_all(d);
     }
+    crate::locations::clear(); // le cache des lieux révèle les artistes suivis
+    crate::tags::clear(); // celui des tags révèle le contenu de la collection
 }
 
 fn fetch_page(f: &dyn Fetch, kind: ListKind, fan: i64, token: Option<&str>, size: &mut u32) -> Result<Page> {
@@ -286,7 +288,7 @@ mod tests {
     }
 
     fn with_cache_dir<T>(name: &str, f: impl FnOnce() -> T) -> T {
-        let d = std::env::temp_dir().join(format!("bcplayer-test-{name}-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("bandoxyde-test-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&d);
         std::env::set_var("XDG_CACHE_HOME", &d);
         let r = f();

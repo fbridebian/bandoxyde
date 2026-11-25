@@ -10,10 +10,20 @@ pub(crate) async fn handle_event(ui: &Ui, act: &Actions, mpris: &Option<MprisPla
         }
         Event::Tracks(_) | Event::AlbumInfo { .. } => on_album(ui, ev),
         Event::ShowLogin | Event::NoAccount | Event::Account(_) => on_account(ui, act, ev),
-        Event::ListMsg { .. } | Event::SyncDone { .. } | Event::Playlists { .. } => on_lists(ui, ev),
-        Event::Error(_) | Event::Toast(_) | Event::Explorer { .. } | Event::Local(_) | Event::Cover(..) | Event::CoverFailed(_) => {
-            on_misc(ui, act, ev)
-        }
+        Event::ListMsg { .. }
+        | Event::SyncDone { .. }
+        | Event::Playlists { .. }
+        | Event::Location(..)
+        | Event::LocationsDone { .. }
+        | Event::Tags(..)
+        | Event::TagsDone { .. } => on_lists(ui, ev),
+        Event::Error(_)
+        | Event::Toast(_)
+        | Event::Explorer { .. }
+        | Event::Local(_)
+        | Event::LocalAlbums(_)
+        | Event::Cover(..)
+        | Event::CoverFailed(_) => on_misc(ui, act, ev),
     }
 }
 
@@ -97,7 +107,7 @@ async fn on_playback(ui: &Ui, mpris: &Option<MprisPlayer>, ev: Event) {
                         .artist([t.artist.clone()])
                         .album(t.album.clone())
                         .length(micros(t.duration_secs));
-                    if let Ok(id) = TrackId::try_from(format!("/io/github/bcplayer/track/{idx}")) {
+                    if let Ok(id) = TrackId::try_from(format!("/io/github/bandoxyde/track/{idx}")) {
                         md = md.trackid(id);
                     }
                     if let Some(u) = t.art_url.clone().or_else(|| album_art.borrow().clone()) {
@@ -281,6 +291,13 @@ fn on_account(ui: &Ui, act: &Actions, ev: Event) {
             let _ = tx.send(Cmd::Identity(None));
             *state.identity.borrow_mut() = None;
             *state.fan.borrow_mut() = None;
+            // Les lieux des artistes révèlent la collection : lecteur de fond arrêté, table vidée.
+            col_view.locs.stop.store(true, std::sync::atomic::Ordering::Relaxed);
+            col_view.locs.map.borrow_mut().clear();
+            col_view.locs.failed.borrow_mut().clear();
+            col_view.locs.tags_stop.store(true, std::sync::atomic::Ordering::Relaxed);
+            col_view.locs.tags.borrow_mut().clear();
+            col_view.locs.tags_failed.borrow_mut().clear();
             for lv in [&col_view, &wish_view] {
                 lv.store.remove_all();
                 lv.syncing.set(false);
@@ -319,8 +336,67 @@ fn on_account(ui: &Ui, act: &Actions, ev: Event) {
 
 /// Collection, Souhaits et playlists du compte.
 fn on_lists(ui: &Ui, ev: Event) {
-    let Ui { toasts, state, col_view, wish_view, pl_view, offline_prefetched, .. } = ui;
+    let Ui { toasts, state, col_view, wish_view, pl_view, offline_prefetched, ev_tx, .. } = ui;
     match ev {
+        Event::Location(origin, result) => {
+            let locs = &col_view.locs; // même table pour Collection et Souhaits
+            match result {
+                Ok(loc) => {
+                    let raw = loc.unwrap_or_default();
+                    let folded = library::fold(&raw);
+                    locs.map.borrow_mut().insert(origin, (raw, folded));
+                }
+                Err(_) => {
+                    locs.failed.borrow_mut().insert(origin);
+                }
+            }
+            for lv in [col_view, wish_view] {
+                if !lv.loc_query.borrow().is_empty() {
+                    lv.filter.changed(gtk::FilterChange::Different);
+                }
+                update_status(lv);
+            }
+        }
+        Event::Tags(url, result) => {
+            let locs = &col_view.locs;
+            match result {
+                Ok(t) => {
+                    locs.tags.borrow_mut().insert(url, fold_tags(&t));
+                }
+                Err(_) => {
+                    locs.tags_failed.borrow_mut().insert(url);
+                }
+            }
+            for lv in [col_view, wish_view] {
+                if !lv.tag_query.borrow().is_empty() {
+                    lv.filter.changed(gtk::FilterChange::Different);
+                }
+                update_status(lv);
+            }
+        }
+        Event::TagsDone { aborted } => {
+            col_view.locs.tags_busy.set(false);
+            if aborted {
+                toasts.add_toast(toast("Lecture des tags interrompue (erreurs réseau). Modifie le champ « Tag » pour réessayer."));
+                col_view.locs.tags_failed.borrow_mut().clear();
+            } else {
+                sync_tags(col_view, wish_view, ev_tx);
+            }
+            update_status(col_view);
+            update_status(wish_view);
+        }
+        Event::LocationsDone { aborted } => {
+            col_view.locs.busy.set(false);
+            if aborted {
+                toasts.add_toast(toast("Lecture des lieux interrompue (erreurs réseau). Modifie le champ « Lieu » pour réessayer."));
+                col_view.locs.failed.borrow_mut().clear(); // le prochain essai repart de zéro
+            } else {
+                // Un champ « Lieu » modifié pendant la lecture peut avoir laissé des artistes en attente.
+                sync_locations(col_view, wish_view, ev_tx);
+            }
+            update_status(col_view);
+            update_status(wish_view);
+        }
         Event::ListMsg { kind, msg } => {
             // Message tardif d'une session déjà fermée : on l'ignore.
             if state.identity.borrow().is_none() {
@@ -394,6 +470,9 @@ fn on_misc(ui: &Ui, act: &Actions, ev: Event) {
         }
         Event::Toast(result) => {
             downloading.set(false);
+            if result.is_ok() {
+                rebuild_local(); // un album vient peut-être d'être téléchargé : « Albums locaux » à jour
+            }
             let msg = match result {
                 Ok(m) => m,
                 Err(m) => format!("Erreur : {m}"),
@@ -438,6 +517,7 @@ fn on_misc(ui: &Ui, act: &Actions, ev: Event) {
             };
             toasts.add_toast(toast(&msg));
         }
+        Event::LocalAlbums(albums) => fill_local_albums(&ui.local_view, &albums, &ui.ev_tx, &ui.covers),
         Event::Cover(url, bytes) => covers.arrived(url, bytes),
         Event::CoverFailed(url) => covers.failed(&url),
         _ => {}

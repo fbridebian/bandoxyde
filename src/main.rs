@@ -1,7 +1,7 @@
 use anyhow::{bail, Result};
-use bcplayer::{
+use bandoxyde::{
     account::{Account, ListKind},
-    bandcamp, config, discover, infocache, library, local, offline, player, playlists, secrets,
+    bandcamp, config, discover, infocache, library, local, locations, offline, player, playlists, secrets,
 };
 use player::{Player, Poll};
 use std::io::{BufRead, IsTerminal};
@@ -38,8 +38,8 @@ fn play(url: String) -> Result<()> {
     run_player(album)
 }
 
-/// Télécharge un album en mp3 : `bcplayer download <url> [dossier]`
-/// (dossier par défaut : répertoire configuré, sinon ~/.local/share/bcplayer/music).
+/// Télécharge un album en mp3 : `bandoxyde download <url> [dossier]`
+/// (dossier par défaut : répertoire configuré, sinon ~/.local/share/bandoxyde/music).
 fn download_cmd(url: &str, dest: Option<&str>) -> Result<()> {
     let identity = secrets::load();
     println!("Chargement de {url} …");
@@ -59,13 +59,13 @@ fn download_cmd(url: &str, dest: Option<&str>) -> Result<()> {
 fn offline_cmd(max: usize) -> Result<()> {
     let identity = match secrets::load() {
         Some(i) => i,
-        None => bail!("aucun cookie enregistré : lance d'abord `bcplayer login`"),
+        None => bail!("aucun cookie enregistré : lance d'abord `bandoxyde login`"),
     };
     let acc = Account::new(&identity);
     let (fan, _) = acc.fan()?;
     println!("Pré-téléchargement hors ligne pour {} (max {max} éléments par liste) …", fan.username);
     let n = library::prefetch_offline(Some(&identity), fan.id, max)?;
-    println!("{n} élément(s) parcourus ; caches dans ~/.cache/bcplayer (albums/, covers/).");
+    println!("{n} élément(s) parcourus ; caches dans ~/.cache/bandoxyde (albums/, covers/).");
     println!("Sans connexion, les onglets Collection/Souhaits restent consultables.");
     Ok(())
 }
@@ -99,7 +99,7 @@ fn play_playlist(url: String) -> Result<()> {
 fn playlists_cmd(count: u32) -> Result<()> {
     let identity = match secrets::load() {
         Some(i) => i,
-        None => bail!("aucun cookie enregistré : lance d'abord `bcplayer login`"),
+        None => bail!("aucun cookie enregistré : lance d'abord `bandoxyde login`"),
     };
     let acc = Account::new(&identity);
     let (fan, _) = acc.fan()?;
@@ -117,7 +117,7 @@ fn playlists_cmd(count: u32) -> Result<()> {
     Ok(())
 }
 
-/// Playlists locales : `bcplayer local [list|new|add|rm|del|play] …`.
+/// Playlists locales : `bandoxyde local [list|new|add|rm|del|play] …`.
 fn local_cmd(args: &[String]) -> Result<()> {
     let identity = secrets::load();
     let Some(action) = args.first().map(String::as_str) else {
@@ -126,14 +126,14 @@ fn local_cmd(args: &[String]) -> Result<()> {
     match action {
         "list" | "ls" => local_list(),
         "new" => {
-            let Some(name) = args.get(1) else { bail!("usage : bcplayer local new <nom>") };
+            let Some(name) = args.get(1) else { bail!("usage : bandoxyde local new <nom>") };
             local::create(name)?;
             println!("Playlist locale « {name} » créée.");
             Ok(())
         }
         "add" => {
             let (Some(name), Some(url)) = (args.get(1), args.get(2)) else {
-                bail!("usage : bcplayer local add <nom> <url d'album ou de morceau>")
+                bail!("usage : bandoxyde local add <nom> <url d'album ou de morceau>")
             };
             println!("Lecture de {url} …");
             let entry = local::entry_from_url(url, identity.as_deref())?;
@@ -150,13 +150,13 @@ fn local_cmd(args: &[String]) -> Result<()> {
             Ok(())
         }
         "rename" | "mv" => {
-            let (Some(old), Some(new)) = (args.get(1), args.get(2)) else { bail!("usage : bcplayer local rename <ancien> <nouveau>") };
+            let (Some(old), Some(new)) = (args.get(1), args.get(2)) else { bail!("usage : bandoxyde local rename <ancien> <nouveau>") };
             local::rename(old, new)?;
             println!("Playlist renommée en « {new} ».");
             Ok(())
         }
         "rm" => {
-            let (Some(name), Some(sel)) = (args.get(1), args.get(2)) else { bail!("usage : bcplayer local rm <nom> <url ou n°>") };
+            let (Some(name), Some(sel)) = (args.get(1), args.get(2)) else { bail!("usage : bandoxyde local rm <nom> <url ou n°>") };
             if local::remove_entry(name, sel)? {
                 println!("Entrée retirée de « {name} ».");
             } else {
@@ -165,7 +165,7 @@ fn local_cmd(args: &[String]) -> Result<()> {
             Ok(())
         }
         "del" => {
-            let Some(name) = args.get(1) else { bail!("usage : bcplayer local del <nom>") };
+            let Some(name) = args.get(1) else { bail!("usage : bandoxyde local del <nom>") };
             if local::remove_playlist(name)? {
                 println!("Playlist « {name} » supprimée.");
             } else {
@@ -174,14 +174,14 @@ fn local_cmd(args: &[String]) -> Result<()> {
             Ok(())
         }
         "play" => {
-            let Some(name) = args.get(1) else { bail!("usage : bcplayer local play <nom>") };
+            let Some(name) = args.get(1) else { bail!("usage : bandoxyde local play <nom>") };
             let album = local::load_as_album(name, identity.as_deref())?;
             run_player(album)
         }
         "move" => {
             // Déplace une entrée : local move <nom> <url ou n°> <haut|bas>
             let (Some(name), Some(sel), Some(dir)) = (args.get(1), args.get(2), args.get(3)) else {
-                bail!("usage : bcplayer local move <nom> <url ou n°> <haut|bas>")
+                bail!("usage : bandoxyde local move <nom> <url ou n°> <haut|bas>")
             };
             let d = match dir.as_str() {
                 "haut" | "up" => local::MoveDir::Up,
@@ -196,7 +196,7 @@ fn local_cmd(args: &[String]) -> Result<()> {
         }
         "move-pl" => {
             // Déplace une playlist dans la liste : local move-pl <nom> <haut|bas>
-            let (Some(name), Some(dir)) = (args.get(1), args.get(2)) else { bail!("usage : bcplayer local move-pl <nom> <haut|bas>") };
+            let (Some(name), Some(dir)) = (args.get(1), args.get(2)) else { bail!("usage : bandoxyde local move-pl <nom> <haut|bas>") };
             let d = match dir.as_str() {
                 "haut" | "up" => local::MoveDir::Up,
                 "bas" | "down" => local::MoveDir::Down,
@@ -215,7 +215,7 @@ fn local_cmd(args: &[String]) -> Result<()> {
 fn local_list() -> Result<()> {
     let db = local::load()?;
     if db.playlists.is_empty() {
-        println!("(aucune playlist locale — `bcplayer local add <nom> <url>` pour en créer une)");
+        println!("(aucune playlist locale — `bandoxyde local add <nom> <url>` pour en créer une)");
         return Ok(());
     }
     for pl in &db.playlists {
@@ -227,7 +227,7 @@ fn local_list() -> Result<()> {
     Ok(())
 }
 
-/// Recherche globale Bandcamp : `bcplayer search <texte...> [a|t|b]`
+/// Recherche globale Bandcamp : `bandoxyde search <texte...> [a|t|b]`
 /// (a = albums, t = morceaux, b = artistes ; rien = tout).
 fn search_cmd(args: &[String]) -> Result<()> {
     let mut parts: Vec<&str> = args.iter().map(String::as_str).collect();
@@ -240,7 +240,7 @@ fn search_cmd(args: &[String]) -> Result<()> {
     }
     let query = parts.join(" ");
     if query.trim().is_empty() {
-        bail!("usage : bcplayer search <texte> [a|t|b]");
+        bail!("usage : bandoxyde search <texte> [a|t|b]");
     }
     let hits = discover::search(query.trim(), filter)?;
     if hits.is_empty() {
@@ -255,9 +255,9 @@ fn search_cmd(args: &[String]) -> Result<()> {
     Ok(())
 }
 
-/// Albums et morceaux d'un artiste : `bcplayer artist <url-artiste> [nom]` (grille #music-grid de sa page).
+/// Albums et morceaux d'un artiste : `bandoxyde artist <url-artiste> [nom]` (grille #music-grid de sa page).
 fn artist_cmd(args: &[String]) -> Result<()> {
-    let Some(url) = args.first() else { bail!("usage : bcplayer artist <url-artiste> [nom]") };
+    let Some(url) = args.first() else { bail!("usage : bandoxyde artist <url-artiste> [nom]") };
     let name = args.get(1).map(String::as_str).unwrap_or("artiste");
     let hits = discover::artist_albums(url, name)?;
     println!("{} sortie(s) de « {} » :", hits.len(), name);
@@ -267,7 +267,7 @@ fn artist_cmd(args: &[String]) -> Result<()> {
     Ok(())
 }
 
-/// Discover Bandcamp : `bcplayer discover [genre] [--sort new|rec|top] [--tag x] [--loc texte] [--days N] [--page N]`
+/// Discover Bandcamp : `bandoxyde discover [genre] [--sort new|rec|top] [--tag x] [--loc texte] [--days N] [--page N]`
 /// Les filtres --loc et --days sont appliqués côté client (location_text / date de sortie).
 fn discover_cmd(args: &[String]) -> Result<()> {
     let mut p = discover::DiscoverParams::default();
@@ -457,28 +457,29 @@ fn list_queue(p: &Player, query: &str) {
 }
 
 const USAGE: &str = "usage :
-  bcplayer <url d'album ou de morceau>   lire un album
-  bcplayer login [--force]               enregistrer le cookie « identity » copié du navigateur (trousseau)
-  bcplayer account [--debug] [--count N] afficher le compte, la collection et les souhaits
-  bcplayer playlists [--count N]          lister les playlists (privées + publiques) du compte connecté
-  bcplayer playlist <url>                 lire une playlist
-  bcplayer local                          lister les playlists locales
-  bcplayer local new <nom>                créer une playlist locale
-  bcplayer local add <nom> <url>          ajouter un morceau (/track/…) ou un album (/album/…) — playlist créée si absente
-  bcplayer local rm <nom> <url|n°>       retirer une entrée d'une playlist locale
-  bcplayer local del <nom>                supprimer une playlist locale
-  bcplayer local play <nom>               lire une playlist locale
-  bcplayer local rename <old> <new>       renommer une playlist locale
-  bcplayer local move <nom> <url|n°> <haut|bas>   déplacer une entrée dans la playlist
-  bcplayer local move-pl <nom> <haut|bas>         déplacer une playlist dans la liste
-  bcplayer download <url> [dossier]       télécharger un album en mp3 (dossier par défaut : ~/.local/share/bcplayer/music)
-  bcplayer download-dir [dossier]         voir / définir le dossier de téléchargement mp3 par défaut
-  bcplayer offline [--max N]              pré-télécharger pochettes + infos de la collection (hors ligne)
-  bcplayer search <texte> [a|t|b]         recherche globale Bandcamp (albums/morceaux/artistes)
-  bcplayer artist <url-artiste> [nom]     albums et morceaux d'un artiste (sa page Bandcamp)
-  bcplayer discover [genre] [--sort new|rec|top] [--tag x] [--loc texte] [--days N] [--page N]
-  bcplayer logout                        supprimer le cookie enregistré
-  bcplayer info <url>                    infos détectées sur une page (diagnostic)";
+  bandoxyde <url d'album ou de morceau>   lire un album
+  bandoxyde login [--force]               enregistrer le cookie « identity » copié du navigateur (trousseau)
+  bandoxyde account [--debug] [--count N] afficher le compte, la collection et les souhaits
+  bandoxyde playlists [--count N]          lister les playlists (privées + publiques) du compte connecté
+  bandoxyde playlist <url>                 lire une playlist
+  bandoxyde local                          lister les playlists locales
+  bandoxyde local new <nom>                créer une playlist locale
+  bandoxyde local add <nom> <url>          ajouter un morceau (/track/…) ou un album (/album/…) — playlist créée si absente
+  bandoxyde local rm <nom> <url|n°>       retirer une entrée d'une playlist locale
+  bandoxyde local del <nom>                supprimer une playlist locale
+  bandoxyde local play <nom>               lire une playlist locale
+  bandoxyde local rename <old> <new>       renommer une playlist locale
+  bandoxyde local move <nom> <url|n°> <haut|bas>   déplacer une entrée dans la playlist
+  bandoxyde local move-pl <nom> <haut|bas>         déplacer une playlist dans la liste
+  bandoxyde download <url> [dossier]       télécharger un album en mp3 (dossier par défaut : ~/.local/share/bandoxyde/music)
+  bandoxyde download-dir [dossier]         voir / définir le dossier de téléchargement mp3 par défaut
+  bandoxyde offline [--max N]              pré-télécharger pochettes + infos de la collection (hors ligne)
+  bandoxyde search <texte> [a|t|b]         recherche globale Bandcamp (albums/morceaux/artistes)
+  bandoxyde artist <url-artiste> [nom]     albums et morceaux d'un artiste (sa page Bandcamp)
+  bandoxyde discover [genre] [--sort new|rec|top] [--tag x] [--loc texte] [--days N] [--page N]
+  bandoxyde logout                        supprimer le cookie enregistré
+  bandoxyde info <url>                    infos détectées sur une page (diagnostic)
+  bandoxyde location <url>                lieu lu sur la page de l'artiste + extraits du balisage (diagnostic du filtre « Lieu »)";
 
 fn read_secret(prompt: &str) -> Result<String> {
     if std::io::stdin().is_terminal() {
@@ -524,7 +525,7 @@ fn login(force: bool) -> Result<()> {
 fn account(debug: bool, count: u32) -> Result<()> {
     let identity = match secrets::load() {
         Some(i) => i,
-        None => bail!("aucun cookie enregistré : lance d'abord `bcplayer login`"),
+        None => bail!("aucun cookie enregistré : lance d'abord `bandoxyde login`"),
     };
     let acc = Account::new(&identity);
     let (fan, raw) = acc.fan()?;
@@ -550,6 +551,22 @@ fn account(debug: bool, count: u32) -> Result<()> {
     Ok(())
 }
 
+/// Diagnostic du filtre par lieu : lieu retenu pour la page de l'artiste + extraits bruts du balisage.
+fn location_cmd(url: &str) -> Result<()> {
+    let Some(origin) = locations::artist_key(url) else { bail!("adresse invalide : {url}") };
+    let html = bandcamp::fetch_page(&origin, None)?;
+    println!("Page lue    : {origin}");
+    println!("Lieu retenu : {}", locations::parse_location(&html).unwrap_or_else(|| "(aucun)".into()));
+    for needle in ["band-name-location", "class=\"location"] {
+        for (n, (i, _)) in html.match_indices(needle).take(3).enumerate() {
+            let start = html[..i].char_indices().rev().nth(80).map_or(0, |(b, _)| b);
+            let end = html[i..].char_indices().nth(300).map_or(html.len(), |(b, _)| i + b);
+            println!("\n[{needle} #{}] …{}…", n + 1, html[start..end].replace('\n', " "));
+        }
+    }
+    Ok(())
+}
+
 fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
@@ -558,7 +575,7 @@ fn main() -> Result<()> {
             Ok(())
         }
         Some("info") => {
-            let Some(url) = args.get(1) else { bail!("usage : bcplayer info <url>") };
+            let Some(url) = args.get(1) else { bail!("usage : bandoxyde info <url>") };
             let identity = secrets::load();
             let (album, keys) = bandcamp::inspect(url, identity.as_deref())?;
             let i = &album.info;
@@ -576,6 +593,10 @@ fn main() -> Result<()> {
             println!("\nChamps détectés dans la page :\n{keys}");
             Ok(())
         }
+        Some("location") => {
+            let Some(url) = args.get(1) else { bail!("usage : bandoxyde location <url-artiste-ou-album>") };
+            location_cmd(url)
+        }
         Some("login") => login(args.iter().any(|a| a == "--force")),
         Some("logout") => {
             secrets::delete();
@@ -592,12 +613,12 @@ fn main() -> Result<()> {
             playlists_cmd(count)
         }
         Some("playlist") => {
-            let Some(url) = args.get(1) else { bail!("usage : bcplayer playlist <url>") };
+            let Some(url) = args.get(1) else { bail!("usage : bandoxyde playlist <url>") };
             play_playlist(url.to_string())
         }
         Some("local") => local_cmd(&args[1..]),
         Some("download") => {
-            let Some(url) = args.get(1) else { bail!("usage : bcplayer download <url> [dossier]") };
+            let Some(url) = args.get(1) else { bail!("usage : bandoxyde download <url> [dossier]") };
             download_cmd(url, args.get(2).map(String::as_str))
         }
         Some("download-dir") => {

@@ -2,7 +2,10 @@
 
 use crate::prelude::*;
 
-pub(crate) const APP_ID: &str = "io.github.bcplayer";
+/// Identifiant technique (D-Bus, MPRIS, nom du .desktop) : ne change pas avec le nom affiché.
+pub(crate) const APP_ID: &str = "io.github.bandoxyde";
+/// Nom officiel de l'application, affiché à l'utilisateur (fenêtre, MPRIS, lanceur).
+pub(crate) const APP_NAME: &str = "Bandoxyde";
 
 pub(crate) fn fmt_duration(secs: f64) -> String {
     let s = secs.max(0.0) as u64;

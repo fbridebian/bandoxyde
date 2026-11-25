@@ -1,0 +1,78 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 1000" width="512" height="512">
+  <!-- Décommente la ligne ci-dessous si tu veux le fond sombre d'origine -->
+  <!-- <rect width="1000" height="1000" fill="#171717" /> -->
+
+  <!-- Casque : Arceau principal (Turquoise clair) -->
+  <path d="M 164 445 A 340 275 0 0 1 836 445 L 806 445 A 310 245 0 0 0 194 445 Z" fill="#3DBBE0" />
+  
+  <!-- Casque : Intérieur de l'arceau (Turquoise foncé) -->
+  <path d="M 250 325 A 315 245 0 0 1 750 325 L 725 348 A 285 215 0 0 0 275 348 Z" fill="#1A5C70" />
+
+  <!-- Pattes du crabe (Orange moyen) -->
+  <g fill="#FF7B1C">
+    <!-- Patte extérieure gauche -->
+    <path d="M 206 742 A 150 140 0 0 1 325 602 L 352 642 A 95 95 0 0 0 261 742 Z" />
+    <!-- Patte intérieure gauche -->
+    <path d="M 302 742 A 110 105 0 0 1 380 645 L 408 682 A 55 55 0 0 0 356 742 Z" />
+    <!-- Patte extérieure droite -->
+    <path d="M 794 742 A 150 140 0 0 0 675 602 L 648 642 A 95 95 0 0 1 739 742 Z" />
+    <!-- Patte intérieure droite -->
+    <path d="M 698 742 A 110 105 0 0 0 620 645 L 592 682 A 55 55 0 0 1 644 742 Z" />
+  </g>
+
+  <!-- Corps du crabe (Orange vif) -->
+  <path d="M 244 468 L 756 468 A 256 250 0 0 1 244 468 Z" fill="#FF5100" />
+  <!-- Petits raccords supérieurs du corps -->
+  <polygon points="244,446 276,451 285,468 244,468" fill="#FF6B1A" />
+  <polygon points="756,446 724,451 715,468 756,468" fill="#FF6B1A" />
+
+  <!-- Yeux (Orange pastel & pupilles sombres) -->
+  <g>
+    <!-- Œil gauche -->
+    <circle cx="410" cy="418" r="34" fill="#FF9254" />
+    <circle cx="410" cy="418" r="11" fill="#171717" />
+    <!-- Œil droit -->
+    <circle cx="590" cy="418" r="34" fill="#FF9254" />
+    <circle cx="590" cy="418" r="11" fill="#171717" />
+  </g>
+
+  <!-- Pince gauche -->
+  <g>
+    <!-- Pointe arrière claire -->
+    <path d="M 193 356 Q 192 346 198 338 L 234 284 Q 238 279 244 283 L 291 319 Z" fill="#FFD1B3" />
+    <!-- Partie supérieure centrale -->
+    <path d="M 193 356 L 352 296 Q 361 294 360 303 L 323 405 Z" fill="#FF9254" />
+    <!-- Base inférieure orange vif -->
+    <path d="M 193 356 L 323 405 A 70 70 0 0 1 193 356 Z" fill="#FF5100" />
+  </g>
+
+  <!-- Pince droite -->
+  <g>
+    <!-- Pointe arrière claire -->
+    <path d="M 807 356 Q 808 346 802 338 L 766 284 Q 762 279 756 283 L 709 319 Z" fill="#FFD1B3" />
+    <!-- Partie supérieure centrale -->
+    <path d="M 807 356 L 648 296 Q 639 294 640 303 L 677 405 Z" fill="#FF9254" />
+    <!-- Base inférieure orange vif -->
+    <path d="M 807 356 L 677 405 A 70 70 0 0 0 807 356 Z" fill="#FF5100" />
+  </g>
+
+  <!-- Écouteur gauche -->
+  <g>
+    <!-- Coque extérieure (Turquoise clair) -->
+    <path d="M 168 428 A 56 76 0 0 0 168 580 Z" fill="#3DBBE0" />
+    <!-- Coussinet intérieur (Turquoise foncé) -->
+    <path d="M 212 432 A 34 72 0 0 1 212 576 Z" fill="#1A5C70" />
+    <!-- Bande centrale (Blanc cassé) -->
+    <rect x="164" y="424" width="49" height="162" rx="14" fill="#F9F4E8" />
+  </g>
+
+  <!-- Écouteur droit -->
+  <g>
+    <!-- Coque extérieure (Turquoise clair) -->
+    <path d="M 832 428 A 56 76 0 0 1 832 580 Z" fill="#3DBBE0" />
+    <!-- Coussinet intérieur (Turquoise foncé) -->
+    <path d="M 788 432 A 34 72 0 0 0 788 576 Z" fill="#1A5C70" />
+    <!-- Bande centrale (Blanc cassé) -->
+    <rect x="787" y="424" width="49" height="162" rx="14" fill="#F9F4E8" />
+  </g>
+</svg>

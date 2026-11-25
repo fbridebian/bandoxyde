@@ -1,0 +1,311 @@
+//! Onglet Local : playlists locales (fichier JSON), création, renommage, réorganisation,
+//! et albums téléchargés par l'appli (navigation + lecture hors ligne).
+
+use crate::prelude::*;
+
+/// Onglet « Local » : playlists locales (disponibles sans connexion Bandcamp).
+pub(crate) struct LocalView {
+    pub(crate) page: gtk::ScrolledWindow,
+    pub(crate) list_box: gtk::ListBox,
+    pub(crate) status: gtk::Label,
+    pub(crate) new_entry: gtk::Entry,
+    pub(crate) create_btn: gtk::Button,
+    /// Section « Albums locaux » : albums téléchargés (le champ de filtre est câblé dans `build_local_page`).
+    pub(crate) albums_box: gtk::ListBox,
+    pub(crate) albums_status: gtk::Label,
+    pub(crate) albums_search: gtk::SearchEntry,
+    /// Lignes d'artistes et d'albums construites, pour le filtre.
+    groups: Rc<RefCell<Vec<AlbumGroup>>>,
+}
+
+/// Un artiste de « Albums locaux » : ligne dépliable + ses albums (texte de filtre déjà passé par `fold`).
+struct AlbumGroup {
+    row: adw::ExpanderRow,
+    artist: String,
+    albums: Vec<(adw::ActionRow, String, usize)>,
+}
+
+pub(crate) fn build_local_page() -> LocalView {
+    let new_entry = gtk::Entry::builder().placeholder_text("Nom de la nouvelle playlist…").hexpand(true).build();
+    let create_btn = gtk::Button::with_label("Créer");
+    create_btn.add_css_class("suggested-action");
+    let top = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    top.append(&new_entry);
+    top.append(&create_btn);
+    let status = gtk::Label::builder().xalign(0.0).build();
+    status.add_css_class("dim-label");
+    status.add_css_class("caption");
+    let list_box = gtk::ListBox::new();
+    list_box.add_css_class("boxed-list");
+    list_box.set_selection_mode(gtk::SelectionMode::None);
+    let placeholder = gtk::Label::new(Some("Aucune playlist locale.\nCharge un album ou un morceau, puis « + » pour l\'ajouter ici."));
+    placeholder.add_css_class("dim-label");
+    placeholder.set_wrap(true);
+    placeholder.set_margin_top(48);
+    placeholder.set_margin_bottom(48);
+    list_box.set_placeholder(Some(&placeholder));
+    let heading = |text: &str| {
+        let l = gtk::Label::builder().label(text).xalign(0.0).build();
+        l.add_css_class("title-4");
+        l
+    };
+    // --- Albums locaux (téléchargés via l'appli)
+    let albums_status = gtk::Label::builder().xalign(0.0).build();
+    albums_status.add_css_class("dim-label");
+    albums_status.add_css_class("caption");
+    let albums_search = gtk::SearchEntry::builder().placeholder_text("Filtrer les albums (titre, artiste)…").hexpand(true).build();
+    let albums_box = gtk::ListBox::new();
+    albums_box.add_css_class("boxed-list");
+    albums_box.set_selection_mode(gtk::SelectionMode::None);
+    let albums_placeholder =
+        gtk::Label::new(Some("Aucun album téléchargé.\nUtilise le bouton de téléchargement mp3 de l\'en-tête du lecteur."));
+    albums_placeholder.add_css_class("dim-label");
+    albums_placeholder.set_wrap(true);
+    albums_placeholder.set_margin_top(32);
+    albums_placeholder.set_margin_bottom(32);
+    albums_box.set_placeholder(Some(&albums_placeholder));
+    let groups: Rc<RefCell<Vec<AlbumGroup>>> = Rc::new(RefCell::new(vec![]));
+    albums_search.connect_search_changed({
+        let (search, groups, status) = (albums_search.clone(), groups.clone(), albums_status.clone());
+        move |_| apply_album_filter(&search, &groups, &status)
+    });
+
+    let col = gtk::Box::new(gtk::Orientation::Vertical, 8);
+    col.append(&heading("Playlists locales"));
+    col.append(&top);
+    col.append(&status);
+    col.append(&list_box);
+    let albums_heading = heading("Albums locaux");
+    albums_heading.set_margin_top(18);
+    col.append(&albums_heading);
+    col.append(&albums_search);
+    col.append(&albums_status);
+    col.append(&albums_box);
+    let clamp =
+        adw::Clamp::builder().maximum_size(720).margin_top(12).margin_bottom(12).margin_start(12).margin_end(12).child(&col).build();
+    let page = gtk::ScrolledWindow::builder().vexpand(true).child(&clamp).build();
+    LocalView { page, list_box, status, new_entry, create_btn, albums_box, albums_status, albums_search, groups }
+}
+
+/// Filtre « Albums locaux » : un artiste reste affiché si son nom ou l'un de ses albums contient tous les mots
+/// de la requête ; si c'est son nom, tous ses albums restent affichés. Un filtre actif déplie les artistes retenus.
+fn apply_album_filter(search: &gtk::SearchEntry, groups: &RefCell<Vec<AlbumGroup>>, status: &gtk::Label) {
+    let q = library::fold(search.text().trim());
+    let words: Vec<&str> = q.split_whitespace().collect();
+    let all_in = |hay: &str| words.iter().all(|w| hay.contains(w));
+    let (mut shown, mut total, mut tracks) = (0, 0, 0);
+    for g in groups.borrow().iter() {
+        let artist_hit = all_in(&g.artist);
+        let mut any = false;
+        for (row, hay, n) in &g.albums {
+            let hit = artist_hit || all_in(hay);
+            row.set_visible(hit);
+            total += 1;
+            tracks += n;
+            if hit {
+                shown += 1;
+                any = true;
+            }
+        }
+        g.row.set_visible(any);
+        if !words.is_empty() && any {
+            g.row.set_expanded(true);
+        }
+    }
+    let n_artists = groups.borrow().len();
+    status.set_label(&if words.is_empty() {
+        format!("{n_artists} artiste(s) · {total} album(s) · {tracks} piste(s) téléchargé(s)")
+    } else {
+        format!("{shown} album(s) sur {total}")
+    });
+}
+
+/// Charge des albums depuis le disque, en arrière-plan, et les envoie au lecteur (un seul album, ou
+/// tous ceux d'un artiste réunis en une file sous le nom de l'artiste).
+fn play_dirs(ev_tx: &async_channel::Sender<Event>, name: String, dirs: Vec<std::path::PathBuf>) {
+    let ev_tx = ev_tx.clone();
+    thread::spawn(move || {
+        let mut albums = vec![];
+        let mut last_err = None;
+        for d in &dirs {
+            match offline::album_from_dir(d) {
+                Ok(a) => albums.push(a),
+                Err(e) => last_err = Some(format!("{e:#}")),
+            }
+        }
+        let ev = if dirs.len() == 1 && albums.len() == 1 {
+            Event::Tracks(Ok(albums.remove(0)))
+        } else {
+            match offline::combine_albums(&name, albums) {
+                Some(a) => Event::Tracks(Ok(a)),
+                None => Event::Error(last_err.unwrap_or_else(|| "aucun album lisible".into())),
+            }
+        };
+        let _ = ev_tx.send_blocking(ev);
+    });
+}
+
+/// Remplit « Albums locaux » : une ligne dépliable par artiste (▶ = lire tous ses albums), ses albums dessous
+/// (un clic charge l'album depuis le disque et le lit). La pochette de l'artiste est celle de son premier album ;
+/// celles des albums ne sont chargées qu'au premier dépliage de l'artiste (mémoire et disque ménagés).
+pub(crate) fn fill_local_albums(
+    lv: &LocalView,
+    albums: &[offline::LocalAlbum],
+    ev_tx: &async_channel::Sender<Event>,
+    covers: &Rc<CoverCache>,
+) {
+    while let Some(child) = lv.albums_box.first_child() {
+        lv.albums_box.remove(&child);
+    }
+    // Rangés par artiste (liste déjà triée) ; ouverts par l'utilisateur : on garde l'état des lignes déjà dépliées.
+    let open: HashSet<String> = lv.groups.borrow().iter().filter(|g| g.row.is_expanded()).map(|g| g.artist.clone()).collect();
+    let mut groups: Vec<AlbumGroup> = vec![];
+    let mut start = 0;
+    while start < albums.len() {
+        let key = library::fold(&albums[start].artist);
+        let end = albums[start..].iter().position(|a| library::fold(&a.artist) != key).map_or(albums.len(), |p| start + p);
+        let items = &albums[start..end];
+        start = end;
+        let artist_name = items[0].artist.clone();
+        let n_tracks: usize = items.iter().map(|a| a.tracks).sum();
+        let row = adw::ExpanderRow::builder()
+            .title(glib::markup_escape_text(&artist_name))
+            .subtitle(format!("{} album(s) · {} piste(s)", items.len(), n_tracks))
+            .build();
+        let artist_img = gtk::Image::from_icon_name(PLACEHOLDER_ICON);
+        artist_img.set_pixel_size(48);
+        covers.show(&artist_img, items.iter().find_map(|a| a.cover_url.as_deref()));
+        row.add_prefix(&artist_img);
+        let play_all = gtk::Button::from_icon_name("media-playback-start-symbolic");
+        play_all.add_css_class("flat");
+        play_all.set_valign(gtk::Align::Center);
+        play_all.set_tooltip_text(Some("Lire tous les albums téléchargés de cet artiste"));
+        play_all.connect_clicked({
+            let (ev_tx, name) = (ev_tx.clone(), artist_name.clone());
+            let dirs: Vec<_> = items.iter().map(|a| a.dir.clone()).collect();
+            move |_| play_dirs(&ev_tx, name.clone(), dirs.clone())
+        });
+        row.add_suffix(&play_all);
+        let mut rows = vec![];
+        let mut pending: Vec<(gtk::Image, String)> = vec![];
+        for a in items {
+            let arow = adw::ActionRow::builder()
+                .title(glib::markup_escape_text(&a.title))
+                .subtitle(format!("{} piste(s)", a.tracks))
+                .activatable(true)
+                .build();
+            arow.set_tooltip_text(Some(&a.dir.display().to_string()));
+            let img = gtk::Image::from_icon_name(PLACEHOLDER_ICON);
+            img.set_pixel_size(40);
+            if let Some(u) = &a.cover_url {
+                pending.push((img.clone(), u.clone()));
+            }
+            arow.add_prefix(&img);
+            arow.add_suffix(&gtk::Image::from_icon_name("media-playback-start-symbolic"));
+            arow.connect_activated({
+                let (ev_tx, name, dir) = (ev_tx.clone(), a.title.clone(), a.dir.clone());
+                move |_| play_dirs(&ev_tx, name.clone(), vec![dir.clone()])
+            });
+            row.add_row(&arow);
+            rows.push((arow, library::fold(&format!("{} {}", a.title, a.artist)), a.tracks));
+        }
+        // Pochettes des albums : chargées au premier dépliage seulement.
+        row.connect_expanded_notify({
+            let (covers, pending) = (covers.clone(), RefCell::new(pending));
+            move |r| {
+                if r.is_expanded() {
+                    for (img, url) in pending.take() {
+                        covers.show(&img, Some(&url));
+                    }
+                }
+            }
+        });
+        let folded_artist = library::fold(&artist_name);
+        row.set_expanded(open.contains(&folded_artist));
+        lv.albums_box.append(&row);
+        groups.push(AlbumGroup { row, artist: folded_artist, albums: rows });
+    }
+    *lv.groups.borrow_mut() = groups;
+    apply_album_filter(&lv.albums_search, &lv.groups, &lv.albums_status);
+}
+
+/// Popover « ajouter à une playlist locale » : choisir une playlist existante ou en
+/// créer une (champ), puis ajout en arrière-plan (la page est relue pour l\'aperçu).
+pub(crate) fn add_local_popover(parent: &gtk::Button, url: String, ev_tx: async_channel::Sender<Event>, state: Rc<State>) -> gtk::Popover {
+    let pop = gtk::Popover::new();
+    pop.set_parent(parent);
+    pop.set_autohide(true);
+
+    let title = gtk::Label::builder().xalign(0.0).build();
+    title.add_css_class("heading");
+    title.set_label("Ajouter à une playlist locale");
+    let url_lbl = gtk::Label::builder().xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::Middle).build();
+    url_lbl.add_css_class("dim-label");
+    url_lbl.add_css_class("caption");
+    url_lbl.set_label(&url);
+    url_lbl.set_tooltip_text(Some(&url));
+
+    let names: Vec<String> = local::load().map(|db| db.playlists.iter().map(|p| p.name.clone()).collect()).unwrap_or_default();
+    let strs: Vec<&str> = names.iter().map(String::as_str).collect();
+    let model = gtk::StringList::new(&strs);
+    let combo = adw::ComboRow::builder().title("Playlist existante").model(&model).build();
+    if !names.is_empty() {
+        combo.set_selected(0);
+    }
+    let new_entry = gtk::Entry::builder().placeholder_text("…ou nouveau nom").width_request(170).build();
+    let new_row = adw::ActionRow::builder().title("Nouvelle playlist").build();
+    new_row.add_suffix(&new_entry);
+    let rows = gtk::ListBox::new();
+    rows.add_css_class("boxed-list");
+    rows.set_selection_mode(gtk::SelectionMode::None);
+    rows.append(&combo);
+    rows.append(&new_row);
+
+    let add_btn = gtk::Button::with_label("Ajouter");
+    add_btn.add_css_class("suggested-action");
+    add_btn.add_css_class("pill");
+    let btn_row = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    btn_row.set_halign(gtk::Align::End);
+    btn_row.append(&add_btn);
+
+    let content = gtk::Box::new(gtk::Orientation::Vertical, 10);
+    content.set_margin_top(12);
+    content.set_margin_bottom(12);
+    content.set_margin_start(12);
+    content.set_margin_end(12);
+    content.append(&title);
+    content.append(&url_lbl);
+    content.append(&rows);
+    content.append(&btn_row);
+    pop.set_child(Some(&content));
+
+    add_btn.connect_clicked({
+        let (pop, new_entry, combo, names, ev_tx, state, url) = (pop.clone(), new_entry, combo, names, ev_tx, state, url);
+        move |_| {
+            pop.popdown();
+            let typed = new_entry.text().trim().to_string();
+            let name = if !typed.is_empty() {
+                typed
+            } else {
+                let sel = combo.selected();
+                if sel == gtk::INVALID_LIST_POSITION || (sel as usize) >= names.len() {
+                    let _ = ev_tx.try_send(Event::Local(Err("Choisis une playlist ou un nouveau nom.".to_string())));
+                    return;
+                }
+                names[sel as usize].clone()
+            };
+            let identity = state.identity.borrow().clone();
+            let ev_tx2 = ev_tx.clone();
+            let url2 = url.clone();
+            thread::spawn(move || {
+                let r = (|| -> anyhow::Result<String> {
+                    let e = local::entry_from_url(&url2, identity.as_deref())?;
+                    let added = local::add_entry(&name, e, true)?;
+                    Ok(if added { format!("Ajouté à « {name} »") } else { format!("Déjà présent dans « {name} »") })
+                })();
+                let _ = ev_tx2.send_blocking(Event::Local(r.map_err(|e| format!("{e:#}"))));
+            });
+        }
+    });
+    pop
+}

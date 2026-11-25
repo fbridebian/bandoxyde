@@ -1,8 +1,8 @@
 [Desktop Entry]
 Type=Application
-Name=Bandcamp Player
+Name=Bandoxyde
 Comment=Lecteur Bandcamp léger et natif
-Exec=bcplayer-gtk
-Icon=multimedia-audio-player
+Exec=bandoxyde-gtk
+Icon=io.github.bandoxyde
 Categories=AudioVideo;Audio;Player;GTK;
-StartupWMClass=io.github.bcplayer
+StartupWMClass=io.github.bandoxyde

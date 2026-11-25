@@ -76,6 +76,13 @@ impl Actions {
             let (lv, covers, ev_tx, play_local, window) =
                 (local_view.clone(), covers.clone(), ev_tx.clone(), play_local.clone(), window.clone());
             Rc::new(move || {
+                // Albums téléchargés : lecture de l'index dans un thread (disque), résultat par événement.
+                {
+                    let ev_tx = ev_tx.clone();
+                    thread::spawn(move || {
+                        let _ = ev_tx.send_blocking(Event::LocalAlbums(offline::list_albums(&offline::offline_roots())));
+                    });
+                }
                 while let Some(child) = lv.list_box.first_child() {
                     lv.list_box.remove(&child);
                 }
@@ -88,12 +95,12 @@ impl Actions {
                 };
                 let total: usize = db.playlists.iter().map(|p| p.entries.len()).sum();
                 lv.status.set_label(&format!(
-                    "{} playlist(s) · {} entrée(s) — ~/.config/bcplayer/local_playlists.json",
+                    "{} playlist(s) · {} entrée(s) — ~/.config/bandoxyde/local_playlists.json",
                     db.playlists.len(),
                     total
                 ));
                 for pl in &db.playlists {
-                    let row = adw::ExpanderRow::builder().title(&pl.name).subtitle(&format!("{} entrée(s)", pl.entries.len())).build();
+                    let row = adw::ExpanderRow::builder().title(&pl.name).subtitle(format!("{} entrée(s)", pl.entries.len())).build();
                     let play_btn = gtk::Button::from_icon_name("media-playback-start-symbolic");
                     play_btn.add_css_class("flat");
                     play_btn.set_tooltip_text(Some("Lire cette playlist"));
@@ -177,8 +184,7 @@ impl Actions {
                     });
                     row.add_suffix(&pl_down);
                     for e in &pl.entries {
-                        let erow =
-                            adw::ActionRow::builder().title(&e.title).subtitle(&format!("{} · {}", e.artist, e.kind.label())).build();
+                        let erow = adw::ActionRow::builder().title(&e.title).subtitle(format!("{} · {}", e.artist, e.kind.label())).build();
                         erow.set_tooltip_text(Some(&e.url));
                         let img = gtk::Image::from_icon_name(PLACEHOLDER_ICON);
                         img.set_pixel_size(32);

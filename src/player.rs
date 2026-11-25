@@ -126,7 +126,8 @@ fn pick_fresh<'a>(list: &'a [Track], wanted: &Track) -> Option<&'a Track> {
         .or_else(|| (list.len() == 1).then(|| &list[0]))
 }
 
-/// Octets d'une piste : fichier mp3 local (hors ligne) s'il existe, sinon flux téléchargé.
+/// Octets d'une piste : fichier mp3 local (`local_file`, ou album téléchargé retrouvé par l'index hors ligne)
+/// s'il existe, sinon flux téléchargé.
 ///
 /// Les adresses de flux sont signées et finissent par expirer. Si le téléchargement échoue, on relit
 /// la page d'origine (une seule fois) pour obtenir une adresse fraîche. Renvoie aussi cette nouvelle
@@ -134,6 +135,11 @@ fn pick_fresh<'a>(list: &'a [Track], wanted: &Track) -> Option<&'a Track> {
 fn track_bytes(t: &Track, identity: Option<&str>) -> Result<(Arc<[u8]>, Option<String>)> {
     if let Some(p) = &t.local_file {
         let bytes = std::fs::read(p).with_context(|| format!("lecture de {} impossible", p.display()))?;
+        return Ok((bytes.into(), None));
+    }
+    // Album téléchargé et retrouvé sur disque (file chargée depuis le réseau, donc sans `local_file`) :
+    // on lit toujours le fichier local, jamais le réseau.
+    if let Some(bytes) = crate::offline::find_local_track(t, &crate::offline::offline_roots()).and_then(|p| std::fs::read(p).ok()) {
         return Ok((bytes.into(), None));
     }
     let first = match bandcamp::download(&t.stream_url) {
@@ -186,7 +192,7 @@ pub struct Player {
     /// Piste suivante déjà ajoutée au sink en cours (gapless) : (index, octets).
     /// Elle devient la piste en cours quand `sink.len()` retombe à 1.
     appended: Option<(usize, Arc<[u8]>)>,
-    /// Enchaînement gapless activé (désactivable avec BCPLAYER_NOGAPLESS).
+    /// Enchaînement gapless activé (désactivable avec BANDOXYDE_NOGAPLESS).
     gapless: bool,
 }
 
@@ -220,7 +226,7 @@ impl Player {
             seq,
             identity: None,
             appended: None,
-            gapless: std::env::var_os("BCPLAYER_NOGAPLESS").is_none(),
+            gapless: std::env::var_os("BANDOXYDE_NOGAPLESS").is_none(),
         })
     }
 
@@ -344,7 +350,7 @@ impl Player {
             self.stop();
             self.reopen_at_rate(rate);
         }
-        if std::env::var_os("BCPLAYER_DEBUG").is_some() {
+        if std::env::var_os("BANDOXYDE_DEBUG").is_some() {
             let q = self.current_track().map(|t| t.quality.clone()).unwrap_or_default();
             eprintln!("[audio] {q} · piste {rate} Hz, sortie {} Hz", self.stream_rate);
         }
@@ -403,7 +409,7 @@ impl Player {
     }
 
     pub fn is_paused(&self) -> bool {
-        self.sink.as_ref().map_or(false, |s| s.is_paused())
+        self.sink.as_ref().is_some_and(|s| s.is_paused())
     }
 
     pub fn shuffle(&self) -> bool {
@@ -508,7 +514,7 @@ impl Player {
 
     /// Vrai quand la piste en cours est terminée.
     pub fn finished(&self) -> bool {
-        self.sink.as_ref().map_or(false, |s| s.empty())
+        self.sink.as_ref().is_some_and(|s| s.empty())
     }
 
     /// Sondage périodique (~250 ms) de la boucle d'interface :
@@ -527,7 +533,7 @@ impl Player {
                 self.base = Duration::ZERO;
                 self.seq.play(i);
                 self.prefetch_next();
-                if std::env::var_os("BCPLAYER_DEBUG").is_some() {
+                if std::env::var_os("BANDOXYDE_DEBUG").is_some() {
                     eprintln!("[gapless] transition sans blanc vers la piste {i}");
                 }
                 return Poll::Advanced(i);
@@ -570,7 +576,7 @@ impl Player {
         }
         let Some(sink) = self.sink.as_ref() else { return };
         sink.append(src);
-        if std::env::var_os("BCPLAYER_DEBUG").is_some() {
+        if std::env::var_os("BANDOXYDE_DEBUG").is_some() {
             eprintln!("[gapless] piste {idx} ajoutee a la suite dans le sink courant");
         }
         self.prefetch.take_for(&key); // les octets sont désormais dans le sink

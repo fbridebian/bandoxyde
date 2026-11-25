@@ -1,8 +1,8 @@
 [package]
-name = "bcplayer"
+name = "bandoxyde"
 version = "0.1.0"
 edition = "2021"
-description = "Lecteur Bandcamp léger et natif (GTK4/libadwaita, MPRIS, mode hors ligne)"
+description = "Bandoxyde : lecteur Bandcamp léger et natif (GTK4/libadwaita, MPRIS, mode hors ligne)"
 # Version minimale effective avec le Cargo.lock fourni (format 4) : la dépendance la plus exigeante déclare 1.88.
 rust-version = "1.88"
 
@@ -11,12 +11,12 @@ default = ["gui"]
 gui = ["dep:gtk", "dep:adw", "dep:async-channel", "dep:mpris-server"]
 
 [[bin]]
-name = "bcplayer"
+name = "bandoxyde"
 path = "src/main.rs"
 
 [[bin]]
-name = "bcplayer-gtk"
-path = "src/bin/bcplayer-gtk/main.rs"
+name = "bandoxyde-gtk"
+path = "src/bin/bandoxyde-gtk/main.rs"
 required-features = ["gui"]
 
 [dependencies]

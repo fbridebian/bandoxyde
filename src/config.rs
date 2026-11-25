@@ -1,6 +1,6 @@
-//! Configuration persistante de l'appli : `~/.config/bcplayer/config.json` (droits 0600,
+//! Configuration persistante de l'appli : `~/.config/bandoxyde/config.json` (droits 0600,
 //! écriture atomique tmp + renommage). Pour l'instant : le répertoire de téléchargement mp3,
-//! surchargeable — par défaut `offline::data_root()` (`~/.local/share/bcplayer/music`).
+//! surchargeable — par défaut `offline::data_root()` (`~/.local/share/bandoxyde/music`).
 
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
@@ -24,7 +24,7 @@ fn base_dir() -> Option<PathBuf> {
 }
 
 fn dir_in(base: &Path) -> PathBuf {
-    base.join("bcplayer")
+    base.join("bandoxyde")
 }
 
 fn path_in(base: &Path) -> PathBuf {
@@ -77,7 +77,7 @@ mod tests {
 
     #[test]
     fn config_roundtrip() {
-        let base = std::env::temp_dir().join(format!("bcplayer-test-config-{}", std::process::id()));
+        let base = std::env::temp_dir().join(format!("bandoxyde-test-config-{}", std::process::id()));
         let _ = fs::remove_dir_all(&base);
         // Absent -> défaut.
         assert!(load_in(&base).download_dir.is_none());

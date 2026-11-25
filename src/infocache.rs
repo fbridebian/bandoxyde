@@ -1,4 +1,4 @@
-//! Cache disque des infos d'album (`~/.cache/bcplayer/albums/`) : en lecture de playlist,
+//! Cache disque des infos d'album (`~/.cache/bandoxyde/albums/`) : en lecture de playlist,
 //! l'en-tête reprend les infos de l'album de chaque piste — le cache rend ce chargement
 //! instantané (la première fois seule, on attend le réseau). Une entrée périmée (> 7 jours)
 //! est servie tout de suite et rafraîchie en arrière-plan.
@@ -38,7 +38,7 @@ fn base() -> Option<PathBuf> {
 fn path_in(base: &std::path::Path, url: &str) -> PathBuf {
     let mut h = DefaultHasher::new();
     url.hash(&mut h);
-    base.join("bcplayer").join("albums").join(format!("{:016x}.json", h.finish()))
+    base.join("bandoxyde").join("albums").join(format!("{:016x}.json", h.finish()))
 }
 
 fn read_in(base: &std::path::Path, url: &str) -> Option<Entry> {
@@ -175,7 +175,7 @@ mod tests {
     #[test]
     fn roundtrip() {
         // Base explicite (pas de variable d'environnement) : les tests restent parallèles.
-        let d = std::env::temp_dir().join(format!("bcplayer-test-infocache-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("bandoxyde-test-infocache-{}", std::process::id()));
         let _ = fs::remove_dir_all(&d);
         let info = AlbumInfo {
             url: "https://a.bandcamp.com/album/x".into(),

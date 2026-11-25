@@ -60,6 +60,8 @@ pub(crate) enum Event {
     },
     /// Changement sur les playlists locales (ajout/suppression/création) ; message pour toast.
     Local(Result<String, String>),
+    /// Albums téléchargés (lus sur disque en arrière-plan) pour la section « Albums locaux ».
+    LocalAlbums(Vec<offline::LocalAlbum>),
     /// Message simple affiché en toast (ex. téléchargement terminé).
     Toast(Result<String, String>),
     /// Résultats de l'onglet Explorer (recherche globale ou discover) : lignes + total serveur.
@@ -70,4 +72,17 @@ pub(crate) enum Event {
         append: bool,
     },
     ShowLogin,
+    /// Lieu d'un artiste (clé = origine de sa page) lu en arrière-plan pour le filtre par lieu
+    /// de Collection / Souhaits : `Ok(None)` = page lue sans lieu affiché, `Err` = échec réseau.
+    Location(String, Result<Option<String>, String>),
+    /// Fin de la lecture des lieux ; `aborted` = arrêt après des échecs répétés (pas de relance automatique).
+    /// Tags d'un élément (clé = URL de sa page) lus en arrière-plan pour le filtre « Tag ».
+    Tags(String, Result<Vec<String>, String>),
+    /// Fin de la lecture des tags ; `aborted` = arrêt après des échecs répétés.
+    TagsDone {
+        aborted: bool,
+    },
+    LocationsDone {
+        aborted: bool,
+    },
 }

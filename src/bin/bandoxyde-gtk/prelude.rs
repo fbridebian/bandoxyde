@@ -1,15 +1,15 @@
 //! Importations communes à tous les modules de l'interface (une seule liste à maintenir).
 
 pub(crate) use adw::prelude::*;
-pub(crate) use bcplayer::account::{Account, Fan, Item, ListKind};
-pub(crate) use bcplayer::bandcamp::{self, Album, AlbumInfo, Track};
-pub(crate) use bcplayer::discover::{self, DiscoverParams, GENRES, SORTS, TIME_WINDOWS};
-pub(crate) use bcplayer::library::{self, Msg};
-pub(crate) use bcplayer::local;
-pub(crate) use bcplayer::offline;
-pub(crate) use bcplayer::player::{Player, Poll, RepeatMode};
-pub(crate) use bcplayer::playlists::{PlaylistPage, PlaylistSummary};
-pub(crate) use bcplayer::{covers, infocache, secrets};
+pub(crate) use bandoxyde::account::{Account, Fan, Item, ListKind};
+pub(crate) use bandoxyde::bandcamp::{self, Album, AlbumInfo, Track};
+pub(crate) use bandoxyde::discover::{self, DiscoverParams, GENRES, SORTS, TIME_WINDOWS};
+pub(crate) use bandoxyde::library::{self, Msg};
+pub(crate) use bandoxyde::local;
+pub(crate) use bandoxyde::offline;
+pub(crate) use bandoxyde::player::{Player, Poll, RepeatMode};
+pub(crate) use bandoxyde::playlists::{PlaylistPage, PlaylistSummary};
+pub(crate) use bandoxyde::{covers, infocache, locations, secrets, tags};
 pub(crate) use gtk::glib;
 pub(crate) use mpris_server::{LoopStatus, Metadata, PlaybackStatus, Player as MprisPlayer, Time, TrackId};
 pub(crate) use std::cell::{Cell, RefCell};

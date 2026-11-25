@@ -46,13 +46,38 @@ fn throttle() {
     }
 }
 
-/// Attente après un 429/503 : header Retry-After (cap 30 s) sinon backoff 2^n s.
-fn retry_wait(resp: &ureq::Response, attempt: u32) -> Duration {
-    resp.header("retry-after")
-        .and_then(|s| s.trim().parse::<u64>().ok())
-        .map(|s| s.min(30))
-        .map(Duration::from_secs)
-        .unwrap_or_else(|| Duration::from_secs((1u64 << attempt.min(4)).min(16)))
+/// Pause imposée après un 429 (trop de requêtes) : 1 minute, ou plus si le serveur l'exige (Retry-After).
+const RATE_LIMIT_WAIT: Duration = Duration::from_secs(60);
+/// Nombre maximal de nouvelles tentatives après des 429 successifs.
+const MAX_429_RETRIES: u32 = 3;
+
+/// Rappel appelé quand une pause « trop de requêtes » (429) commence : l'interface y affiche un message.
+type RateLimitHook = Box<dyn Fn(Duration) + Send + Sync>;
+static RATE_LIMIT_HOOK: Mutex<Option<RateLimitHook>> = Mutex::new(None);
+
+/// Enregistre (ou remplace) le rappel de notification des pauses 429 ; sans lui, seul stderr est informé.
+pub fn set_rate_limit_hook(f: impl Fn(Duration) + Send + Sync + 'static) {
+    if let Ok(mut h) = RATE_LIMIT_HOOK.lock() {
+        *h = Some(Box::new(f));
+    }
+}
+
+fn notify_rate_limit(wait: Duration) {
+    if let Ok(h) = RATE_LIMIT_HOOK.lock() {
+        if let Some(f) = h.as_ref() {
+            f(wait);
+        }
+    }
+}
+
+/// Attente avant une nouvelle tentative : 429 -> au moins 1 minute (Retry-After s'il est plus long) ;
+/// 503 -> Retry-After (plafonné à 30 s) sinon backoff 2^n s.
+fn retry_wait(code: u16, retry_after: Option<&str>, attempt: u32) -> Duration {
+    let header = retry_after.and_then(|s| s.trim().parse::<u64>().ok());
+    if code == 429 {
+        return RATE_LIMIT_WAIT.max(Duration::from_secs(header.unwrap_or(0).min(600)));
+    }
+    header.map(|s| Duration::from_secs(s.min(30))).unwrap_or_else(|| Duration::from_secs((1u64 << attempt.min(4)).min(16)))
 }
 
 /// Exécute `f` (qui reconstruit la requête à chaque essai) avec retry sur 429/503.
@@ -70,14 +95,20 @@ pub(crate) fn call_with_retry(
             Ok(resp) => return Ok(resp),
             Err(ureq::Error::Status(code @ (429 | 503), resp)) => {
                 attempt += 1;
-                let wait = retry_wait(&resp, attempt);
+                let wait = retry_wait(code, resp.header("retry-after"), attempt);
+                // Une pause déjà en cours (autre thread) a déjà été annoncée : un seul message par pause.
+                let mut already_announced = false;
                 if throttle_first {
                     if let Ok(mut c) = COOLDOWN_UNTIL.get_or_init(|| Mutex::new(None)).lock() {
+                        already_announced = c.is_some_and(|u| u > Instant::now());
                         *c = Some(Instant::now() + wait);
                     }
                 }
+                if code == 429 && !already_announced {
+                    notify_rate_limit(wait);
+                }
                 drop(resp);
-                if attempt > 6 {
+                if attempt > if code == 429 { MAX_429_RETRIES } else { 6 } {
                     bail!("trop de requêtes (HTTP {code}), réessaie plus tard");
                 }
                 eprintln!("[http] {code} reçu, nouvelle tentative dans {wait:?}");
@@ -496,7 +527,7 @@ fn meta_content(html: &str, property: &str) -> Option<String> {
     None
 }
 
-/// Noms des champs reconnus dans la page (jamais les valeurs) : sert au diagnostic (`bcplayer info`).
+/// Noms des champs reconnus dans la page (jamais les valeurs) : sert au diagnostic (`bandoxyde info`).
 pub fn describe_keys(html: &str) -> String {
     let names = |v: Option<&serde_json::Value>| -> String {
         v.and_then(|v| v.as_object()).map(|o| o.keys().cloned().collect::<Vec<_>>().join(", ")).unwrap_or_else(|| "(absent)".into())
@@ -618,6 +649,17 @@ pub fn parse_album(html: &str, page_url: &str) -> Result<Album> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn retry_wait_429_une_minute_minimum() {
+        assert_eq!(retry_wait(429, None, 1), Duration::from_secs(60));
+        assert_eq!(retry_wait(429, Some("5"), 3), Duration::from_secs(60));
+        assert_eq!(retry_wait(429, Some("120"), 1), Duration::from_secs(120));
+        assert_eq!(retry_wait(429, Some("99999"), 1), Duration::from_secs(600));
+        // 503 : comportement inchangé
+        assert_eq!(retry_wait(503, None, 2), Duration::from_secs(4));
+        assert_eq!(retry_wait(503, Some("100"), 1), Duration::from_secs(30));
+    }
+
     use super::*;
 
     #[test]

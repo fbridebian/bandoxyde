@@ -7,7 +7,7 @@
 # Dépendances : xdotool (pour cliquer sur les onglets ; sans lui, seul le démarrage est vérifié).
 set -u
 
-BIN="${1:-target/debug/bcplayer-gtk}"
+BIN="${1:-target/debug/bandoxyde-gtk}"
 [ -x "$BIN" ] || { echo "binaire introuvable : $BIN (compile d'abord : cargo build)"; exit 2; }
 
 # Environnement isolé : aucun cookie, cache ou playlist de l'utilisateur n'est lu ni modifié.

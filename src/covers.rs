@@ -1,4 +1,4 @@
-//! Téléchargement des pochettes, avec cache disque (`~/.cache/bcplayer/covers`),
+//! Téléchargement des pochettes, avec cache disque (`~/.cache/bandoxyde/covers`),
 //! plafonné : au-delà de MAX_COVER_FILES entrées, les plus anciennes sont supprimées.
 
 use crate::bandcamp;
@@ -64,7 +64,7 @@ fn cache_path(url: &str) -> Option<PathBuf> {
     };
     let mut h = DefaultHasher::new();
     url.hash(&mut h);
-    Some(base.join("bcplayer").join("covers").join(format!("{:016x}", h.finish())))
+    Some(base.join("bandoxyde").join("covers").join(format!("{:016x}", h.finish())))
 }
 
 /// Vrai si la pochette est déjà sur disque (ou locale).
@@ -72,7 +72,7 @@ pub fn is_cached(url: &str) -> bool {
     if url.starts_with("file://") {
         return true; // lu directement, pas de cache nécessaire
     }
-    cache_path(url).map_or(false, |p| p.exists())
+    cache_path(url).is_some_and(|p| p.exists())
 }
 
 pub fn fetch(url: &str) -> Result<Vec<u8>> {
@@ -118,7 +118,7 @@ mod tests {
         assert!(looks_like_image(b"RIFF\x00\x00\x00\x00WEBPxxxx"));
         assert!(!looks_like_image(b"<html>oops</html>"));
         assert!(!looks_like_image(b"\xFF\xD8"));
-        let d = std::env::temp_dir().join(format!("bcplayer-test-covers2-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("bandoxyde-test-covers2-{}", std::process::id()));
         let _ = fs::remove_dir_all(&d);
         fs::create_dir_all(&d).unwrap();
         let p = d.join("x.bin");
@@ -133,7 +133,7 @@ mod tests {
 
     #[test]
     fn eviction_garde_les_plus_recentes() {
-        let d = std::env::temp_dir().join(format!("bcplayer-test-covers-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("bandoxyde-test-covers-{}", std::process::id()));
         let _ = fs::remove_dir_all(&d);
         fs::create_dir_all(&d).unwrap();
         for i in 0..5_u64 {

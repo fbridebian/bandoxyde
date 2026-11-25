@@ -2,7 +2,7 @@
 //!
 //! D'abord le trousseau du système (Secret Service : GNOME Keyring, KWallet, KeePassXC…).
 //! S'il n'est pas disponible, repli sur un fichier en lecture seule pour l'utilisateur
-//! (`~/.config/bcplayer/identity`, droits 0600).
+//! (`~/.config/bandoxyde/identity`, droits 0600).
 
 use anyhow::{Context, Result};
 use std::fs;
@@ -10,7 +10,7 @@ use std::io::Write;
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::PathBuf;
 
-const SERVICE: &str = "bcplayer";
+const SERVICE: &str = "bandoxyde";
 const USER: &str = "bandcamp-identity";
 
 /// Où le secret a été enregistré (pour informer l'utilisateur).
@@ -24,7 +24,7 @@ fn file_path() -> Result<PathBuf> {
         Some(x) => PathBuf::from(x),
         None => PathBuf::from(std::env::var_os("HOME").context("HOME non défini")?).join(".config"),
     };
-    Ok(base.join("bcplayer").join("identity"))
+    Ok(base.join("bandoxyde").join("identity"))
 }
 
 /// Nettoie ce que l'utilisateur a collé : espaces, guillemets, préfixe `identity=`.

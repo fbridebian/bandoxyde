@@ -32,6 +32,19 @@ fn build_ui(app: &adw::Application) {
         thread::spawn(move || audio_thread(cmd_rx, ev_tx));
     }
 
+    // Pause imposée par un 429 : message dans l'interface (toast), depuis le thread qui a reçu l'erreur.
+    {
+        let ev_tx = ev_tx.clone();
+        bandcamp::set_rate_limit_hook(move |wait| {
+            let msg = if wait.as_secs() <= 60 {
+                "Bandcamp limite les requêtes, nouvelle tentative dans 1 min".to_string()
+            } else {
+                format!("Bandcamp limite les requêtes, nouvelle tentative dans {} min", wait.as_secs().div_ceil(60))
+            };
+            let _ = ev_tx.try_send(Event::Error(msg));
+        });
+    }
+
     let covers = cover_cache::start_workers(&ev_tx);
     let ui = Ui::build(app, &cmd_tx, &ev_tx, covers);
     let act = Actions::new(&ui);
@@ -67,7 +80,9 @@ fn build_ui(app: &adw::Application) {
 }
 
 fn main() -> glib::ExitCode {
+    glib::set_application_name(APP_NAME); // nom affiché par le bureau (sélecteur de fenêtres, notifications…)
     let app = adw::Application::builder().application_id(APP_ID).build();
+    app.connect_startup(|_| gtk::Window::set_default_icon_name(APP_ID)); // logo : data/io.github.bandoxyde.svg
     app.connect_activate(build_ui);
     app.run()
 }

@@ -47,10 +47,21 @@ pub(crate) fn wire_local(ui: &Ui) {
 
 /// Collection et Souhaits : actualisation et clic sur une ligne.
 pub(crate) fn wire_lists(ui: &Ui, act: &Actions) {
-    let Ui { col_view, wish_view, .. } = ui.clone();
+    let Ui { col_view, wish_view, ev_tx, .. } = ui.clone();
     let Actions { load_url, request, .. } = act.clone();
     for lv in [&col_view, &wish_view] {
         let kind = lv.kind;
+        // Champ « Lieu » : les lieux manquants sont lus en arrière-plan (voir `sync_locations`).
+        // Ce gestionnaire est connecté après celui de `build_list_page`, qui a déjà mis la requête à jour.
+        lv.loc.connect_changed({
+            let (col, wish, ev_tx) = (col_view.clone(), wish_view.clone(), ev_tx.clone());
+            move |_| sync_locations(&col, &wish, &ev_tx)
+        });
+        // Champ « Tag » : les tags manquants sont lus en arrière-plan (voir `sync_tags`).
+        lv.tag.connect_changed({
+            let (col, wish, ev_tx) = (col_view.clone(), wish_view.clone(), ev_tx.clone());
+            move |_| sync_tags(&col, &wish, &ev_tx)
+        });
         lv.refresh_btn.connect_clicked({
             let r = request.clone();
             move |_| r(kind, true)
@@ -330,7 +341,7 @@ pub(crate) fn wire_explorer(ui: &Ui, act: &Actions) {
                 if gen.get() == id {
                     // Vue artiste en cours : une recherche avec le même nom est ignorée.
                     let g = guard.borrow().clone();
-                    if !g.is_empty() && bcplayer::library::fold(&text) == bcplayer::library::fold(&g) {
+                    if !g.is_empty() && bandoxyde::library::fold(&text) == bandoxyde::library::fold(&g) {
                         *guard.borrow_mut() = String::new();
                     } else if text.trim().is_empty() {
                         *guard.borrow_mut() = String::new();
@@ -467,7 +478,7 @@ pub(crate) fn wire_downloads(ui: &Ui) {
             if local::page_kind(&url).is_none() {
                 return;
             }
-            let root = bcplayer::config::download_dir();
+            let root = bandoxyde::config::download_dir();
             let dlg = gtk::FileDialog::builder()
                 .title("Dossier de téléchargement (mp3)")
                 .modal(true)
@@ -492,11 +503,11 @@ pub(crate) fn wire_downloads(ui: &Ui) {
         }
     });
 
-    // Dossier de téléchargement mp3 par défaut : enregistré dans ~/.config/bcplayer/config.json.
+    // Dossier de téléchargement mp3 par défaut : enregistré dans ~/.config/bandoxyde/config.json.
     album_header.dir_btn.connect_clicked({
         let (ev_tx, window) = (ev_tx.clone(), window.clone());
         move |_| {
-            let current = bcplayer::config::download_dir();
+            let current = bandoxyde::config::download_dir();
             let dlg = gtk::FileDialog::builder()
                 .title("Dossier de téléchargement mp3 par défaut")
                 .modal(true)
@@ -506,7 +517,7 @@ pub(crate) fn wire_downloads(ui: &Ui) {
             dlg.select_folder(Some(&window), None::<&gtk::gio::Cancellable>, move |res| {
                 let Ok(file) = res else { return };
                 let Some(p) = file.path() else { return };
-                let msg = match bcplayer::config::set_download_dir(&p) {
+                let msg = match bandoxyde::config::set_download_dir(&p) {
                     Ok(()) => Ok(format!("Dossier de téléchargement par défaut : {}", p.display())),
                     Err(e) => Err(format!("Erreur : {e:#}")),
                 };

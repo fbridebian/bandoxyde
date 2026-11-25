@@ -1,37 +1,100 @@
-# bcplayer — lecteur Bandcamp léger (CLI + GTK4)
+# Bandoxyde — lecteur Bandcamp léger (CLI + GTK4)
 
-Lecteur Bandcamp léger et natif pour Linux (GTK4/libadwaita, sans Electron) : lecture, collection, souhaits, playlists,
-exploration, mode hors ligne et MPRIS. Une interface graphique (`bcplayer-gtk`) et un petit client terminal (`bcplayer`).
+Bandoxyde est un lecteur Bandcamp léger et natif pour Linux (GTK4/libadwaita, sans Electron) : lecture, collection, souhaits, playlists,
+exploration, mode hors ligne et MPRIS. Une interface graphique (`bandoxyde-gtk`) et un petit client terminal (`bandoxyde`).
 
-## Dépendances système
-- Rust **≥ 1.88** (champ `rust-version` de `Cargo.toml`, imposé par le `Cargo.lock` fourni) — installe-le avec rustup. Le cargo
-  des distributions plus anciennes (ex. Ubuntu 24.04 : 1.75) est trop vieux et ne sait pas lire ce `Cargo.lock` (format 4).
-- Debian/Ubuntu : `sudo apt install libasound2-dev libgtk-4-dev libadwaita-1-dev libdbus-1-dev pkg-config`
-- Arch : `sudo pacman -S --needed rust alsa-lib pkgconf base-devel gtk4 libadwaita`
-- Fedora : `sudo dnf install alsa-lib-devel gtk4-devel libadwaita-devel`
-- Interface GTK : GTK ≥ 4.12 et libadwaita ≥ 1.4 requis (sans l'UI : `--no-default-features`, seul alsa est nécessaire)
+## Installation
 
-## Build et usage
+Bandoxyde se compile depuis les sources avec Rust. Il faut : **Rust ≥ 1.88** (imposé par le `Cargo.lock` fourni, au format 4),
+les en-têtes de développement de **ALSA**, **GTK ≥ 4.12**, **libadwaita ≥ 1.4** et **libdbus**, ainsi que `pkg-config` et un compilateur C.
+Sans l'interface graphique (client terminal seul) : `cargo build --release --no-default-features`, seuls ALSA et libdbus sont alors nécessaires.
+
+Le principe est le même partout : (1) installer les paquets, (2) vérifier `rustc --version` (≥ 1.88), (3) compiler, (4) copier les binaires
+et le fichier `.desktop` (voir « Installer les binaires » plus bas).
+
+### Ubuntu 24.04 LTS
+GTK 4.14 et libadwaita 1.5 sont suffisants, mais le Rust des dépôts (1.75) est trop ancien : installe Rust avec **rustup**.
+
+    sudo apt update
+    sudo apt install build-essential pkg-config curl git libasound2-dev libgtk-4-dev libadwaita-1-dev libdbus-1-dev
+    curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh     # accepter l'installation par défaut
+    . "$HOME/.cargo/env"
+    rustc --version                                                   # doit afficher 1.88 ou plus
     cargo build --release
-    ./target/release/bcplayer-gtk                      # interface graphique
-    ./target/release/bcplayer https://artiste.bandcamp.com/album/nom   # version terminal
 
-Commandes (tape puis Entrée) : `p` pause · `n` suivant · `b` précédent · `s` aléatoire · `r` répéter · `+`/`-` volume · `l` liste · `3` aller à la piste 3 · `q` quitter
+### Ubuntu 26.04 LTS
+Le `rustc`/`cargo` des dépôts (1.93) convient, ainsi que GTK 4 et libadwaita 1.9 : pas besoin de rustup.
+
+    sudo apt update
+    sudo apt install build-essential pkg-config git rustc cargo libasound2-dev libgtk-4-dev libadwaita-1-dev libdbus-1-dev
+    rustc --version                                                   # doit afficher 1.88 ou plus
+    cargo build --release
+
+### Fedora 44
+    sudo dnf install gcc pkgconf-pkg-config git rust cargo alsa-lib-devel gtk4-devel libadwaita-devel dbus-devel
+    rustc --version                                                   # doit afficher 1.88 ou plus (sinon : rustup, comme sur Ubuntu 24.04)
+    cargo build --release
+
+### Arch Linux
+    sudo pacman -S --needed base-devel git rust alsa-lib gtk4 libadwaita dbus pkgconf
+    cargo build --release
+
+(Sur Arch, les en-têtes sont fournis par les paquets eux-mêmes ; `rust` est toujours récent. Si tu préfères rustup, installe `rustup` à la place de `rust`
+puis `rustup default stable`.)
+
+### Installer les binaires
+La compilation produit `target/release/bandoxyde-gtk` (interface graphique) et `target/release/bandoxyde` (client terminal).
+Installation **pour ton utilisateur** (sans `sudo`) :
+
+    install -Dm755 target/release/bandoxyde-gtk ~/.local/bin/bandoxyde-gtk
+    install -Dm755 target/release/bandoxyde     ~/.local/bin/bandoxyde
+    install -Dm644 data/io.github.bandoxyde.desktop ~/.local/share/applications/io.github.bandoxyde.desktop
+    install -Dm644 data/io.github.bandoxyde.svg     ~/.local/share/icons/hicolor/scalable/apps/io.github.bandoxyde.svg
+    update-desktop-database ~/.local/share/applications 2>/dev/null || true
+    gtk-update-icon-cache -f -t ~/.local/share/icons/hicolor 2>/dev/null || true
+
+Ou **pour tous les utilisateurs** :
+
+    sudo install -Dm755 target/release/bandoxyde-gtk /usr/local/bin/bandoxyde-gtk
+    sudo install -Dm755 target/release/bandoxyde     /usr/local/bin/bandoxyde
+    sudo install -Dm644 data/io.github.bandoxyde.desktop /usr/local/share/applications/io.github.bandoxyde.desktop
+    sudo install -Dm644 data/io.github.bandoxyde.svg     /usr/local/share/icons/hicolor/scalable/apps/io.github.bandoxyde.svg
+    sudo update-desktop-database /usr/local/share/applications 2>/dev/null || true
+    sudo gtk-update-icon-cache -f -t /usr/local/share/icons/hicolor 2>/dev/null || true
+
+Remarques :
+- Le `.desktop` lance `bandoxyde-gtk` **par son nom** : le binaire doit donc être dans le `PATH`. `~/.local/bin` y est ajouté automatiquement
+  à l'ouverture de session sur Ubuntu et Fedora (s'il existe déjà à ce moment : reconnecte-toi après l'avoir créé) ; sur Arch, ajoute
+  `export PATH="$HOME/.local/bin:$PATH"` à `~/.profile` (ou au fichier de ton shell) puis reconnecte-toi.
+- Le fichier `.desktop` et l'icône servent aussi à associer la fenêtre et l'entrée MPRIS à l'appli (voir plus bas).
+- **Pas de son ?** Bandoxyde sort par ALSA ; sur un bureau PipeWire il faut le pont ALSA : `sudo apt install pipewire-audio` (Ubuntu),
+  `sudo dnf install pipewire-alsa` (Fedora), `sudo pacman -S pipewire-alsa` (Arch) — déjà présent dans la plupart des installations de bureau.
+- **Cookie Bandcamp** : il est gardé dans le trousseau du système (GNOME Keyring, KWallet, KeePassXC…) ; sans trousseau actif, il retombe sur un fichier 0600
+  (voir « Compte Bandcamp »).
+- **Mise à jour** : `git pull` (ou nouvelle archive), `cargo build --release`, puis refaire les `install`. **Désinstallation** : supprimer ces fichiers ;
+  les données restent dans `~/.config/bandoxyde`, `~/.cache/bandoxyde` et `~/.local/share/bandoxyde` (musique téléchargée comprise).
+- **Venant de `bcplayer`** (ancien nom du projet) : les dossiers de données ont changé de nom. Pour les garder :
+  `mv ~/.config/bcplayer ~/.config/bandoxyde; mv ~/.cache/bcplayer ~/.cache/bandoxyde; mv ~/.local/share/bcplayer ~/.local/share/bandoxyde`
+  (dans la musique téléchargée, `index.json` contient des chemins absolus : retélécharge ou corrige-les si tu déplaces le dossier). Le cookie du
+  trousseau était enregistré sous le service « bcplayer » : refais un `bandoxyde login`.
+
+## Utilisation
+    bandoxyde-gtk                                        # interface graphique (ou target/release/bandoxyde-gtk avant installation)
+    bandoxyde https://artiste.bandcamp.com/album/nom     # version terminal
+
+Commandes du client terminal (tape puis Entrée) : `p` pause · `n` suivant · `b` précédent · `s` aléatoire · `r` répéter · `+`/`-` volume · `l` liste · `3` aller à la piste 3 · `q` quitter
 
 ## Fonctions de l'interface
 - Barre de progression cliquable/glissable (déplacement dans le morceau), temps écoulé / total
 - Volume : curseur + bouton muet (icône dynamique)
 - **Aléatoire (shuffle)** et **répétition** (off / toute la file / morceau) : boutons bascule dans la barre
   de lecture, raccourcis **Ctrl+S** / **Ctrl+R**, et propriétés MPRIS `Shuffle` / `LoopStatus`
-  (`playerctl -p io.github.bcplayer shuffle on`, `loop Playlist|Track|None`). En CLI : touches `s` et `r`.
+  (`playerctl -p io.github.bandoxyde shuffle on`, `loop Playlist|Track|None`). En CLI : touches `s` et `r`.
 - MPRIS : touches multimédia, applet du bureau, `playerctl` (play/pause/next/previous/seek/volume)
 
-Pour que ton bureau associe l'icône et l'entrée MPRIS à l'appli, installe le fichier .desktop :
+Pour que ton bureau associe l'icône et l'entrée MPRIS à l'appli, installe aussi le fichier `.desktop` et l'icône (voir « Installer les binaires »).
 
-    install -Dm644 data/io.github.bcplayer.desktop ~/.local/share/applications/io.github.bcplayer.desktop
-    install -Dm755 target/release/bcplayer-gtk ~/.local/bin/bcplayer-gtk
-
-Test MPRIS : `playerctl -p io.github.bcplayer status` · `playerctl -p io.github.bcplayer volume 0.5`
+Test MPRIS : `playerctl -p io.github.bandoxyde status` · `playerctl -p io.github.bandoxyde volume 0.5`
 
 ## Interface : onglets
 - **Lecteur** : infos de l'album (pochette, titre, artiste, date de sortie, nombre de pistes et durée, tags, lien vers la page
@@ -50,12 +113,16 @@ Test MPRIS : `playerctl -p io.github.bcplayer status` · `playerctl -p io.github
   qu'en lecture d'album direct ; la file d'attente reste celle de la playlist. La barre du bas
   montre la pochette propre à chaque piste et « artiste — album » du morceau en cours, et la
   pochette de la piste est aussi envoyée à MPRIS.
-- **Local** : playlists **locales**, sans connexion. Chaque playlist (ligne dépliable) liste ses
+- **Local** : deux sections, sans connexion. **Albums locaux** : les albums téléchargés par l'appli (dossier configuré et dossier par défaut),
+  rangés **par artiste** : une ligne dépliable par artiste (nombre d'albums et de pistes), ses albums dessous. Un clic sur un album le charge depuis le disque
+  et le lit, sans réseau ; le bouton ▶ d'un artiste lit **tous ses albums téléchargés** à la suite. Un champ de filtre cherche dans les artistes et les titres
+  (accents/casse ignorés, mots dans n'importe quel ordre) et déplie les artistes trouvés. Chaque artiste affiche la **pochette de son premier album** (`cover.jpg` du dossier), chaque album la sienne (chargée au premier dépliage de l'artiste). Seuls les albums des deux dossiers connus de l'appli sont listés.
+  **Playlists locales** : chaque playlist (ligne dépliable) liste ses
   entrées avec pochette ; boutons ▶ (lire), ✏ (renommer), 🗑 (supprimer la playlist ou une entrée),
   ↑/↓ (déplacer la playlist, ou une entrée, d'un cran), et champ
   en haut pour en créer une. En CLI : `local move <nom> <url|n°> <haut|bas>` et `local move-pl <nom> <haut|bas>`. Pour ajouter quelque chose : bouton « + » dans l'en-tête de l'album
   chargé (ajoute l'**album**) ou « + » dans la barre du bas (ajoute le **morceau** en cours) →
-  popover pour choisir la playlist ou en créer une. Stockage : `~/.config/bcplayer/local_playlists.json`
+  popover pour choisir la playlist ou en créer une. Stockage : `~/.config/bandoxyde/local_playlists.json`
   (droits 0600). Les entrées sont des URL de pages Bandcamp : à la lecture, chaque page est
   rechargée (les URL de flux signées expirent), la piste garde son album d'origine pour l'en-tête.
 - **Explorer** (sans connexion) : champ de recherche globale Bandcamp (albums, morceaux, artistes ;
@@ -71,65 +138,81 @@ Test MPRIS : `playerctl -p io.github.bcplayer status` · `playerctl -p io.github
   et la date de sortie de chaque item. Un clic sur un résultat le charge dans le lecteur (hors ligne
   s'il a déjà été téléchargé).
 - **Collection** et **Souhaits** : visibles une fois connecté (bouton avatar en haut à gauche, ou « Se connecter » dans l'onglet).
-  - Les listes sont gardées sur disque (`~/.cache/bcplayer/library/`, droits 0600) : affichage instantané au lancement,
+  - Les listes sont gardées sur disque (`~/.cache/bandoxyde/library/`, droits 0600) : affichage instantané au lancement,
     puis seules les nouveautés sont récupérées (pages de 100, repli automatique à 20 si Bandcamp refuse).
   - Resynchronisation complète automatique après 7 jours (collection) ou 1 jour (souhaits, qui perdent des éléments
     quand on achète), ou à la demande avec le bouton ↻.
   - Recherche sur **toute** la liste, sans tenir compte des accents ni de la casse, mots dans n'importe quel ordre.
+  - **Filtre par lieu** : champ « Lieu… » à côté de la recherche (texte libre, mêmes règles : accents/casse ignorés, mots dans
+    n'importe quel ordre, ex. `france`, `berlin germany`), combiné avec la recherche. Bandcamp ne donne pas le lieu dans les listes :
+    il est lu sur la page de chaque artiste (une requête par artiste, ~1 par seconde, en arrière-plan, sans cookie), **seulement
+    quand le champ est utilisé** et uniquement pour les artistes de la liste filtrée, puis gardé dans `~/.cache/bandoxyde/locations.json`
+    (droits 0600, supprimé à la déconnexion). Tant que la lecture n'est pas finie, la barre d'état indique « lieux lus : N/M artistes »
+    et les artistes encore inconnus ne correspondent pas.
+  - **Filtre par tag** : champ « Tag… » (mêmes règles : accents/casse ignorés, mots dans n'importe quel ordre, ex. `ambient`,
+    `drone field`), combiné avec la recherche et le lieu. Les tags ne sont pas non plus dans les listes : ils sont lus sur la page de
+    chaque album (une requête par élément, ~1 par seconde, en arrière-plan, sans cookie), **seulement quand le champ est utilisé** et
+    uniquement pour les éléments de la liste filtrée — c'est donc long la première fois sur une grosse collection (Bandcamp peut
+    imposer des pauses de 1 min, voir plus bas). Gardés dans `~/.cache/bandoxyde/tags.json` (droits 0600, supprimé à la déconnexion) ;
+    la barre d'état indique « tags lus : N/M ».
   - Liste virtualisée : seules les lignes visibles sont construites ; les pochettes ne se téléchargent que pour elles
-    (cache disque `~/.cache/bcplayer/covers`, 60 textures en mémoire au maximum, ~30 Mo au pire).
+    (cache disque `~/.cache/bandoxyde/covers`, 60 textures en mémoire au maximum, ~30 Mo au pire).
   - Un clic charge l'album dans le lecteur.
   - La déconnexion supprime aussi les listes en cache.
 - Le cookie n'est envoyé qu'aux domaines bandcamp.com (jamais aux domaines personnels d'artistes, redirections comprises).
-  Pour les pages d'album, la meilleure qualité de flux proposée est retenue (`BCPLAYER_DEBUG=1` l'affiche).
+  Pour les pages d'album, la meilleure qualité de flux proposée est retenue (`BANDOXYDE_DEBUG=1` l'affiche).
 
 ## Hors ligne
 - **Téléchargement d'un album en mp3** : bouton dans l'en-tête de l'album (dossier choisi via le sélecteur,
-  par défaut `~/.local/share/bcplayer/music`) ou `bcplayer download <url> [dossier]`.
+  par défaut `~/.local/share/bandoxyde/music`) ou `bandoxyde download <url> [dossier]`.
   Le **dossier par défaut est réglable dans l'appli** (bouton dossier dans l'en-tête) et persistant
-  (`~/.config/bcplayer/config.json`, droits 0600) ; en CLI : `bcplayer download-dir [dossier]`.
+  (`~/.config/bandoxyde/config.json`, droits 0600) ; en CLI : `bandoxyde download-dir [dossier]`.
   La lecture hors ligne consulte ce dossier **et** le dossier par défaut d'usine. L'album est enregistré
   sous `<dossier>/<Artiste>/<Album>/NN - Titre.mp3` + `cover.jpg` + `album.json` (infos complètes : date, tags,
   « À propos », crédits), et un index `<dossier>/index.json` associe les URL de page (album et chaque
   morceau) au dossier.
 - **Lecture hors ligne automatique** : quand on sélectionne une URL déjà téléchargée (clic dans la
-  collection, URL collée, `bcplayer <url>`, entrée d'une playlist locale), les pistes sont lues depuis le disque
+  collection, URL collée, `bandoxyde <url>`, entrée d'une playlist locale, onglet Local › Albums locaux), les pistes sont lues depuis le disque
   (`Track::local_file`), sans réseau ; la pochette vient du `cover.jpg` local. En CLI, `l` marque `[hors ligne]`.
+  Même quand la file vient du réseau (clic en ligne dans Collection/Explorer), **chaque piste est d'abord cherchée sur le disque** au moment de
+  la lire (index des téléchargements, par adresse de page ou par titre d'album puis de piste) : un album téléchargé reste lisible si la connexion tombe
+  ou si l'adresse de flux a expiré.
 - **Cache hors-ligne du compte connecté** : les listes (collection/souhaits/playlists) sont déjà en cache disque
   et restent consultables sans connexion ; après chaque synchro réussie, l'appli pré-télécharge en arrière-plan
   les infos d'album et les pochettes (jusqu'à 100 éléments par liste, une fois par session). En CLI :
-  `bcplayer offline [--max N]`.
+  `bandoxyde offline [--max N]`.
 
 ## Compte Bandcamp en ligne de commande
-    bcplayer login            # colle le cookie « identity » (saisie masquée) ; vérifié puis enregistré
-    bcplayer account          # nom du compte + 10 derniers éléments de la collection et des souhaits
-    bcplayer account --debug  # idem, avec un extrait des réponses brutes (pour diagnostic)
-    bcplayer logout           # supprime le cookie
-    bcplayer info <url>       # infos détectées sur une page (diagnostic : affiche les noms de champs, jamais les valeurs privées)
-    bcplayer playlists        # playlists du compte connecté (privées + publiques)
-    bcplayer playlist <url>   # lire une playlist (cookie requis si privée ; publique = jouable sans connexion)
-    bcplayer local            # lister les playlists locales
-    bcplayer local new <nom>  # créer une playlist locale
-    bcplayer local add <nom> <url>   # ajouter un morceau (/track/…) ou un album (/album/…) — playlist créée si absente
-    bcplayer local rm <nom> <url|n°>  # retirer une entrée
-    bcplayer local del <nom>  # supprimer une playlist locale
-    bcplayer local play <nom> # lire une playlist locale
-    bcplayer local rename <old> <new>   # renommer une playlist locale
-    bcplayer local move <nom> <url|n°> <haut|bas>   # déplacer une entrée dans la playlist
-    bcplayer local move-pl <nom> <haut|bas>         # déplacer une playlist dans la liste
-    bcplayer download <url> [dossier]   # télécharger un album en mp3 (hors ligne)
-    bcplayer download-dir [dossier]     # voir / définir le dossier de téléchargement mp3 par défaut
-    bcplayer offline [--max N]          # pré-télécharger pochettes + infos de la collection (hors ligne)
-    bcplayer search <texte> [a|t|b]     # recherche globale Bandcamp (a=albums, t=morceaux, b=artistes)
-    bcplayer artist <url-artiste> [nom] # albums et morceaux d'un artiste (grille de sa page Bandcamp)
-    bcplayer discover [genre] [--sort new|rec|top] [--tag x] [--loc texte] [--days N] [--page N]
+    bandoxyde login            # colle le cookie « identity » (saisie masquée) ; vérifié puis enregistré
+    bandoxyde account          # nom du compte + 10 derniers éléments de la collection et des souhaits
+    bandoxyde account --debug  # idem, avec un extrait des réponses brutes (pour diagnostic)
+    bandoxyde logout           # supprime le cookie
+    bandoxyde info <url>       # infos détectées sur une page (diagnostic : affiche les noms de champs, jamais les valeurs privées)
+    bandoxyde playlists        # playlists du compte connecté (privées + publiques)
+    bandoxyde playlist <url>   # lire une playlist (cookie requis si privée ; publique = jouable sans connexion)
+    bandoxyde local            # lister les playlists locales
+    bandoxyde local new <nom>  # créer une playlist locale
+    bandoxyde local add <nom> <url>   # ajouter un morceau (/track/…) ou un album (/album/…) — playlist créée si absente
+    bandoxyde local rm <nom> <url|n°>  # retirer une entrée
+    bandoxyde local del <nom>  # supprimer une playlist locale
+    bandoxyde local play <nom> # lire une playlist locale
+    bandoxyde local rename <old> <new>   # renommer une playlist locale
+    bandoxyde local move <nom> <url|n°> <haut|bas>   # déplacer une entrée dans la playlist
+    bandoxyde local move-pl <nom> <haut|bas>         # déplacer une playlist dans la liste
+    bandoxyde download <url> [dossier]   # télécharger un album en mp3 (hors ligne)
+    bandoxyde download-dir [dossier]     # voir / définir le dossier de téléchargement mp3 par défaut
+    bandoxyde offline [--max N]          # pré-télécharger pochettes + infos de la collection (hors ligne)
+    bandoxyde search <texte> [a|t|b]     # recherche globale Bandcamp (a=albums, t=morceaux, b=artistes)
+    bandoxyde location <url>             # lieu lu sur la page de l'artiste + extraits du balisage (diagnostic du filtre « Lieu »)
+    bandoxyde artist <url-artiste> [nom] # albums et morceaux d'un artiste (grille de sa page Bandcamp)
+    bandoxyde discover [genre] [--sort new|rec|top] [--tag x] [--loc texte] [--days N] [--page N]
                                         # discover Bandcamp, filtres lieu/période côté client
 
 Le cookie est stocké dans le trousseau du système (Secret Service : GNOME Keyring, KWallet, KeePassXC…).
-Sans trousseau actif, repli sur `~/.config/bcplayer/identity` (droits 0600). Il n'est jamais affiché ni journalisé.
+Sans trousseau actif, repli sur `~/.config/bandoxyde/identity` (droits 0600). Il n'est jamais affiché ni journalisé.
 Dépendance supplémentaire : libdbus (paquet `dbus` sur Arch, déjà présent).
 
-**Identification par cookie uniquement** (en CLI `bcplayer login`, ou « Se connecter » dans la boîte de
+**Identification par cookie uniquement** (en CLI `bandoxyde login`, ou « Se connecter » dans la boîte de
 dialogue GTK) : copie le cookie « identity » de ta session navigateur. Bandcamp bloque le login par
 formulaire hors navigateur (reCAPTCHA Enterprise sur `/login_cb` : le jeton exigé ne peut être produit
 que par un vrai navigateur), donc l'appli ne le propose pas. La case
@@ -144,20 +227,20 @@ sur disque, et la déconnexion est implicite à la fermeture.
 - Cette logique est pure (aucun audio) et testée à fond : `cargo test sequence`.
 
 ## Diagnostic audio
-`BCPLAYER_DEBUG=1 ./target/release/bcplayer-gtk` affiche sur stderr la fréquence de chaque piste et celle de la sortie.
+`BANDOXYDE_DEBUG=1 ./target/release/bandoxyde-gtk` affiche sur stderr la fréquence de chaque piste et celle de la sortie.
 Pendant la lecture, `pw-top` (PipeWire) montre la fréquence réellement utilisée par le flux.
 
 ## Performances et robustesse
 - Agents HTTP partagés (pool de connexions réutilisées) avec timeout de 30 s sur les pages/API. Les flux audio n'ont **pas de plafond global** (un morceau long doit pouvoir durer) mais des timeouts de connexion (10 s) et d'inactivité par lecture (30 s) : un flux bloqué échoue vite, un flux lent mais vivant réussit.
-- **Anti-429** : limitation de débit côté client (300 ms minimum entre deux requêtes vers bandcamp.com) et retries automatiques sur HTTP 429/503 (respect de `Retry-After` plafonné à 30 s, sinon backoff 2^n, 6 tentatives max) sur les pages, API JSON et formulaires. Après un 429, **toutes** les requêtes bandcamp.com sont suspendues le temps indiqué : Bandcamp limite aussi le volume (≈100 pages HTML d'affilée avant 429, mesuré), cette pause laisse le compteur se remplir au lieu d'enchaîner les échecs. Le pré-téléchargement hors-ligne (arrière-plan, après synchro) est allégé et espacé (100 éléments par liste, ~1 s entre chaque) pour ne pas saturer.
-- Si le téléchargement d'une piste échoue (URL signée expirée…), la lecture en cours n'est pas interrompue. L'appli relit alors la page
+- **Anti-429** : limitation de débit côté client (300 ms minimum entre deux requêtes vers bandcamp.com) et retries automatiques sur HTTP 429/503 sur les pages, API JSON et formulaires. Après un **429**, l'appli attend **1 minute** au moins (davantage si `Retry-After` l'exige, jusqu'à 10 min), affiche un message dans l'interface (« Bandcamp limite les requêtes, nouvelle tentative dans 1 min ») et abandonne après 3 nouvelles tentatives. Après un 503 : `Retry-After` plafonné à 30 s, sinon backoff 2^n, 6 tentatives max. Pendant une pause, **toutes** les requêtes bandcamp.com sont suspendues : Bandcamp limite aussi le volume (≈100 pages HTML d'affilée avant 429, mesuré), cette pause laisse le compteur se remplir au lieu d'enchaîner les échecs. Le pré-téléchargement hors-ligne (arrière-plan, après synchro) est allégé et espacé (100 éléments par liste, ~1 s entre chaque) pour ne pas saturer.
+- Si le téléchargement d'une piste échoue (URL signée expirée…), la lecture en cours n'est pas interrompue. Si l'album est téléchargé, la piste est lue depuis le disque ; sinon l'appli relit la page
   d'origine de la piste (une seule fois) pour obtenir une adresse fraîche, avec ton cookie si tu es connecté. Si cela échoue aussi, la
   piste est **sautée** (signalée) et la suivante est essayée : le saut fonctionne dans tous les modes (normal, aléatoire, répétition).
-- Infos d'album mises en cache sur disque (`~/.cache/bcplayer/albums/`, fraîcheur 7 jours, entrées périmées rafraîchies en arrière-plan) : en lecture de playlist, l'en-tête reprend les infos de l'album de la piste **instantanément** dès la deuxième lecture.
+- Infos d'album mises en cache sur disque (`~/.cache/bandoxyde/albums/`, fraîcheur 7 jours, entrées périmées rafraîchies en arrière-plan) : en lecture de playlist, l'en-tête reprend les infos de l'album de la piste **instantanément** dès la deuxième lecture.
 - La piste suivante est pré-téléchargée en arrière-plan (3 tentatives max par piste, un seul téléchargement à la fois par piste). Les octets
   sont repérés par l'**identité de la piste** (son flux ou son fichier), jamais par sa position dans la file : changer d'album ne peut donc pas
   faire jouer la piste d'un autre album. Les infos d'album des pistes à venir sont pré-chargées dans le même cache, sans bloquer l'interface.
-- **Lecture gapless** : à moins de 3 s de la fin d'une piste, la suivante (déjà pré-téléchargée) est ajoutée à la suite dans le même sink rodio — aucun blanc entre les pistes quand leur format est identique à la sortie (cas général : mp3 44,1 kHz stéréo). Sinon (fréquence/canaux différents), repli sur le remplacement de sink habituel. Désactivable avec la variable d'environnement `BCPLAYER_NOGAPLESS=1`.
+- **Lecture gapless** : à moins de 3 s de la fin d'une piste, la suivante (déjà pré-téléchargée) est ajoutée à la suite dans le même sink rodio — aucun blanc entre les pistes quand leur format est identique à la sortie (cas général : mp3 44,1 kHz stéréo). Sinon (fréquence/canaux différents), repli sur le remplacement de sink habituel. Désactivable avec la variable d'environnement `BANDOXYDE_NOGAPLESS=1`.
 - Lecture d'une playlist locale : les pages de ses entrées sont rechargées en parallèle borné (4 threads).
 - Caches disque plafonnés (éviction des plus anciennes) : pochettes ~1500 fichiers, infos d'album ~2000. Textures en mémoire : 60 max (~30 Mo).
 - Écritures de caches atomiques (tmp unique + rename) en 0600 ; les pochettes ne sont mises en cache que si les octets ressemblent à une image (magic JPEG/PNG/GIF/WebP), et une pochette en échec peut être réessayée plus tard.
@@ -168,25 +251,27 @@ Pendant la lecture, `pw-top` (PipeWire) montre la fréquence réellement utilis�
 - `src/bandcamp.rs` : téléchargement + extraction de `data-tralbum` (testé : `cargo test`)
 - `src/playlists.rs` : liste (`api/fan_collection/1/playlists`, cookie requis pour les privées) + détail
   (`PlaylistPage[data-blob]` → pistes avec `streamUrl`, pochette et album par piste)
-- `src/local.rs`  : playlists locales (JSON 0600 dans `~/.config/bcplayer/`, entrées = URL de pages)
-- `src/config.rs`  : configuration persistante (`~/.config/bcplayer/config.json`, 0600) — dossier de téléchargement par défaut
-- `src/offline.rs` : téléchargement mp3 hors ligne (`~/.local/share/bcplayer/music` par défaut, surchargeable) + index
+- `src/local.rs`  : playlists locales (JSON 0600 dans `~/.config/bandoxyde/`, entrées = URL de pages)
+- `src/config.rs`  : configuration persistante (`~/.config/bandoxyde/config.json`, 0600) — dossier de téléchargement par défaut
+- `src/offline.rs` : téléchargement mp3 hors ligne (`~/.local/share/bandoxyde/music` par défaut, surchargeable) + index
   + relecture depuis le disque quand une URL a déjà été téléchargée
 - `src/discover.rs` : recherche globale (`bcsearch_public_api/1/autocomplete_elastic`) + discover
   (`discover/2/get`) de Bandcamp, sans cookie ; filtres lieu/période côté client
-- `src/infocache.rs` : cache disque des infos d'album (`~/.cache/bcplayer/albums/`, fraîcheur 7 jours)
+- `src/infocache.rs` : cache disque des infos d'album (`~/.cache/bandoxyde/albums/`, fraîcheur 7 jours)
 - `src/player.rs`  : lecteur + file d'attente (rodio/symphonia), indépendant de l'interface — enchaînement gapless via `Sink::append` + sondage `Player::poll`
 - `src/sequence.rs` : ordre de lecture pur (suivant/précédent, aléatoire en sac, répétition, candidates à essayer en cas d'erreur)
+- `src/tags.rs` : tags des albums (lecture sur la page de l'élément, cache disque) pour le filtre « Tag » de Collection/Souhaits
+- `src/locations.rs` : lieu des artistes (lecture sur la page de l'artiste, cache disque) pour le filtre « Lieu » de Collection/Souhaits
 - `src/account.rs`, `src/library.rs`, `src/covers.rs`, `src/secrets.rs` : compte (cookie), cache + synchronisation des listes, pochettes, trousseau
 - `src/main.rs`    : CLI minimale
-- `src/bin/bcplayer-gtk/` : interface GTK4/libadwaita, découpée par rôle :
+- `src/bin/bandoxyde-gtk/` : interface GTK4/libadwaita, découpée par rôle :
   - `main.rs` (orchestration, ~70 lignes) · `ui.rs` (widgets et états partagés `Ui`) · `actions.rs` (chargements en arrière-plan)
   - `wiring.rs` (une fonction `wire_*` par groupe de widgets) · `handlers.rs` (un gestionnaire par thème d'événement) · `mpris.rs`
   - `audio.rs` (thread audio) · `events.rs` (`Cmd` / `Event`) · `common.rs` · `prelude.rs`
   - une page par module : `collection.rs`, `playlists_page.rs`, `local_page.rs`, `explorer.rs`, `info_header.rs`, `dialogs.rs`, `cover_cache.rs`
 
 ## Suite prévue
-5. Glisser-déposer pour réordonner (au lieu des boutons haut/bas)
+- Glisser-déposer pour réordonner (au lieu des boutons haut/bas)
 
 ## Développement
     cargo fmt --check                            # style (rustfmt.toml)
@@ -195,5 +280,4 @@ Pendant la lecture, `pw-top` (PipeWire) montre la fréquence réellement utilis�
     cargo test -- --ignored                      # tests `live_*` : ils interrogent vraiment Bandcamp
     xvfb-run -a dbus-run-session -- bash scripts/smoke-gui.sh   # test de fumée de l'interface (écran virtuel)
 
-L'intégration continue (`.github/workflows/ci.yml`) enchaîne ces vérifications. Ne modifie pas `Cargo.lock` à la main : il est au format 4 et
-fixe des versions qui exigent Rust ≥ 1.88.
+Ne modifie pas `Cargo.lock` à la main : il est au format 4 et fixe des versions qui exigent Rust ≥ 1.88.

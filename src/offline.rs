@@ -1,5 +1,5 @@
 //! Téléchargement hors ligne : un album est enregistré en mp3 dans un répertoire
-//! dédié (`~/.local/share/bcplayer/music` par défaut, ou un dossier choisi), sous la forme
+//! dédié (`~/.local/share/bandoxyde/music` par défaut, ou un dossier choisi), sous la forme
 //! `<root>/<Artiste>/<Album>/NN - Titre.mp3` + `cover.jpg` + `album.json` (infos complètes).
 //!
 //! Un index `<root>/index.json` associe les URL de page (album **et** chaque morceau)
@@ -20,7 +20,7 @@ pub fn data_root() -> Result<PathBuf> {
         Some(x) => PathBuf::from(x),
         None => std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")).context("HOME non défini")?,
     };
-    Ok(base.join("bcplayer").join("music"))
+    Ok(base.join("bandoxyde").join("music"))
 }
 
 /// Racines consultées pour la lecture hors ligne : le répertoire de téléchargement
@@ -285,13 +285,103 @@ pub fn try_load_album(page_url: &str, root: &Path) -> Option<Album> {
     album_from_dir(&entry.dir).ok()
 }
 
+/// Un album téléchargé, tel que listé dans l'onglet Local.
+#[derive(Debug, Clone)]
+pub struct LocalAlbum {
+    pub page_url: String,
+    pub dir: PathBuf,
+    pub title: String,
+    pub artist: String,
+    pub tracks: usize,
+    /// Pochette locale (`file://…/cover.jpg`), si le dossier en contient une.
+    pub cover_url: Option<String>,
+}
+
+/// Albums téléchargés dans les `roots` (index de chaque racine), triés par artiste puis par titre.
+/// Les entrées dont le dossier a disparu ou n'a plus d'album.json sont ignorées ; un même dossier
+/// n'apparaît qu'une fois (album téléchargé via la page de l'album et via celle d'un morceau).
+pub fn list_albums(roots: &[PathBuf]) -> Vec<LocalAlbum> {
+    let mut seen = std::collections::HashSet::new();
+    let mut out = vec![];
+    for root in roots {
+        for (url, e) in load_index(root).albums {
+            if !e.dir.join("album.json").is_file() || !seen.insert(e.dir.clone()) {
+                continue;
+            }
+            let cover = e.dir.join("cover.jpg");
+            let cover_url = cover.is_file().then(|| format!("file://{}", cover.display()));
+            out.push(LocalAlbum { page_url: url, dir: e.dir, title: e.title, artist: e.artist, tracks: e.tracks, cover_url });
+        }
+    }
+    out.sort_by_key(|a| (a.artist.to_lowercase(), a.title.to_lowercase(), a.dir.clone()));
+    out
+}
+
+/// Réunit plusieurs albums en une seule file (lecture de « tous les albums d'un artiste ») :
+/// en-tête au nom de `title`, pistes renumérotées à la suite. Sans page d'origine : `info.url` est vide
+/// (comme pour une playlist), donc pas de « + » ni de téléchargement sur cet en-tête.
+pub fn combine_albums(title: &str, albums: Vec<Album>) -> Option<Album> {
+    let mut it = albums.into_iter();
+    let first = it.next()?;
+    let mut info = first.info.clone();
+    let mut tracks = first.tracks;
+    for a in it {
+        tracks.extend(a.tracks);
+    }
+    for (i, t) in tracks.iter_mut().enumerate() {
+        t.number = i as u32 + 1;
+    }
+    info.url = String::new();
+    info.page_album_url = None;
+    info.title = title.to_string();
+    info.release = None;
+    info.tags = vec![];
+    info.about = None;
+    info.credits = None;
+    info.track_count = tracks.len();
+    info.duration_secs = tracks.iter().map(|t| t.duration_secs).sum();
+    Some(Album { info, tracks })
+}
+
+/// Cherche sur disque (index des téléchargements) le fichier mp3 d'une piste chargée depuis le réseau.
+///
+/// Utilisée à la lecture, avant le réseau : l'album peut avoir été téléchargé
+/// alors que la file vient d'un clic en ligne (donc sans `local_file`). Un album est retenu si l'une des
+/// pages de la piste figure dans l'index, ou si son titre est celui de l'album de la piste ; la piste est
+/// ensuite retrouvée par titre (puis par numéro quand l'album a été identifié par son adresse).
+pub fn find_local_track(t: &Track, roots: &[PathBuf]) -> Option<PathBuf> {
+    let norm = |s: &str| s.trim().to_lowercase();
+    let pages: Vec<&str> = [t.url.as_deref(), t.album_url.as_deref()].into_iter().flatten().collect();
+    for root in roots {
+        let idx = load_index(root);
+        for (key, entry) in &idx.albums {
+            let by_url = pages.contains(&key.as_str());
+            if !by_url && (t.album.trim().is_empty() || norm(&entry.title) != norm(&t.album)) {
+                continue;
+            }
+            let Ok(album) = album_from_dir(&entry.dir) else { continue };
+            let found = album.tracks.iter().find(|x| norm(&x.title) == norm(&t.title)).or_else(|| {
+                if by_url {
+                    album.tracks.iter().find(|x| x.number == t.number)
+                } else {
+                    None
+                }
+            });
+            if let Some(f) = found.and_then(|x| x.local_file.clone()) {
+                return Some(f);
+            }
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::bandcamp::{AlbumInfo, Release};
 
     fn temp_root() -> PathBuf {
-        let d = std::env::temp_dir().join(format!("bcplayer-test-offline-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("bandoxyde-test-offline-{}", std::process::id()));
         let _ = fs::remove_dir_all(&d);
         d
     }
@@ -373,6 +463,30 @@ mod tests {
         // Pochette locale en file://.
         assert!(loaded.info.art_url.as_deref().unwrap().starts_with("file://"));
         assert!(loaded.tracks[0].art_url.as_deref().unwrap().starts_with("file://"));
+        // Repli à la lecture : une piste « réseau » (sans local_file) retrouve son fichier sur disque.
+        let roots = vec![root.clone()];
+        let mut net = album.tracks[1].clone(); // pas de local_file, album_url None, url = page du morceau
+        assert!(net.local_file.is_none());
+        let p = find_local_track(&net, &roots).expect("repli par titre d'album");
+        assert!(p.exists() && p.to_string_lossy().contains("02 - "));
+        net.title = "Autre titre".into();
+        assert!(find_local_track(&net, &roots).is_none()); // titre inconnu, album identifié par son titre seulement
+        net.album_url = Some("https://noah390.bandcamp.com/album/lacunae".into());
+        assert!(find_local_track(&net, &roots).is_some()); // par adresse d'album : repli par numéro
+        net.album = "Ailleurs".into();
+        net.album_url = None;
+        assert!(find_local_track(&net, &roots).is_none());
+        // Plusieurs albums réunis en une file.
+        let both = combine_albums("Noah", vec![loaded.clone(), loaded.clone()]).unwrap();
+        assert_eq!(both.tracks.len(), 4);
+        assert_eq!(both.tracks.iter().map(|t| t.number).collect::<Vec<_>>(), vec![1, 2, 3, 4]);
+        assert!(both.info.url.is_empty() && both.info.title == "Noah" && both.info.track_count == 4);
+        assert!(combine_albums("x", vec![]).is_none());
+        // Liste des albums téléchargés (onglet Local).
+        let listed = list_albums(&roots);
+        assert_eq!(listed.len(), 1);
+        assert_eq!((listed[0].artist.as_str(), listed[0].title.as_str(), listed[0].tracks), ("Noah", "Lacunae", 2));
+        assert!(listed[0].cover_url.as_deref().unwrap().ends_with("/cover.jpg"));
         // Dossier sans album.json = None, pas de panic.
         assert!(try_load_album("https://noah390.bandcamp.com/album/lacunae", &root).is_some());
         let empty = temp_root().join("x");
@@ -402,7 +516,7 @@ mod tests {
 
     /// Dossier temporaire propre à chaque test (les tests s'exécutent en parallèle).
     fn tmp(tag: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("bcplayer-offline-{tag}-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("bandoxyde-offline-{tag}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&d);
         fs::create_dir_all(&d).unwrap();
         d

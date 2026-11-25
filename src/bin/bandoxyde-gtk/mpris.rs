@@ -8,7 +8,7 @@ pub(crate) async fn setup(ui: &Ui) -> Option<MprisPlayer> {
     let Ui { volume, cur_pos, playing, tx, .. } = ui.clone();
 
     match MprisPlayer::builder(APP_ID)
-        .identity("Bandcamp Player")
+        .identity(APP_NAME)
         .desktop_entry(APP_ID)
         .can_play(true)
         .can_pause(true)

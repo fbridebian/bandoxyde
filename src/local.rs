@@ -1,7 +1,7 @@
 //! Playlists **locales** : l'utilisateur nomme une playlist et y ajoute un morceau
 //! (URL de page `/track/…`) ou un album entier (URL de page `/album/…`).
 //!
-//! Stockage JSON dans `~/.config/bcplayer/local_playlists.json` (droits 0600,
+//! Stockage JSON dans `~/.config/bandoxyde/local_playlists.json` (droits 0600,
 //! écriture atomique). Les entrées sont des URL de *pages*, pas des URL de flux :
 //! les URL de streaming signées expirent, les pages non. À la lecture, chaque
 //! entrée est résolue en pistes en rechargeant sa page, comme un album direct.
@@ -92,7 +92,7 @@ fn config_base() -> Result<PathBuf> {
 }
 
 fn db_path_in(base: &Path) -> PathBuf {
-    base.join("bcplayer").join("local_playlists.json")
+    base.join("bandoxyde").join("local_playlists.json")
 }
 
 fn load_in(base: &Path) -> Result<LocalDb> {
@@ -440,7 +440,7 @@ mod tests {
     use crate::bandcamp::Release;
 
     fn temp_base() -> PathBuf {
-        let d = std::env::temp_dir().join(format!("bcplayer-test-local-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("bandoxyde-test-local-{}", std::process::id()));
         let _ = fs::remove_dir_all(&d);
         d
     }

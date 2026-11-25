@@ -103,13 +103,14 @@ impl Ui {
 
         // --- Onglets : Lecteur | Collection | Souhaits
         let state = Rc::new(State::default());
-        let col_view = build_list_page(ListKind::Collection, covers.clone(), {
+        let locs = LocFilter::load(); // lieux d'artistes (cache disque), partagés par Collection et Souhaits
+        let col_view = build_list_page(ListKind::Collection, covers.clone(), locs.clone(), {
             let t = ev_tx.clone();
             move || {
                 let _ = t.try_send(Event::ShowLogin);
             }
         });
-        let wish_view = build_list_page(ListKind::Wishlist, covers.clone(), {
+        let wish_view = build_list_page(ListKind::Wishlist, covers.clone(), locs.clone(), {
             let t = ev_tx.clone();
             move || {
                 let _ = t.try_send(Event::ShowLogin);
@@ -215,7 +216,7 @@ impl Ui {
 
         let window = adw::ApplicationWindow::builder()
             .application(app)
-            .title("Bandcamp")
+            .title(APP_NAME)
             .default_width(620)
             .default_height(700)
             .content(&toolbar)
