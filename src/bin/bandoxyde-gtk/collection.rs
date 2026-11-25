@@ -1,7 +1,147 @@
-//! Onglets Collection et Souhaits : liste virtualisée avec filtre, synchronisation et pochettes.
+//! Onglets Collection et Souhaits : liste virtualisée avec filtre, synchronisation et pochettes,
+//! rangée par artiste (ligne dépliable par artiste, ses albums dessous).
 
 use crate::prelude::*;
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
 use std::sync::atomic::{AtomicBool, Ordering};
+
+/// Action du bouton ▶ d'un artiste : (nom, adresses de ses albums). Posée après coup par `wire_lists`.
+pub(crate) type PlayArtist = Rc<RefCell<Option<Rc<dyn Fn(String, Vec<String>)>>>>;
+
+/// Un artiste de Collection / Souhaits : ses éléments (dans l'ordre de la liste, du plus récent au plus ancien).
+/// Les artistes sont eux-mêmes rangés par leur élément le plus récent.
+pub(crate) struct Group {
+    /// Nom de l'artiste passé par `fold` (clé de regroupement et mémoire des artistes dépliés).
+    key: String,
+    /// Nom affiché.
+    artist: String,
+    /// Pochette de l'artiste : celle de son élément le plus récent.
+    cover: Option<String>,
+    items: Vec<Item>,
+}
+
+/// Contenu d'une ligne de l'arbre : GTK appelle `create_func` pour *chaque* ligne (y compris les éléments, pour savoir
+/// s'ils ont des enfants), donc les deux niveaux portent le même type d'objet et on les distingue par ce `match`.
+pub(crate) enum Node {
+    Group(Group),
+    Item(Item),
+}
+
+/// Arbre à deux niveaux au-dessus de `groups` : artistes, puis leurs éléments (créés au premier dépliage seulement).
+/// `autoexpand` : tous les artistes sont dépliés (filtre actif), comme dans « Albums locaux ».
+fn make_tree(groups: &gtk::gio::ListStore, autoexpand: bool) -> gtk::TreeListModel {
+    gtk::TreeListModel::new(groups.clone(), false, autoexpand, |obj| {
+        let boxed = obj.downcast_ref::<glib::BoxedAnyObject>()?;
+        let node = boxed.borrow::<Node>();
+        let Node::Group(group) = &*node else { return None }; // un élément n'a pas d'enfants
+        let children = gtk::gio::ListStore::new::<glib::BoxedAnyObject>();
+        let rows: Vec<glib::BoxedAnyObject> =
+            group.items.iter().cloned().map(|it| glib::BoxedAnyObject::new(Node::Item(it))).collect();
+        children.splice(0, 0, &rows);
+        Some(children.upcast())
+    })
+}
+
+/// Demande un regroupement par artiste au prochain tour de la boucle GTK (les demandes multiples sont fusionnées).
+fn schedule_regroup(lv: &Rc<ListView>) {
+    if lv.regroup_pending.replace(true) {
+        return;
+    }
+    let lv = lv.clone();
+    glib::idle_add_local_once(move || {
+        lv.regroup_pending.set(false);
+        regroup(&lv);
+    });
+}
+
+/// Reconstruit les artistes à partir de la liste filtrée. L'ordre des artistes est celui de leur premier élément
+/// dans la liste (Bandcamp : du plus récent au plus ancien), donc le dernier achat / souhait en tête.
+/// Sans filtre, les artistes ouverts par l'utilisateur le restent ; avec un filtre, tous sont dépliés
+/// et l'état d'avant le filtre est retrouvé quand on l'efface.
+fn regroup(lv: &ListView) {
+    let filter_active = !lv.query.borrow().is_empty() || !lv.loc_query.borrow().is_empty() || !lv.tag_query.borrow().is_empty();
+    let mut order: Vec<Group> = Vec::new();
+    let mut index: HashMap<String, usize> = HashMap::new();
+    let mut hasher = DefaultHasher::new();
+    filter_active.hash(&mut hasher);
+    lv.sort_az.get().hash(&mut hasher);
+    for i in 0..lv.filtered.n_items() {
+        let Some(obj) = lv.filtered.item(i).and_downcast::<glib::BoxedAnyObject>() else { continue };
+        let it = obj.borrow::<Item>().clone();
+        (&it.url, &it.title, &it.artist, &it.art_url).hash(&mut hasher);
+        let key = library::fold(&it.artist);
+        let idx = match index.get(&key) {
+            Some(&n) => n,
+            None => {
+                let artist = if it.artist.trim().is_empty() { "Artiste inconnu".to_string() } else { it.artist.clone() };
+                order.push(Group { key: key.clone(), artist, cover: None, items: vec![] });
+                index.insert(key, order.len() - 1);
+                order.len() - 1
+            }
+        };
+        let g = &mut order[idx];
+        if g.cover.is_none() {
+            g.cover = it.art_url.clone();
+        }
+        g.items.push(it);
+    }
+    // Par défaut : ordre de première apparition (dernier ajout en tête). A → Z : par nom, « artiste inconnu » à la fin.
+    if lv.sort_az.get() {
+        order.sort_by(|a, b| (a.key.is_empty(), &a.key).cmp(&(b.key.is_empty(), &b.key)));
+    }
+    // Même contenu qu'au dernier passage (lecture des tags/lieux, synchro sans nouveauté) : on ne touche à rien,
+    // ce qui évite de replier les artistes et de remonter la liste.
+    let sig = hasher.finish();
+    if sig == lv.last_sig.get() {
+        update_status(lv);
+        return;
+    }
+    lv.last_sig.set(sig);
+
+    // Artistes ouverts par l'utilisateur : relevés seulement si l'arbre précédent n'était pas déplié d'office.
+    if !lv.tree_autoexpanded.get() {
+        let old = lv.tree.borrow().clone();
+        let mut open = lv.open.borrow_mut();
+        open.clear();
+        for i in 0..old.n_items() {
+            let Some(row) = old.row(i) else { continue };
+            if row.depth() == 0 && row.is_expanded() {
+                if let Some(o) = row.item().and_downcast::<glib::BoxedAnyObject>() {
+                    if let Node::Group(g) = &*o.borrow::<Node>() {
+                        open.insert(g.key.clone());
+                    }
+                }
+            }
+        }
+    }
+
+    lv.selection.set_model(None::<&gtk::TreeListModel>);
+    let objs: Vec<glib::BoxedAnyObject> = order.into_iter().map(|g| glib::BoxedAnyObject::new(Node::Group(g))).collect();
+    lv.groups.splice(0, lv.groups.n_items(), &objs);
+    let tree = make_tree(&lv.groups, filter_active);
+    if !filter_active {
+        let open = lv.open.borrow();
+        if !open.is_empty() {
+            // À l'envers : déplier une ligne ne décale pas celles qui la précèdent.
+            for i in (0..tree.n_items()).rev() {
+                let Some(row) = tree.row(i) else { continue };
+                if let Some(o) = row.item().and_downcast::<glib::BoxedAnyObject>() {
+                    if matches!(&*o.borrow::<Node>(), Node::Group(g) if open.contains(&g.key)) {
+                        row.set_expanded(true);
+                    }
+                }
+            }
+        }
+    }
+    lv.selection.set_model(Some(&tree));
+    if lv.scroll_reset.replace(false) && tree.n_items() > 0 {
+        lv.view.scroll_to(0, gtk::ListScrollFlags::NONE, None); // changement d'ordre : on repart du haut
+    }
+    *lv.tree.borrow_mut() = tree;
+    lv.tree_autoexpanded.set(filter_active);
+    update_status(lv);
+}
 
 /// Lieux des artistes, partagés par Collection et Souhaits (une seule table, un seul lecteur de fond).
 pub(crate) struct LocFilter {
@@ -264,6 +404,24 @@ pub(crate) struct ListView {
     pub(crate) store: gtk::gio::ListStore,
     pub(crate) filter: gtk::CustomFilter,
     pub(crate) filtered: gtk::FilterListModel,
+    /// Sélection (aucune) posée sur l'arbre artistes → éléments ; son modèle est remplacé à chaque regroupement.
+    pub(crate) selection: gtk::NoSelection,
+    /// Un élément par artiste (`Group`), dans l'ordre d'affichage.
+    groups: gtk::gio::ListStore,
+    tree: RefCell<gtk::TreeListModel>,
+    /// L'arbre courant a été déplié d'office (filtre actif) : son état n'est pas celui de l'utilisateur.
+    tree_autoexpanded: Cell<bool>,
+    /// Artistes (clé `fold`) ouverts par l'utilisateur hors filtre.
+    open: RefCell<HashSet<String>>,
+    /// Empreinte de la liste filtrée au dernier regroupement.
+    last_sig: Cell<u64>,
+    regroup_pending: Cell<bool>,
+    /// Artistes classés de A à Z (sinon par dernier ajout).
+    sort_az: Cell<bool>,
+    /// Le prochain regroupement remonte la liste en haut (changement d'ordre).
+    scroll_reset: Cell<bool>,
+    /// Action du bouton ▶ d'un artiste.
+    pub(crate) play_artist: PlayArtist,
     pub(crate) view: gtk::ListView,
     pub(crate) search: gtk::SearchEntry,
     /// Filtre libre par lieu de l'artiste (en plus de la recherche), comme le champ « Lieu » d'Explorer.
@@ -287,10 +445,11 @@ pub(crate) fn update_status(lv: &ListView) {
     let noun = |n: u32| if n == 1 { "élément" } else { "éléments" };
     let loc_active = !lv.loc_query.borrow().is_empty();
     let tag_active = !lv.tag_query.borrow().is_empty();
+    let artists = lv.groups.n_items();
     let mut base = if lv.query.borrow().is_empty() && !loc_active && !tag_active {
-        format!("{total} {}", noun(total))
+        format!("{artists} artiste(s) · {total} {}", noun(total))
     } else {
-        format!("{shown} sur {total} {}", noun(total))
+        format!("{artists} artiste(s) · {shown} sur {total} {}", noun(total))
     };
     if loc_active {
         let (known, all) = location_progress(lv);
@@ -339,61 +498,123 @@ pub(crate) fn build_list_page(kind: ListKind, covers: Rc<CoverCache>, locs: Rc<L
         }
     });
     let filtered = gtk::FilterListModel::new(Some(store.clone()), Some(filter.clone()));
-    let selection = gtk::NoSelection::new(Some(filtered.clone()));
+    // Puis regroupement par artiste : filtered → artistes (`regroup`) → arbre artistes/éléments → sélection → vue.
+    let groups = gtk::gio::ListStore::new::<glib::BoxedAnyObject>();
+    let tree = make_tree(&groups, false);
+    let selection = gtk::NoSelection::new(Some(tree.clone()));
+    let play_artist: PlayArtist = Rc::new(RefCell::new(None));
+    let cfg = bandoxyde::config::load();
+    let sort_az = match kind {
+        ListKind::Collection => cfg.collection_sort_az,
+        ListKind::Wishlist => cfg.wishlist_sort_az,
+    };
 
-    // Lignes : pochette | titre + artiste | icône lecture
+    // Lignes : [flèche] pochette | titre + sous-titre | icône lecture. Niveau 0 = artiste (pochette de son dernier
+    // élément, nombre d'éléments), niveau 1 = élément (titre, type) ; un clic sur un élément le charge.
     let factory = gtk::SignalListItemFactory::new();
-    factory.connect_setup(|_, item| {
-        let Some(item) = item.downcast_ref::<gtk::ListItem>() else { return };
-        let img = gtk::Image::from_icon_name(PLACEHOLDER_ICON);
-        img.set_pixel_size(48);
-        let title = gtk::Label::builder().xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).build();
-        let sub = gtk::Label::builder().xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).build();
-        sub.add_css_class("dim-label");
-        sub.add_css_class("caption");
-        let txt = gtk::Box::new(gtk::Orientation::Vertical, 2);
-        txt.set_hexpand(true);
-        txt.set_valign(gtk::Align::Center);
-        txt.append(&title);
-        txt.append(&sub);
-        let play = gtk::Image::from_icon_name("media-playback-start-symbolic");
-        play.add_css_class("dim-label");
-        let row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
-        row.set_margin_top(6);
-        row.set_margin_bottom(6);
-        row.set_margin_start(10);
-        row.set_margin_end(12);
-        row.append(&img);
-        row.append(&txt);
-        row.append(&play);
-        item.set_child(Some(&row));
+    factory.connect_setup({
+        let play_artist = play_artist.clone();
+        move |_, item| {
+            let Some(item) = item.downcast_ref::<gtk::ListItem>() else { return };
+            let img = gtk::Image::from_icon_name(PLACEHOLDER_ICON);
+            img.set_pixel_size(48);
+            let title = gtk::Label::builder().xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).build();
+            let sub = gtk::Label::builder().xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).build();
+            sub.add_css_class("dim-label");
+            sub.add_css_class("caption");
+            let txt = gtk::Box::new(gtk::Orientation::Vertical, 2);
+            txt.set_hexpand(true);
+            txt.set_valign(gtk::Align::Center);
+            txt.append(&title);
+            txt.append(&sub);
+            let play = gtk::Image::from_icon_name("media-playback-start-symbolic");
+            play.add_css_class("dim-label");
+            // ▶ des lignes d'artiste : lit tous ses albums. La ligne est relue au clic (la ligne GTK est recyclée).
+            let play_btn = gtk::Button::from_icon_name("media-playback-start-symbolic");
+            play_btn.add_css_class("flat");
+            play_btn.set_valign(gtk::Align::Center);
+            play_btn.set_tooltip_text(Some("Lire tous les albums de cet artiste"));
+            play_btn.connect_clicked({
+                let (weak, play_artist) = (item.downgrade(), play_artist.clone());
+                move |_| {
+                    let Some(item) = weak.upgrade() else { return };
+                    let Some(tree_row) = item.item().and_downcast::<gtk::TreeListRow>() else { return };
+                    let Some(obj) = tree_row.item().and_downcast::<glib::BoxedAnyObject>() else { return };
+                    let (name, urls) = match &*obj.borrow::<Node>() {
+                        Node::Group(g) => (g.artist.clone(), g.items.iter().filter_map(|i| i.url.clone()).collect::<Vec<_>>()),
+                        Node::Item(_) => return,
+                    };
+                    let action = play_artist.borrow().clone();
+                    if let (Some(f), false) = (action, urls.is_empty()) {
+                        f(name, urls);
+                    }
+                }
+            });
+            let row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+            row.set_margin_top(6);
+            row.set_margin_bottom(6);
+            row.set_margin_start(4);
+            row.set_margin_end(12);
+            row.append(&img);
+            row.append(&txt);
+            row.append(&play);
+            row.append(&play_btn);
+            let expander = gtk::TreeExpander::new();
+            expander.set_child(Some(&row));
+            item.set_child(Some(&expander));
+        }
     });
     factory.connect_bind({
         let covers = covers.clone();
         move |_, item| {
             let Some(item) = item.downcast_ref::<gtk::ListItem>() else { return };
-            let Some(obj) = item.item().and_downcast::<glib::BoxedAnyObject>() else { return };
-            let Some(row) = item.child().and_downcast::<gtk::Box>() else { return };
+            let Some(tree_row) = item.item().and_downcast::<gtk::TreeListRow>() else { return };
+            let Some(expander) = item.child().and_downcast::<gtk::TreeExpander>() else { return };
+            expander.set_list_row(Some(&tree_row));
+            let Some(obj) = tree_row.item().and_downcast::<glib::BoxedAnyObject>() else { return };
+            let Some(row) = expander.child().and_downcast::<gtk::Box>() else { return };
             let Some(img) = row.first_child().and_downcast::<gtk::Image>() else { return };
             let Some(txt) = img.next_sibling().and_downcast::<gtk::Box>() else { return };
+            let Some(play) = txt.next_sibling().and_downcast::<gtk::Image>() else { return };
+            let Some(play_btn) = play.next_sibling().and_downcast::<gtk::Button>() else { return };
             let Some(title) = txt.first_child().and_downcast::<gtk::Label>() else { return };
             let Some(sub) = title.next_sibling().and_downcast::<gtk::Label>() else { return };
-            let it = obj.borrow::<Item>();
-            title.set_label(&it.title);
-            sub.set_label(&format!("{} · {}", it.artist, kind_label(&it.kind)));
-            covers.show(&img, it.art_url.as_deref()); // téléchargée seulement pour les lignes visibles
+            let node = obj.borrow::<Node>();
+            match &*node {
+                Node::Group(g) => {
+                    let n = g.items.len();
+                    title.set_label(&g.artist);
+                    title.add_css_class("heading");
+                    sub.set_label(&format!("{n} {}", if n == 1 { "élément" } else { "éléments" }));
+                    img.set_pixel_size(48);
+                    play.set_visible(false);
+                    play_btn.set_visible(true);
+                    covers.show(&img, g.cover.as_deref()); // téléchargée seulement pour les lignes visibles
+                }
+                Node::Item(it) => {
+                    title.set_label(&it.title);
+                    title.remove_css_class("heading");
+                    sub.set_label(kind_label(&it.kind));
+                    img.set_pixel_size(40);
+                    play.set_visible(true);
+                    play_btn.set_visible(false);
+                    covers.show(&img, it.art_url.as_deref());
+                }
+            }
         }
     });
     factory.connect_unbind({
         let covers = covers.clone();
         move |_, item| {
             let Some(item) = item.downcast_ref::<gtk::ListItem>() else { return };
-            if let Some(img) = item.child().and_downcast::<gtk::Box>().and_then(|r| r.first_child()).and_downcast::<gtk::Image>() {
+            let Some(expander) = item.child().and_downcast::<gtk::TreeExpander>() else { return };
+            expander.set_list_row(None);
+            if let Some(img) = expander.child().and_downcast::<gtk::Box>().and_then(|r| r.first_child()).and_downcast::<gtk::Image>() {
                 covers.show(&img, None);
             }
         }
     });
-    let view = gtk::ListView::new(Some(selection), Some(factory));
+    let view = gtk::ListView::new(Some(selection.clone()), Some(factory));
     view.set_single_click_activate(true);
     view.set_show_separators(true);
 
@@ -403,6 +624,9 @@ pub(crate) fn build_list_page(kind: ListKind, covers: Rc<CoverCache>, locs: Rc<L
     loc.set_tooltip_text(Some("Filtrer par lieu de l'artiste (ex. « France », « Berlin »)"));
     let tag = gtk::Entry::builder().placeholder_text("Tag…").width_request(120).build();
     tag.set_tooltip_text(Some("Filtrer par tag de l'album (ex. « ambient », « jazz »). Les tags sont lus sur la page de chaque album : c'est long la première fois."));
+    let sort_dd = gtk::DropDown::from_strings(&["Dernier ajout", "A → Z"]);
+    sort_dd.set_selected(u32::from(sort_az));
+    sort_dd.set_tooltip_text(Some("Ordre des artistes"));
     let refresh_btn = gtk::Button::from_icon_name("view-refresh-symbolic");
     refresh_btn.add_css_class("flat");
     refresh_btn.set_tooltip_text(Some("Resynchroniser toute la liste avec Bandcamp"));
@@ -410,6 +634,7 @@ pub(crate) fn build_list_page(kind: ListKind, covers: Rc<CoverCache>, locs: Rc<L
     top.append(&search);
     top.append(&tag);
     top.append(&loc);
+    top.append(&sort_dd);
     top.append(&refresh_btn);
     let status = gtk::Label::builder().xalign(0.0).build();
     status.add_css_class("dim-label");
@@ -434,6 +659,16 @@ pub(crate) fn build_list_page(kind: ListKind, covers: Rc<CoverCache>, locs: Rc<L
         store,
         filter,
         filtered,
+        selection,
+        groups,
+        tree: RefCell::new(tree),
+        tree_autoexpanded: Cell::new(false),
+        open: RefCell::new(HashSet::new()),
+        last_sig: Cell::new(0),
+        regroup_pending: Cell::new(false),
+        sort_az: Cell::new(sort_az),
+        scroll_reset: Cell::new(false),
+        play_artist,
         view,
         search,
         loc,
@@ -446,11 +681,33 @@ pub(crate) fn build_list_page(kind: ListKind, covers: Rc<CoverCache>, locs: Rc<L
         locs,
         syncing: Cell::new(false),
     });
+    // Ordre des artistes : dernier ajout / A → Z (mémorisé dans la config, une valeur par liste).
+    sort_dd.connect_selected_notify({
+        let lv = lv.clone();
+        move |d| {
+            let az = d.selected() == 1;
+            if lv.sort_az.replace(az) == az {
+                return;
+            }
+            lv.scroll_reset.set(true);
+            schedule_regroup(&lv);
+            let wishlist = lv.kind == ListKind::Wishlist;
+            thread::spawn(move || {
+                let _ = bandoxyde::config::set_sort_az(wishlist, az);
+            });
+        }
+    });
+    // Tout changement de la liste filtrée (recherche, lieu, tag, synchro) relance le regroupement par artiste.
+    lv.filtered.connect_items_changed({
+        let lv = lv.clone();
+        move |_, _, _, _| schedule_regroup(&lv)
+    });
     lv.search.connect_search_changed({
         let lv = lv.clone();
         move |s| {
             *lv.query.borrow_mut() = library::fold(s.text().trim());
             lv.filter.changed(gtk::FilterChange::Different);
+            schedule_regroup(&lv); // même si la liste filtrée ne change pas, les artistes se (dé)plient selon le filtre
             if lv.filtered.n_items() > 0 {
                 lv.view.scroll_to(0, gtk::ListScrollFlags::NONE, None); // résultats depuis le haut
             }
@@ -463,6 +720,7 @@ pub(crate) fn build_list_page(kind: ListKind, covers: Rc<CoverCache>, locs: Rc<L
         move |e| {
             *lv.loc_query.borrow_mut() = library::fold(e.text().trim());
             lv.filter.changed(gtk::FilterChange::Different);
+            schedule_regroup(&lv);
             if lv.filtered.n_items() > 0 {
                 lv.view.scroll_to(0, gtk::ListScrollFlags::NONE, None);
             }
@@ -475,6 +733,7 @@ pub(crate) fn build_list_page(kind: ListKind, covers: Rc<CoverCache>, locs: Rc<L
         move |e| {
             *lv.tag_query.borrow_mut() = library::fold(e.text().trim());
             lv.filter.changed(gtk::FilterChange::Different);
+            schedule_regroup(&lv);
             if lv.filtered.n_items() > 0 {
                 lv.view.scroll_to(0, gtk::ListScrollFlags::NONE, None);
             }

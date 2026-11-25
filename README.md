@@ -157,7 +157,16 @@ Test MPRIS : `playerctl -p io.github.bandoxyde status` · `playerctl -p io.githu
     la barre d'état indique « tags lus : N/M ».
   - Liste virtualisée : seules les lignes visibles sont construites ; les pochettes ne se téléchargent que pour elles
     (cache disque `~/.cache/bandoxyde/covers`, 60 textures en mémoire au maximum, ~30 Mo au pire).
-  - Un clic charge l'album dans le lecteur.
+  - Rangés **par artiste**, comme les albums locaux : une ligne dépliable par artiste (pochette de son élément le plus récent,
+    nombre d'éléments), ses albums dessous. Les artistes sont classés par leur **dernier achat / souhait** (le plus récent en tête),
+    les éléments d'un artiste du plus récent au plus ancien. Un filtre (recherche, lieu ou tag) déplie les artistes retenus ; en
+    l'effaçant, on retrouve les artistes que tu avais ouverts. Un clic sur un artiste le (dé)plie.
+  - **Ordre des artistes** : menu à côté du champ « Lieu » — « Dernier ajout » (par défaut, l'artiste du dernier achat / souhait
+    en tête) ou « A → Z » ; choix mémorisé séparément pour Collection et Souhaits (`~/.config/bandoxyde/config.json`).
+  - Le bouton ▶ d'un artiste lit **tous ses albums** à la suite, dans l'ordre affiché, sous son nom : chaque album vient du disque
+    s'il est téléchargé, sinon de Bandcamp (une requête par album, espacées de 0,3 s ; un toast signale le chargement et les
+    albums qui n'ont pas pu être lus).
+  - Un clic sur un album charge l'album dans le lecteur.
   - La déconnexion supprime aussi les listes en cache.
 - Le cookie n'est envoyé qu'aux domaines bandcamp.com (jamais aux domaines personnels d'artistes, redirections comprises).
   Pour les pages d'album, la meilleure qualité de flux proposée est retenue (`BANDOXYDE_DEBUG=1` l'affiche).

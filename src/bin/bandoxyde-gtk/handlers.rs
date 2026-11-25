@@ -18,6 +18,7 @@ pub(crate) async fn handle_event(ui: &Ui, act: &Actions, mpris: &Option<MprisPla
         | Event::Tags(..)
         | Event::TagsDone { .. } => on_lists(ui, ev),
         Event::Error(_)
+        | Event::Info(_)
         | Event::Toast(_)
         | Event::Explorer { .. }
         | Event::Local(_)
@@ -465,7 +466,7 @@ fn on_misc(ui: &Ui, act: &Actions, ev: Event) {
     let Ui { toasts, covers, xv, x_state, downloading, .. } = ui;
     let Actions { rebuild_local, .. } = act;
     match ev {
-        Event::Error(msg) => {
+        Event::Error(msg) | Event::Info(msg) => {
             toasts.add_toast(toast(&msg));
         }
         Event::Toast(result) => {

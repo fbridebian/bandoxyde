@@ -48,9 +48,10 @@ pub(crate) fn wire_local(ui: &Ui) {
 /// Collection et Souhaits : actualisation et clic sur une ligne.
 pub(crate) fn wire_lists(ui: &Ui, act: &Actions) {
     let Ui { col_view, wish_view, ev_tx, .. } = ui.clone();
-    let Actions { load_url, request, .. } = act.clone();
+    let Actions { load_url, load_artist, request, .. } = act.clone();
     for lv in [&col_view, &wish_view] {
         let kind = lv.kind;
+        *lv.play_artist.borrow_mut() = Some(load_artist.clone()); // bouton ▶ des lignes d'artiste
         // Champ « Lieu » : les lieux manquants sont lus en arrière-plan (voir `sync_locations`).
         // Ce gestionnaire est connecté après celui de `build_list_page`, qui a déjà mis la requête à jour.
         lv.loc.connect_changed({
@@ -69,8 +70,16 @@ pub(crate) fn wire_lists(ui: &Ui, act: &Actions) {
         lv.view.connect_activate({
             let (lv, load_url) = (lv.clone(), load_url.clone());
             move |_, pos| {
-                let Some(obj) = lv.filtered.item(pos).and_downcast::<glib::BoxedAnyObject>() else { return };
-                let url = obj.borrow::<Item>().url.clone();
+                let Some(row) = lv.selection.item(pos).and_downcast::<gtk::TreeListRow>() else { return };
+                if row.depth() == 0 {
+                    row.set_expanded(!row.is_expanded()); // artiste : (dé)plier
+                    return;
+                }
+                let Some(obj) = row.item().and_downcast::<glib::BoxedAnyObject>() else { return };
+                let url = match &*obj.borrow::<Node>() {
+                    Node::Item(it) => it.url.clone(),
+                    Node::Group(_) => None,
+                };
                 if let Some(u) = url {
                     load_url(u);
                 }

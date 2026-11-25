@@ -14,6 +14,12 @@ pub struct Config {
     /// Répertoire de téléchargement mp3 choisi dans l'appli (`None` = valeur par défaut).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub download_dir: Option<PathBuf>,
+    /// Collection : artistes classés de A à Z (sinon par dernier ajout).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub collection_sort_az: bool,
+    /// Souhaits : artistes classés de A à Z (sinon par dernier ajout).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub wishlist_sort_az: bool,
 }
 
 fn base_dir() -> Option<PathBuf> {
@@ -71,6 +77,17 @@ pub fn set_download_dir(dir: &Path) -> Result<()> {
     save(&c)
 }
 
+/// Enregistre l'ordre des artistes de Collection (`wishlist` = faux) ou de Souhaits (`wishlist` = vrai).
+pub fn set_sort_az(wishlist: bool, az: bool) -> Result<()> {
+    let mut c = load();
+    if wishlist {
+        c.wishlist_sort_az = az;
+    } else {
+        c.collection_sort_az = az;
+    }
+    save(&c)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -81,7 +98,7 @@ mod tests {
         let _ = fs::remove_dir_all(&base);
         // Absent -> défaut.
         assert!(load_in(&base).download_dir.is_none());
-        let c = Config { download_dir: Some(PathBuf::from("/tmp/ma-musique")) };
+        let c = Config { download_dir: Some(PathBuf::from("/tmp/ma-musique")), ..Config::default() };
         save_in(&base, &c).unwrap();
         assert_eq!(load_in(&base).download_dir, Some(PathBuf::from("/tmp/ma-musique")));
         // Fichier illisible -> défaut, pas de panic.

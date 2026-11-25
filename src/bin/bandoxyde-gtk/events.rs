@@ -31,6 +31,8 @@ pub(crate) enum Event {
     Modes(bool, RepeatMode),
     Ended,
     Error(String),
+    /// Message d'information simple (toast), sans autre effet.
+    Info(String),
     /// Compte vérifié : (fan, identité + cookie gardé en mémoire, persisté sur disque ?).
     Account(Result<(Fan, String, bool), String>),
     /// Aucun cookie enregistré au démarrage.

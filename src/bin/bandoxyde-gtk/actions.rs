@@ -6,6 +6,8 @@ use crate::prelude::*;
 #[derive(Clone)]
 pub(crate) struct Actions {
     pub(crate) load_url: Rc<dyn Fn(String)>,
+    /// Lit tous les albums d'un artiste (nom, adresses des pages) en une seule file.
+    pub(crate) load_artist: Rc<dyn Fn(String, Vec<String>)>,
     pub(crate) load_playlist: Rc<dyn Fn(String)>,
     pub(crate) rebuild_local: Rc<dyn Fn()>,
     pub(crate) request: Rc<dyn Fn(ListKind, bool)>,
@@ -39,6 +41,53 @@ impl Actions {
                     // Le cookie n'est envoyé qu'aux domaines bandcamp.com (voir bandcamp::fetch_page).
                     let r = bandcamp::fetch_album_auth(&url, identity.as_deref()).map_err(|e| format!("{e:#}"));
                     let _ = ev_tx.send_blocking(Event::Tracks(r));
+                });
+            })
+        };
+        // Tous les albums d'un artiste de Collection / Souhaits, réunis en une file sous son nom. Chaque album vient du
+        // disque s'il est téléchargé, sinon de Bandcamp (une requête par album, espacées) ; ceux qui échouent sont sautés.
+        let load_artist: Rc<dyn Fn(String, Vec<String>)> = {
+            let (load_btn, ev_tx, state) = (load_btn.clone(), ev_tx.clone(), state.clone());
+            Rc::new(move |name: String, urls: Vec<String>| {
+                load_btn.set_sensitive(false);
+                let identity = state.identity.borrow().clone();
+                let ev_tx = ev_tx.clone();
+                thread::spawn(move || {
+                    if urls.len() > 1 {
+                        let _ = ev_tx.send_blocking(Event::Info(format!("Chargement des {} albums de {name}…", urls.len())));
+                    }
+                    let roots = offline::offline_roots();
+                    let (mut albums, mut failed, mut last_err, mut fetched) = (vec![], 0_usize, None, false);
+                    for url in &urls {
+                        if let Some(a) = roots.iter().find_map(|r| offline::try_load_album(url, r)) {
+                            albums.push(a);
+                            continue;
+                        }
+                        if fetched {
+                            thread::sleep(Duration::from_millis(300)); // discret avec Bandcamp
+                        }
+                        fetched = true;
+                        match bandcamp::fetch_album_auth(url, identity.as_deref()) {
+                            Ok(a) => albums.push(a),
+                            Err(e) => {
+                                failed += 1;
+                                last_err = Some(format!("{e:#}"));
+                            }
+                        }
+                    }
+                    let ev = if urls.len() == 1 && albums.len() == 1 {
+                        Event::Tracks(Ok(albums.remove(0)))
+                    } else {
+                        match offline::combine_albums(&name, albums) {
+                            Some(a) => Event::Tracks(Ok(a)),
+                            None => Event::Tracks(Err(last_err.unwrap_or_else(|| "aucun album lisible".into()))),
+                        }
+                    };
+                    let ok = matches!(ev, Event::Tracks(Ok(_)));
+                    let _ = ev_tx.send_blocking(ev);
+                    if ok && failed > 0 {
+                        let _ = ev_tx.send_blocking(Event::Info(format!("{failed} album(s) n'ont pas pu être chargés.")));
+                    }
                 });
             })
         };
@@ -390,6 +439,6 @@ impl Actions {
                 });
             })
         };
-        Actions { load_url, load_playlist, rebuild_local, request, request_playlists, request_discover, request_search, request_artist }
+        Actions { load_url, load_artist, load_playlist, rebuild_local, request, request_playlists, request_discover, request_search, request_artist }
     }
 }
