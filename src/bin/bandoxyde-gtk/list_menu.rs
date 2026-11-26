@@ -1,5 +1,6 @@
 //! Menu contextuel des lignes de Collection et Souhaits (clic droit ou bouton ⋮) : lire, ajouter à la file,
-//! ajouter à une playlist locale, télécharger, ouvrir sur Bandcamp — sans passer par le lecteur.
+//! ajouter à une playlist locale, télécharger (un album, ou tous ceux d'un artiste : voir `batch`),
+//! ouvrir sur Bandcamp — sans passer par le lecteur.
 
 use crate::prelude::*;
 
@@ -85,6 +86,7 @@ fn show_add_popover(more: &gtk::Button, urls: Vec<String>, label: &str, ev_tx: &
 /// Construit l'action « ouvrir le menu » des lignes de Collection / Souhaits.
 pub(crate) fn make_row_menu(ui: &Ui, act: &Actions) -> MenuFn {
     let (state, ev_tx, downloading, window) = (ui.state.clone(), ui.ev_tx.clone(), ui.downloading.clone(), ui.window.clone());
+    let ui = ui.clone();
     let Actions { load_url, load_artist, enqueue, .. } = act.clone();
     Rc::new(move |parent: &gtk::Widget, point: Option<(i32, i32)>, more: &gtk::Button, target: RowTarget| {
         let pop = gtk::Popover::new();
@@ -134,6 +136,10 @@ pub(crate) fn make_row_menu(ui: &Ui, act: &Actions) -> MenuFn {
                     let (more, ev_tx, state, urls) = (more.clone(), ev_tx.clone(), state.clone(), urls.clone());
                     let label = format!("{} album(s) de {name}", urls.len());
                     move || show_add_popover(&more, urls.clone(), &label, &ev_tx, &state)
+                });
+                menu_item(&pop, &col, "Télécharger tous les albums (mp3)", {
+                    let (ui, urls) = (ui.clone(), urls.clone());
+                    move || start_batch_download(urls.clone(), &ui)
                 });
                 menu_item(&pop, &col, "Ouvrir sur Bandcamp", {
                     let (window, ev_tx) = (window.clone(), ev_tx.clone());

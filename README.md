@@ -108,11 +108,18 @@ Test MPRIS : `playerctl -p io.github.bandoxyde status` · `playerctl -p io.githu
 - **Lecteur** : infos de l'album (pochette, titre, artiste, date de sortie, nombre de pistes et durée, tags, lien vers la page
   Bandcamp, bloc « À propos » repliable avec les crédits) puis file d'attente ; URL à coller en haut.
   Champ de recherche au-dessus de la file (filtre les lignes, insensible à la casse et aux accents).
-  Boutons dans l'en-tête : « + » (ajouter l'album à une playlist locale), téléchargement mp3 (dossier au choix,
+  Boutons dans l'en-tête : « + » (ajouter l'album à une playlist locale), « ♥ » (ajouter l'album ou le morceau aux **souhaits
+  Bandcamp**, compte connecté requis — voir ci-dessous), téléchargement mp3 (dossier au choix,
   voir « Hors ligne » ci-dessous) et dossier par défaut. Le **nom de l'artiste est cliquable** : cela ouvre
   l'onglet Explorer avec la liste de ses albums.
   Tout est facultatif : un champ absent de la page est simplement omis. La pochette est aussi affichée dans la barre du bas
   et transmise à MPRIS (applet du bureau).
+  - **Ajout aux souhaits (♥)** : l'appli relit la page avec ta session (elle porte les identifiants de l'élément et un jeton « crumb »),
+    puis envoie la même requête que le bouton cœur du site (`POST https://bandcamp.com/collect_item_cb`). Si l'élément est déjà dans
+    tes souhaits ou ta collection (listes de l'appli), rien n'est envoyé ; sinon un message confirme l'ajout et l'onglet Souhaits se
+    met à jour. Ce point d'accès **n'est pas documenté officiellement** : il peut changer. En cas d'échec, le message affiche la
+    réponse de Bandcamp (début du corps) ; les pages sur un **domaine personnalisé** d'artiste ne sont pas gérées (le cookie n'y est
+    jamais envoyé). Le retrait des souhaits n'est pas géré (à faire sur le site).
 - **Playlists** : visibles une fois connecté. Liste les playlists du compte **privées et publiques**
   (badge « privée »/« publique », recherche, « Charger plus » pour la pagination).
   Un clic charge la playlist dans le lecteur : l'en-tête affiche d'abord la playlist (pochette,
@@ -184,9 +191,13 @@ Test MPRIS : `playerctl -p io.github.bandoxyde status` · `playerctl -p io.githu
       *Télécharger (mp3)* (dans le dossier par défaut, en arrière-plan, un seul téléchargement à la fois ; un album déjà présent
       n'est pas retéléchargé) · *Ouvrir sur Bandcamp* (navigateur par défaut) ;
     - sur un **artiste** : *Lire tous les albums* · *Ajouter à la file* (tous ses albums) · *Ajouter à une playlist locale…* (tous ses albums,
-      une requête espacée de 0,3 s par album) · *Ouvrir sur Bandcamp* (page de l'artiste).
+      une requête espacée de 0,3 s par album) · *Télécharger tous les albums (mp3)* (téléchargement en lot, voir « Hors ligne ») ·
+      *Ouvrir sur Bandcamp* (page de l'artiste).
     Les pistes ajoutées sont numérotées à la suite dans l'onglet Lecteur ; en lecture aléatoire, elles rejoignent le cycle en cours
     à des places tirées au hasard.
+  - **Bouton ⤓ de la barre** (Collection uniquement) : télécharge en mp3 **la liste affichée** — toute la collection si aucun filtre,
+    sinon seulement les éléments retenus par la recherche, le lieu et le tag — après confirmation (nombre d'éléments et dossier de
+    destination). Même mécanisme que *Télécharger tous les albums* d'un artiste (voir « Hors ligne »).
   - La déconnexion supprime aussi les listes en cache.
 - Le cookie n'est envoyé qu'aux domaines bandcamp.com (jamais aux domaines personnels d'artistes, redirections comprises).
   Pour les pages d'album, la meilleure qualité de flux proposée est retenue (`BANDOXYDE_DEBUG=1` l'affiche).
@@ -200,6 +211,19 @@ Test MPRIS : `playerctl -p io.github.bandoxyde status` · `playerctl -p io.githu
   sous `<dossier>/<Artiste>/<Album>/NN - Titre.mp3` + `cover.jpg` + `album.json` (infos complètes : date, tags,
   « À propos », crédits), et un index `<dossier>/index.json` associe les URL de page (album et chaque
   morceau) au dossier.
+- **Téléchargement en lot, en tâche de fond** : *Télécharger tous les albums (mp3)* dans le menu d'un artiste (Collection et Souhaits),
+  ou le bouton ⤓ de la barre de la Collection (liste affichée, filtres compris). Les albums sont téléchargés **un par un** dans le dossier
+  par défaut, sans bloquer l'interface ; un **bandeau en haut de la fenêtre** indique l'avancement (« Téléchargement 12/87 : Artiste – Album »)
+  et porte un bouton **Annuler** (effectif à la fin de l'album en cours). Règles :
+  - un album déjà présent dans le dossier (index des téléchargements) est **ignoré**, donc on peut relancer un lot interrompu pour le
+    reprendre là où il s'était arrêté ; un album n'est jamais laissé tronqué (écriture dans un dossier `.part`, mise en place à la fin) ;
+  - un seul téléchargement à la fois : tant qu'un lot tourne, un autre téléchargement est refusé (message dans l'interface) ;
+  - ~1 s de pause entre deux albums (en plus de la limitation de débit habituelle, voir « Anti-429 ») ;
+  - une page définitivement inaccessible (album retiré, 404…) est comptée « en échec » mais **n'interrompt pas** le lot ; après
+    **5 échecs de suite** d'un autre type (réseau coupé, limitation de débit), le lot s'arrête et le message indique la dernière cause ;
+  - à la fin, un message résume : téléchargés, déjà présents, en échec (le détail de chaque échec est écrit dans le terminal, lignes
+    `[batch] <url> : <erreur>`) ; l'onglet Local › Albums locaux est mis à jour.
+  Comme pour le téléchargement d'un album, ce sont les flux mp3 de Bandcamp (voir ci-dessus) qui sont enregistrés.
 - **Lecture hors ligne automatique** : quand on sélectionne une URL déjà téléchargée (clic dans la
   collection, URL collée, `bandoxyde <url>`, entrée d'une playlist locale, onglet Local › Albums locaux), les pistes sont lues depuis le disque
   (`Track::local_file`), sans réseau ; la pochette vient du `cover.jpg` local. En CLI, `l` marque `[hors ligne]`.
@@ -278,6 +302,7 @@ Pendant la lecture, `pw-top` (PipeWire) montre la fréquence réellement utilis�
 
 ## Architecture
 - `src/bandcamp.rs` : téléchargement + extraction de `data-tralbum` (testé : `cargo test`)
+- `src/collect.rs` : ajout aux souhaits Bandcamp (`collect_item_cb` : identifiants de la page + crumb, testé sans réseau)
 - `src/playlists.rs` : liste (`api/fan_collection/1/playlists`, cookie requis pour les privées) + détail
   (`PlaylistPage[data-blob]` → pistes avec `streamUrl`, pochette et album par piste)
 - `src/local.rs`  : playlists locales (JSON 0600 dans `~/.config/bandoxyde/`, entrées = URL de pages)
@@ -298,10 +323,10 @@ Pendant la lecture, `pw-top` (PipeWire) montre la fréquence réellement utilis�
   - `wiring.rs` (une fonction `wire_*` par groupe de widgets) · `handlers.rs` (un gestionnaire par thème d'événement) · `mpris.rs`
   - `audio.rs` (thread audio) · `events.rs` (`Cmd` / `Event`) · `common.rs` · `prelude.rs`
   - `list_menu.rs` : menu contextuel des lignes de Collection / Souhaits (clic droit, ⋮) · `Cmd::Enqueue` / `Event::Queue` : ajout à la file
+  - `batch.rs` : téléchargement mp3 en lot en tâche de fond (menu des artistes, bouton ⤓ de la Collection) · `Event::BatchProgress` / `Event::BatchDone`
   - une page par module : `collection.rs`, `playlists_page.rs`, `local_page.rs`, `explorer.rs`, `info_header.rs`, `dialogs.rs`, `cover_cache.rs`
 
 ## Suite prévue
-- Itération 4 : téléchargement en tâche de fond de tous les albums d'un artiste / de la collection (ajoutera « Télécharger » au menu des artistes)
 - Glisser-déposer pour réordonner (au lieu des boutons haut/bas)
 
 ## Développement

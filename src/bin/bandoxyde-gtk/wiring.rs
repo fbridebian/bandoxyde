@@ -70,6 +70,12 @@ pub(crate) fn wire_lists(ui: &Ui, act: &Actions) {
             let r = request.clone();
             move |_| r(kind, true)
         });
+        if kind == ListKind::Collection {
+            lv.dl_btn.connect_clicked({
+                let (ui, lv) = (ui.clone(), lv.clone());
+                move |_| download_displayed(&ui, &lv)
+            });
+        }
         lv.view.connect_activate({
             let (lv, load_url) = (lv.clone(), load_url.clone());
             move |_, pos| {
@@ -284,7 +290,7 @@ pub(crate) fn wire_progress(ui: &Ui) {
 
 /// Boutons « + » : ajout à une playlist locale (barre du bas et en-tête).
 pub(crate) fn wire_add_buttons(ui: &Ui) {
-    let Ui { album_header, state, add_now_btn, tracks, now_idx, current_page_url, ev_tx, .. } = ui.clone();
+    let Ui { album_header, state, add_now_btn, tracks, now_idx, current_page_url, ev_tx, col_view, wish_view, .. } = ui.clone();
     // --- « + » barre du bas : ajoute le morceau en cours (sa page /track/… si connue,
     // sinon l'album du morceau) à une playlist locale.
     add_now_btn.connect_clicked({
@@ -312,6 +318,44 @@ pub(crate) fn wire_add_buttons(ui: &Ui) {
             if local::page_kind(&url).is_some() {
                 add_local_popover(b, url, ev_tx.clone(), state.clone()).popup();
             }
+        }
+    });
+    // --- ♥ de l'en-tête : ajoute l'album affiché aux souhaits Bandcamp.
+    album_header.wish_btn.connect_clicked({
+        let (album_header, current_page_url, state, ev_tx) = (album_header.clone(), current_page_url.clone(), state.clone(), ev_tx.clone());
+        move |b| {
+            let url = current_page_url.borrow().clone();
+            if local::page_kind(&url).is_none() {
+                return;
+            }
+            let (Some(identity), Some(fan)) = (state.identity.borrow().clone(), state.fan.borrow().clone()) else {
+                let _ = ev_tx.try_send(Event::Info("Connecte-toi à Bandcamp pour ajouter aux souhaits.".into()));
+                return;
+            };
+            // Déjà connu côté appli : inutile de demander à Bandcamp.
+            let known = |lv: &ListView| {
+                (0..lv.store.n_items()).any(|i| {
+                    lv.store
+                        .item(i)
+                        .and_downcast::<glib::BoxedAnyObject>()
+                        .is_some_and(|o| o.borrow::<Item>().url.as_deref() == Some(url.as_str()))
+                })
+            };
+            if known(&wish_view) {
+                let _ = ev_tx.try_send(Event::Info("Cet album est déjà dans tes souhaits.".into()));
+                return;
+            }
+            if known(&col_view) {
+                let _ = ev_tx.try_send(Event::Info("Cet album est déjà dans ta collection.".into()));
+                return;
+            }
+            b.set_sensitive(false); // réactivé par `Event::Wishlisted`
+            let title = album_header.title.label().to_string();
+            let ev_tx = ev_tx.clone();
+            thread::spawn(move || {
+                let r = bandoxyde::collect::add_to_wishlist(&url, &identity, fan.id).map(|()| title);
+                let _ = ev_tx.send_blocking(Event::Wishlisted(r.map_err(|e| format!("{e:#}"))));
+            });
         }
     });
 }
@@ -477,7 +521,16 @@ pub(crate) fn wire_explorer(ui: &Ui, act: &Actions) {
 
 /// Téléchargement mp3 de l'album affiché et dossier par défaut.
 pub(crate) fn wire_downloads(ui: &Ui) {
-    let Ui { album_header, state, window, current_page_url, downloading, ev_tx, .. } = ui.clone();
+    let Ui { album_header, state, window, current_page_url, downloading, ev_tx, batch_banner, batch_stop, .. } = ui.clone();
+    // --- Téléchargement en lot : le bouton du bandeau demande l'arrêt (effectif après l'album en cours).
+    batch_banner.connect_button_clicked({
+        let batch_banner = batch_banner.clone();
+        move |_| {
+            batch_stop.store(true, std::sync::atomic::Ordering::Relaxed);
+            batch_banner.set_title("Annulation après l'album en cours…");
+            batch_banner.set_button_label(None);
+        }
+    });
     // --- Téléchargement de l'album affiché en mp3 (hors ligne), dossier au choix
     album_header.dl_btn.connect_clicked({
         let (current_page_url, state, ev_tx, window, downloading) =

@@ -23,6 +23,35 @@ pub(crate) fn icon_button(icon: &str) -> gtk::Button {
     b
 }
 
+/// Premier nom d'icône de `candidates` présent dans le thème courant, sinon `fallback`.
+/// Les noms d'icônes standards varient d'un thème à l'autre (ex. `media-playlist-symbolic` n'existe pas dans
+/// Adwaita, d'où une icône « image manquante » dans l'onglet) : on essaie plusieurs noms au lieu d'en supposer un.
+pub(crate) fn first_available_icon(candidates: &[&'static str], fallback: &'static str) -> &'static str {
+    let Some(theme) = gtk::gdk::Display::default().map(|d| gtk::IconTheme::for_display(&d)) else {
+        return fallback;
+    };
+    candidates.iter().copied().find(|name| theme.has_icon(name)).unwrap_or(fallback)
+}
+
+/// Icône de l'onglet « Playlists » (voir `first_available_icon`).
+pub(crate) fn playlists_tab_icon() -> &'static str {
+    first_available_icon(
+        &[
+            "media-playlist-symbolic",             // Papirus, certains thèmes GNOME/KDE
+            "playlist-symbolic",                   // Adwaita récent
+            "media-playlist-consecutive-symbolic", // Adwaita (lecture consécutive)
+            "view-list-bullet-symbolic",
+            "view-list-ordered-symbolic",
+        ],
+        "view-list-symbolic",
+    )
+}
+
+/// Icône de l'onglet « Collection » : `folder-music-symbolic` est absent des thèmes plus anciens.
+pub(crate) fn collection_tab_icon() -> &'static str {
+    first_available_icon(&["folder-music-symbolic", "emblem-music-symbolic", "audio-x-generic-symbolic"], "folder-symbolic")
+}
+
 pub(crate) fn volume_icon(v: f64) -> &'static str {
     if v <= 0.001 {
         "audio-volume-muted-symbolic"

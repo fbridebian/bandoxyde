@@ -4,6 +4,7 @@
 #![allow(clippy::result_large_err)]
 pub mod account;
 pub mod bandcamp;
+pub mod collect;
 pub mod config;
 pub mod covers;
 pub mod discover;

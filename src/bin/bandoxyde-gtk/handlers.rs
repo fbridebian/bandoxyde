@@ -20,6 +20,9 @@ pub(crate) async fn handle_event(ui: &Ui, act: &Actions, mpris: &Option<MprisPla
         Event::Error(_)
         | Event::Info(_)
         | Event::Toast(_)
+        | Event::Wishlisted(_)
+        | Event::BatchProgress { .. }
+        | Event::BatchDone(_)
         | Event::Explorer { .. }
         | Event::Local(_)
         | Event::LocalAlbums(_)
@@ -266,6 +269,7 @@ fn on_album(ui: &Ui, ev: Event) {
             *current_page_url.borrow_mut() = local::page_kind(&info.url).map(|_| info.url.clone()).unwrap_or_default();
             album_header.add_btn.set_sensitive(!current_page_url.borrow().is_empty());
             album_header.dl_btn.set_sensitive(!current_page_url.borrow().is_empty());
+            album_header.wish_btn.set_sensitive(!current_page_url.borrow().is_empty());
             covers.show(now_cover, info.art_url.as_deref());
             *album_art.borrow_mut() = info.art_url.clone();
             load_btn.set_sensitive(true);
@@ -406,10 +410,12 @@ fn on_lists(ui: &Ui, ev: Event) {
                 update_status(lv);
             }
         }
-        Event::TagsDone { aborted } => {
+        Event::TagsDone { aborted, last_error } => {
             col_view.locs.tags_busy.set(false);
             if aborted {
-                toasts.add_toast(toast("Lecture des tags interrompue (erreurs réseau). Modifie le champ « Tag » pour réessayer."));
+                let cause = last_error.map(|e| format!(" Dernière erreur : {e}.")).unwrap_or_default();
+                let retry = "Modifie le champ « Tag » pour réessayer.";
+                toasts.add_toast(toast(&format!("Lecture des tags interrompue (erreurs réseau).{cause} {retry}")));
                 col_view.locs.tags_failed.borrow_mut().clear();
             } else {
                 sync_tags(col_view, wish_view, ev_tx);
@@ -494,14 +500,37 @@ fn on_lists(ui: &Ui, ev: Event) {
 
 /// Erreurs, notifications, Explorer, playlists locales et pochettes.
 fn on_misc(ui: &Ui, act: &Actions, ev: Event) {
-    let Ui { toasts, covers, xv, x_state, downloading, .. } = ui;
-    let Actions { rebuild_local, .. } = act;
+    let Ui { toasts, covers, xv, x_state, downloading, batch_banner, album_header, current_page_url, .. } = ui;
+    let Actions { rebuild_local, request, .. } = act;
     match ev {
         Event::Error(msg) | Event::Info(msg) => {
             toasts.add_toast(toast(&msg));
         }
-        Event::Toast(result) => {
+        Event::Wishlisted(result) => {
+            album_header.wish_btn.set_sensitive(!current_page_url.borrow().is_empty());
+            match result {
+                Ok(title) => {
+                    toasts.add_toast(toast(&format!("« {title} » ajouté à tes souhaits.")));
+                    request(ListKind::Wishlist, false); // l'onglet Souhaits récupère la nouveauté
+                }
+                Err(msg) => toasts.add_toast(toast(&format!("Ajout aux souhaits impossible : {msg}"))),
+            }
+        }
+        Event::BatchProgress { index, total, label } => {
+            batch_banner.set_title(&format!("Téléchargement {index}/{total} : {label}"));
+        }
+        Event::BatchDone(summary) => {
+            batch_banner.set_revealed(false);
             downloading.set(false);
+            if summary.downloaded > 0 {
+                rebuild_local(); // « Albums locaux » à jour
+            }
+            toasts.add_toast(toast(&summary.message()));
+        }
+        Event::Toast(result) => {
+            if !batch_banner.is_revealed() {
+                downloading.set(false); // pendant un lot, le verrou n'est levé qu'à `BatchDone`
+            }
             if result.is_ok() {
                 rebuild_local(); // un album vient peut-être d'être téléchargé : « Albums locaux » à jour
             }

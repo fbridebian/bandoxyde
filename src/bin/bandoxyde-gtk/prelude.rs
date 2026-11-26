@@ -22,6 +22,7 @@ pub(crate) use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 pub(crate) use crate::actions::*;
 pub(crate) use crate::audio::*;
+pub(crate) use crate::batch::*;
 pub(crate) use crate::collection::*;
 pub(crate) use crate::common::*;
 pub(crate) use crate::cover_cache::*;

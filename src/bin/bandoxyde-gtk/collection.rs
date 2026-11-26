@@ -291,19 +291,22 @@ pub(crate) fn sync_locations(col: &ListView, wish: &ListView, ev_tx: &async_chan
     thread::spawn(move || run_location_worker(todo, stop, ev_tx));
 }
 
-/// (éléments dont les tags sont lus, éléments avec une adresse) dans la liste : avancement de la lecture des tags.
-fn tag_progress(lv: &ListView) -> (usize, usize) {
-    let map = lv.locs.tags.borrow();
-    let (mut known, mut all) = (0, 0);
+/// (tags lus, pages illisibles, éléments avec une adresse) dans la liste : avancement de la lecture des tags.
+/// « Illisible » = page en échec pendant cette session (album retiré, 404…) : elle n'est pas relue en boucle.
+fn tag_progress(lv: &ListView) -> (usize, usize, usize) {
+    let (map, failed) = (lv.locs.tags.borrow(), lv.locs.tags_failed.borrow());
+    let (mut known, mut unreadable, mut all) = (0, 0, 0);
     for i in 0..lv.store.n_items() {
         let Some(obj) = lv.store.item(i).and_downcast::<glib::BoxedAnyObject>() else { continue };
         let Some(url) = obj.borrow::<Item>().url.clone() else { continue };
         all += 1;
         if map.contains_key(&url) {
             known += 1;
+        } else if failed.contains(&url) {
+            unreadable += 1;
         }
     }
-    (known, all)
+    (known, unreadable, all)
 }
 
 /// Lance (ou arrête) la lecture en arrière-plan des tags, selon les champs « Tag » remplis.
@@ -342,11 +345,20 @@ pub(crate) fn sync_tags(col: &ListView, wish: &ListView, ev_tx: &async_channel::
     thread::spawn(move || run_tag_worker(todo, stop, ev_tx));
 }
 
+/// Vrai si l'échec est définitif pour cette page (album supprimé ou retiré, page sans données Bandcamp) :
+/// réessayer ne servirait à rien et cela ne dit rien de l'état du réseau. Sert aux tags et aux téléchargements en lot.
+pub(crate) fn is_permanent_page_error(msg: &str) -> bool {
+    ["HTTP 400", "HTTP 401", "HTTP 403", "HTTP 404", "HTTP 410", "data-tralbum"].iter().any(|k| msg.contains(k))
+}
+
 /// Thread de fond : lit les tags de chaque élément, les envoie à l'interface et les garde sur disque.
-/// Il s'arrête sur demande (`stop`) ou après 5 échecs de suite (réseau coupé, limitation de débit).
+/// Il s'arrête sur demande (`stop`) ou après 5 échecs RÉSEAU de suite (réseau coupé, limitation de débit).
+/// Une page définitivement inaccessible (404, album retiré…) est simplement ignorée : elle ne compte pas
+/// comme une panne, sinon quelques albums supprimés suffisaient à interrompre toute la lecture.
 fn run_tag_worker(todo: Vec<String>, stop: Arc<AtomicBool>, ev_tx: async_channel::Sender<Event>) {
     let mut cache = tags::load();
     let (mut fails, mut dirty, mut aborted, mut stopped) = (0_u32, 0_u32, false, false);
+    let mut last_error: Option<String> = None;
     for url in todo {
         if stop.load(Ordering::Relaxed) {
             stopped = true;
@@ -364,8 +376,13 @@ fn run_tag_worker(todo: Vec<String>, stop: Arc<AtomicBool>, ev_tx: async_channel
                 let _ = ev_tx.send_blocking(Event::Tags(url, Ok(t)));
             }
             Err(e) => {
-                fails += 1;
-                let _ = ev_tx.send_blocking(Event::Tags(url, Err(format!("{e:#}"))));
+                let msg = format!("{e:#}");
+                eprintln!("[tags] {url} : {msg}");
+                if !is_permanent_page_error(&msg) {
+                    fails += 1;
+                    last_error = Some(msg.clone());
+                }
+                let _ = ev_tx.send_blocking(Event::Tags(url, Err(msg)));
                 if fails >= 5 {
                     aborted = true;
                     break;
@@ -378,7 +395,7 @@ fn run_tag_worker(todo: Vec<String>, stop: Arc<AtomicBool>, ev_tx: async_channel
     if dirty > 0 && !stopped {
         let _ = tags::save(&cache);
     }
-    let _ = ev_tx.send_blocking(Event::TagsDone { aborted });
+    let _ = ev_tx.send_blocking(Event::TagsDone { aborted, last_error: if aborted { last_error } else { None } });
 }
 
 /// Thread de fond : lit le lieu de chaque artiste, l'envoie à l'interface et le garde sur disque.
@@ -455,6 +472,8 @@ pub(crate) struct ListView {
     /// Filtre libre par tag de l'album (lus sur la page de chaque élément, au besoin).
     pub(crate) tag: gtk::Entry,
     pub(crate) refresh_btn: gtk::Button,
+    /// Télécharger en mp3 la liste affichée (Collection uniquement ; masqué sur Souhaits).
+    pub(crate) dl_btn: gtk::Button,
     pub(crate) status: gtk::Label,
     pub(crate) query: Rc<RefCell<String>>,
     /// Requête « Lieu » (déjà passée par `fold`).
@@ -484,9 +503,13 @@ pub(crate) fn update_status(lv: &ListView) {
         }
     }
     if tag_active {
-        let (known, all) = tag_progress(lv);
+        let (known, unreadable, all) = tag_progress(lv);
         if known < all {
-            base = format!("{base} · tags lus : {known}/{all}");
+            base = if unreadable > 0 {
+                format!("{base} · tags lus : {known}/{all} ({unreadable} illisible(s))")
+            } else {
+                format!("{base} · tags lus : {known}/{all}")
+            };
         }
     }
     lv.status.set_label(&if lv.syncing.get() { format!("{base} · synchronisation…") } else { base });
@@ -776,11 +799,16 @@ pub(crate) fn build_list_page(kind: ListKind, covers: Rc<CoverCache>, locs: Rc<L
     let refresh_btn = gtk::Button::from_icon_name("view-refresh-symbolic");
     refresh_btn.add_css_class("flat");
     refresh_btn.set_tooltip_text(Some("Resynchroniser toute la liste avec Bandcamp"));
+    let dl_btn = gtk::Button::from_icon_name("folder-download-symbolic");
+    dl_btn.add_css_class("flat");
+    dl_btn.set_tooltip_text(Some("Télécharger en mp3 les albums affichés (toute la collection si aucun filtre)"));
+    dl_btn.set_visible(kind == ListKind::Collection);
     // Tag, lieu et ordre des artistes vivent dans un popover (bouton entonnoir) : la barre ne garde que recherche + ↻.
     let filter_box = build_filter_button(&tag, &loc, &sort_dd);
     let top = gtk::Box::new(gtk::Orientation::Horizontal, 6);
     top.append(&search);
     top.append(&filter_box);
+    top.append(&dl_btn);
     top.append(&refresh_btn);
     let status = gtk::Label::builder().xalign(0.0).build();
     status.add_css_class("dim-label");
@@ -821,6 +849,7 @@ pub(crate) fn build_list_page(kind: ListKind, covers: Rc<CoverCache>, locs: Rc<L
         loc,
         tag,
         refresh_btn,
+        dl_btn,
         status,
         query,
         loc_query,

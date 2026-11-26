@@ -19,6 +19,8 @@ pub(crate) struct AlbumHeader {
     pub(crate) about_text: gtk::Label,
     /// « + » : ajouter l'album affiché à une playlist locale.
     pub(crate) add_btn: gtk::Button,
+    /// ♥ : ajouter l'album affiché aux souhaits Bandcamp (compte connecté).
+    pub(crate) wish_btn: gtk::Button,
     /// Télécharger l'album affiché en mp3 (lecture hors ligne).
     pub(crate) dl_btn: gtk::Button,
     /// Choisir le dossier de téléchargement mp3 par défaut (surcharge persistée).
@@ -67,6 +69,11 @@ pub(crate) fn build_album_header() -> AlbumHeader {
     add_btn.set_tooltip_text(Some("Ajouter cet album à une playlist locale"));
     add_btn.set_valign(gtk::Align::Start);
     add_btn.set_sensitive(false);
+    let wish_btn = gtk::Button::from_icon_name(first_available_icon(&["emblem-favorite-symbolic", "starred-symbolic"], "starred-symbolic"));
+    wish_btn.add_css_class("flat");
+    wish_btn.set_tooltip_text(Some("Ajouter cet album aux souhaits Bandcamp"));
+    wish_btn.set_valign(gtk::Align::Start);
+    wish_btn.set_sensitive(false);
     let dl_btn = gtk::Button::from_icon_name("folder-download-symbolic");
     dl_btn.add_css_class("flat");
     dl_btn.set_tooltip_text(Some("Télécharger l'album en mp3 (lecture hors ligne)"));
@@ -80,6 +87,7 @@ pub(crate) fn build_album_header() -> AlbumHeader {
     top.append(&frame);
     top.append(&texts);
     top.append(&add_btn);
+    top.append(&wish_btn);
     top.append(&dl_btn);
     top.append(&dir_btn);
 
@@ -105,7 +113,7 @@ pub(crate) fn build_album_header() -> AlbumHeader {
     root.append(&top);
     root.append(&about_list);
     root.set_visible(false);
-    AlbumHeader { root, cover, title, artist, meta, tags, link, about_list, about_row, about_text, add_btn, dl_btn, dir_btn }
+    AlbumHeader { root, cover, title, artist, meta, tags, link, about_list, about_row, about_text, add_btn, wish_btn, dl_btn, dir_btn }
 }
 
 pub(crate) fn set_album(h: &AlbumHeader, info: &AlbumInfo, covers: &CoverCache) {

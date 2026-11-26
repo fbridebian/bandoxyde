@@ -1,6 +1,7 @@
 //! Interface : widgets et états partagés (`Ui`), construits une seule fois.
 
 use crate::prelude::*;
+use std::sync::atomic::AtomicBool;
 
 /// Tout ce que partagent les fonctions de câblage et les gestionnaires d'événements.
 /// Cloner un `Ui` ne copie rien : ce ne sont que des références comptées vers les mêmes widgets.
@@ -49,6 +50,9 @@ pub(crate) struct Ui {
     pub(crate) x_state: Rc<RefCell<(u32, u64)>>,
     pub(crate) search_gen: Rc<Cell<u32>>,
     pub(crate) downloading: Rc<Cell<bool>>,
+    /// Bandeau de progression du téléchargement en lot (visible = lot en cours) et demande d'annulation.
+    pub(crate) batch_banner: adw::Banner,
+    pub(crate) batch_stop: Arc<AtomicBool>,
     pub(crate) seeking: Rc<Cell<bool>>,
     pub(crate) tx: Sender<Cmd>,
     pub(crate) cmd_tx: Sender<Cmd>,
@@ -126,9 +130,9 @@ impl Ui {
         let xv = build_explorer_page(covers.clone());
         let view_stack = adw::ViewStack::new();
         view_stack.add_titled_with_icon(&player_page, Some("player"), "Lecteur", "media-playback-start-symbolic");
-        view_stack.add_titled_with_icon(&col_view.root, Some("collection"), "Collection", "folder-music-symbolic");
+        view_stack.add_titled_with_icon(&col_view.root, Some("collection"), "Collection", collection_tab_icon());
         view_stack.add_titled_with_icon(&wish_view.root, Some("wishlist"), "Souhaits", "starred-symbolic");
-        view_stack.add_titled_with_icon(&pl_view.root, Some("playlists"), "Playlists", "media-playlist-symbolic");
+        view_stack.add_titled_with_icon(&pl_view.root, Some("playlists"), "Playlists", playlists_tab_icon());
         view_stack.add_titled_with_icon(&local_view.page, Some("local"), "Local", "view-list-symbolic");
         view_stack.add_titled_with_icon(&xv.page, Some("explorer"), "Explorer", "system-search-symbolic");
         let switcher = adw::ViewSwitcher::builder().stack(&view_stack).policy(adw::ViewSwitcherPolicy::Wide).build();
@@ -210,6 +214,8 @@ impl Ui {
         let toolbar = adw::ToolbarView::new();
         toolbar.add_top_bar(&header);
         toolbar.add_top_bar(&switcher_box);
+        let batch_banner = adw::Banner::builder().revealed(false).use_markup(false).button_label("Annuler").build();
+        toolbar.add_top_bar(&batch_banner);
         toolbar.set_content(Some(&toasts));
         toolbar.add_bottom_bar(&bar);
         toolbar.set_bottom_bar_style(adw::ToolbarStyle::Raised);
@@ -240,6 +246,7 @@ impl Ui {
         let x_state: Rc<RefCell<(u32, u64)>> = Rc::new(RefCell::new((0, 0))); // (page discover courante, total serveur)
         let search_gen = Rc::new(Cell::new(0_u32));
         let downloading = Rc::new(Cell::new(false));
+        let batch_stop = Arc::new(AtomicBool::new(false));
         let seeking = Rc::new(Cell::new(false));
         let tx: Sender<Cmd> = cmd_tx.clone();
         Ui {
@@ -286,6 +293,8 @@ impl Ui {
             x_state,
             search_gen,
             downloading,
+            batch_banner,
+            batch_stop,
             seeking,
             tx,
             cmd_tx,

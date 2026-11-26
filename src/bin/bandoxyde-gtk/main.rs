@@ -7,6 +7,7 @@
 
 mod actions;
 mod audio;
+mod batch;
 mod collection;
 mod common;
 mod cover_cache;

@@ -84,11 +84,22 @@ pub(crate) enum Event {
     /// Fin de la lecture des lieux ; `aborted` = arrêt après des échecs répétés (pas de relance automatique).
     /// Tags d'un élément (clé = URL de sa page) lus en arrière-plan pour le filtre « Tag ».
     Tags(String, Result<Vec<String>, String>),
-    /// Fin de la lecture des tags ; `aborted` = arrêt après des échecs répétés.
+    /// Fin de la lecture des tags ; `aborted` = arrêt après des échecs répétés (`last_error` : la dernière cause).
     TagsDone {
         aborted: bool,
+        last_error: Option<String>,
     },
     LocationsDone {
         aborted: bool,
     },
+    /// Téléchargement en lot : album en cours (position à partir de 1, total, libellé).
+    BatchProgress {
+        index: usize,
+        total: usize,
+        label: String,
+    },
+    /// Résultat de l'ajout aux souhaits Bandcamp : titre de l'album, ou message d'erreur.
+    Wishlisted(Result<String, String>),
+    /// Fin du téléchargement en lot (terminé, annulé ou interrompu).
+    BatchDone(BatchSummary),
 }
