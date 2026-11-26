@@ -90,6 +90,14 @@ Commandes du client terminal (tape puis Entrée) : `p` pause · `n` suivant · `
 - **Aléatoire (shuffle)** et **répétition** (off / toute la file / morceau) : boutons bascule dans la barre
   de lecture, raccourcis **Ctrl+S** / **Ctrl+R**, et propriétés MPRIS `Shuffle` / `LoopStatus`
   (`playerctl -p io.github.bandoxyde shuffle on`, `loop Playlist|Track|None`). En CLI : touches `s` et `r`.
+- **Raccourcis clavier** (fenêtre principale) :
+  | Touche | Action |
+  |---|---|
+  | **Espace** | lecture / pause (sans effet dans un champ de texte, où il écrit un espace ; sur un bouton, il l'active) |
+  | **Ctrl+F** | place le curseur dans la recherche de l'onglet affiché (file, Collection, Souhaits, Playlists, Local › Albums, Explorer) |
+  | **Échap** | vide la recherche et les filtres Tag / Lieu de l'onglet affiché ; sans rien à vider, garde son rôle habituel (fermer un popover, une boîte de dialogue) |
+  | **Ctrl+1 … Ctrl+6** | Lecteur, Collection, Souhaits, Playlists, Local, Explorer (touches physiques de la rangée des chiffres : fonctionne en AZERTY sans Maj) |
+  | **Ctrl+S** / **Ctrl+R** | aléatoire / répétition |
 - MPRIS : touches multimédia, applet du bureau, `playerctl` (play/pause/next/previous/seek/volume)
 
 Pour que ton bureau associe l'icône et l'entrée MPRIS à l'appli, installe aussi le fichier `.desktop` et l'icône (voir « Installer les binaires »).
@@ -143,13 +151,16 @@ Test MPRIS : `playerctl -p io.github.bandoxyde status` · `playerctl -p io.githu
   - Resynchronisation complète automatique après 7 jours (collection) ou 1 jour (souhaits, qui perdent des éléments
     quand on achète), ou à la demande avec le bouton ↻.
   - Recherche sur **toute** la liste, sans tenir compte des accents ni de la casse, mots dans n'importe quel ordre.
-  - **Filtre par lieu** : champ « Lieu… » à côté de la recherche (texte libre, mêmes règles : accents/casse ignorés, mots dans
+  - **Filtres dans un popover** : la barre de Collection / Souhaits ne garde que la recherche et ↻ ; **Tag**, **Lieu** et l'**ordre des
+    artistes** sont derrière le bouton entonnoir (un point s'affiche dessus tant qu'un tag ou un lieu est actif ; « Effacer tag et lieu »
+    dans le popover, Entrée dans un champ le referme). Les filtres restent combinés avec la recherche.
+  - **Filtre par lieu** : champ « Lieu… » du popover (texte libre, mêmes règles : accents/casse ignorés, mots dans
     n'importe quel ordre, ex. `france`, `berlin germany`), combiné avec la recherche. Bandcamp ne donne pas le lieu dans les listes :
     il est lu sur la page de chaque artiste (une requête par artiste, ~1 par seconde, en arrière-plan, sans cookie), **seulement
     quand le champ est utilisé** et uniquement pour les artistes de la liste filtrée, puis gardé dans `~/.cache/bandoxyde/locations.json`
     (droits 0600, supprimé à la déconnexion). Tant que la lecture n'est pas finie, la barre d'état indique « lieux lus : N/M artistes »
     et les artistes encore inconnus ne correspondent pas.
-  - **Filtre par tag** : champ « Tag… » (mêmes règles : accents/casse ignorés, mots dans n'importe quel ordre, ex. `ambient`,
+  - **Filtre par tag** : champ « Tag… » du popover (mêmes règles : accents/casse ignorés, mots dans n'importe quel ordre, ex. `ambient`,
     `drone field`), combiné avec la recherche et le lieu. Les tags ne sont pas non plus dans les listes : ils sont lus sur la page de
     chaque album (une requête par élément, ~1 par seconde, en arrière-plan, sans cookie), **seulement quand le champ est utilisé** et
     uniquement pour les éléments de la liste filtrée — c'est donc long la première fois sur une grosse collection (Bandcamp peut
@@ -161,12 +172,21 @@ Test MPRIS : `playerctl -p io.github.bandoxyde status` · `playerctl -p io.githu
     nombre d'éléments), ses albums dessous. Les artistes sont classés par leur **dernier achat / souhait** (le plus récent en tête),
     les éléments d'un artiste du plus récent au plus ancien. Un filtre (recherche, lieu ou tag) déplie les artistes retenus ; en
     l'effaçant, on retrouve les artistes que tu avais ouverts. Un clic sur un artiste le (dé)plie.
-  - **Ordre des artistes** : menu à côté du champ « Lieu » — « Dernier ajout » (par défaut, l'artiste du dernier achat / souhait
+  - **Ordre des artistes** : menu du popover de filtres — « Dernier ajout » (par défaut, l'artiste du dernier achat / souhait
     en tête) ou « A → Z » ; choix mémorisé séparément pour Collection et Souhaits (`~/.config/bandoxyde/config.json`).
   - Le bouton ▶ d'un artiste lit **tous ses albums** à la suite, dans l'ordre affiché, sous son nom : chaque album vient du disque
     s'il est téléchargé, sinon de Bandcamp (une requête par album, espacées de 0,3 s ; un toast signale le chargement et les
     albums qui n'ont pas pu être lus).
   - Un clic sur un album charge l'album dans le lecteur.
+  - **Menu contextuel** (clic droit sur une ligne, ou bouton ⋮ à son extrémité), sans charger l'album dans le lecteur :
+    - sur un **album** : *Lire* · *Ajouter à la file* (à la fin de la file en cours, sans la remplacer ni interrompre la lecture ; si la file
+      est vide, l'album est chargé et lu) · *Ajouter à une playlist locale…* (le même popover que le « + » du lecteur) ·
+      *Télécharger (mp3)* (dans le dossier par défaut, en arrière-plan, un seul téléchargement à la fois ; un album déjà présent
+      n'est pas retéléchargé) · *Ouvrir sur Bandcamp* (navigateur par défaut) ;
+    - sur un **artiste** : *Lire tous les albums* · *Ajouter à la file* (tous ses albums) · *Ajouter à une playlist locale…* (tous ses albums,
+      une requête espacée de 0,3 s par album) · *Ouvrir sur Bandcamp* (page de l'artiste).
+    Les pistes ajoutées sont numérotées à la suite dans l'onglet Lecteur ; en lecture aléatoire, elles rejoignent le cycle en cours
+    à des places tirées au hasard.
   - La déconnexion supprime aussi les listes en cache.
 - Le cookie n'est envoyé qu'aux domaines bandcamp.com (jamais aux domaines personnels d'artistes, redirections comprises).
   Pour les pages d'album, la meilleure qualité de flux proposée est retenue (`BANDOXYDE_DEBUG=1` l'affiche).
@@ -268,7 +288,7 @@ Pendant la lecture, `pw-top` (PipeWire) montre la fréquence réellement utilis�
   (`discover/2/get`) de Bandcamp, sans cookie ; filtres lieu/période côté client
 - `src/infocache.rs` : cache disque des infos d'album (`~/.cache/bandoxyde/albums/`, fraîcheur 7 jours)
 - `src/player.rs`  : lecteur + file d'attente (rodio/symphonia), indépendant de l'interface — enchaînement gapless via `Sink::append` + sondage `Player::poll`
-- `src/sequence.rs` : ordre de lecture pur (suivant/précédent, aléatoire en sac, répétition, candidates à essayer en cas d'erreur)
+- `src/sequence.rs` : ordre de lecture pur (suivant/précédent, aléatoire en sac, répétition, candidates à essayer en cas d'erreur, ajout de pistes en fin de file : `extend`)
 - `src/tags.rs` : tags des albums (lecture sur la page de l'élément, cache disque) pour le filtre « Tag » de Collection/Souhaits
 - `src/locations.rs` : lieu des artistes (lecture sur la page de l'artiste, cache disque) pour le filtre « Lieu » de Collection/Souhaits
 - `src/account.rs`, `src/library.rs`, `src/covers.rs`, `src/secrets.rs` : compte (cookie), cache + synchronisation des listes, pochettes, trousseau
@@ -277,9 +297,11 @@ Pendant la lecture, `pw-top` (PipeWire) montre la fréquence réellement utilis�
   - `main.rs` (orchestration, ~70 lignes) · `ui.rs` (widgets et états partagés `Ui`) · `actions.rs` (chargements en arrière-plan)
   - `wiring.rs` (une fonction `wire_*` par groupe de widgets) · `handlers.rs` (un gestionnaire par thème d'événement) · `mpris.rs`
   - `audio.rs` (thread audio) · `events.rs` (`Cmd` / `Event`) · `common.rs` · `prelude.rs`
+  - `list_menu.rs` : menu contextuel des lignes de Collection / Souhaits (clic droit, ⋮) · `Cmd::Enqueue` / `Event::Queue` : ajout à la file
   - une page par module : `collection.rs`, `playlists_page.rs`, `local_page.rs`, `explorer.rs`, `info_header.rs`, `dialogs.rs`, `cover_cache.rs`
 
 ## Suite prévue
+- Itération 4 : téléchargement en tâche de fond de tous les albums d'un artiste / de la collection (ajoutera « Télécharger » au menu des artistes)
 - Glisser-déposer pour réordonner (au lieu des boutons haut/bas)
 
 ## Développement

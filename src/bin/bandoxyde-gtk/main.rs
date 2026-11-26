@@ -15,6 +15,7 @@ mod events;
 mod explorer;
 mod handlers;
 mod info_header;
+mod list_menu;
 mod local_page;
 mod mpris;
 mod playlists_page;
@@ -57,6 +58,7 @@ fn build_ui(app: &adw::Application) {
     wiring::wire_playlists(&ui, &act);
     wiring::wire_account(&ui);
     wiring::wire_playback(&ui);
+    wiring::wire_shortcuts(&ui);
     wiring::wire_volume(&ui);
     wiring::wire_progress(&ui);
     wiring::wire_add_buttons(&ui);

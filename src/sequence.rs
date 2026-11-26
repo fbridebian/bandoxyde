@@ -121,6 +121,20 @@ impl Sequencer {
         }
     }
 
+    /// Ajoute `by` pistes en fin de file (indices `n..n+by`) sans toucher à la piste en cours ni à l'historique.
+    /// Lecture aléatoire : chacune est glissée à une place tirée au hasard dans le reste du cycle.
+    pub fn extend(&mut self, by: usize) {
+        let old = self.n;
+        self.n += by;
+        if self.shuffle {
+            for i in old..self.n {
+                let pos = self.rand_below(self.upcoming.len() + 1);
+                self.upcoming.insert(pos, i);
+            }
+        }
+        self.refill_if_needed();
+    }
+
     /// Enregistre que la piste `i` devient la piste en cours (lecture réellement démarrée).
     pub fn play(&mut self, i: usize) {
         if i >= self.n {
@@ -246,6 +260,24 @@ mod tests {
         s.set_shuffle(shuffle);
         s.reset(n);
         s
+    }
+
+    #[test]
+    fn extend_adds_tracks_to_the_queue() {
+        // Sans aléatoire : la file continue avec les nouvelles pistes, y compris après la dernière.
+        let mut s = seq(3, false, RepeatMode::Off);
+        assert_eq!(walk(&mut s, 5), vec![0, 1, 2]);
+        assert_eq!(s.peek(), None);
+        s.extend(2);
+        assert_eq!(s.peek(), Some(3));
+        assert_eq!(walk(&mut s, 5), vec![3, 4]);
+        // Aléatoire : les nouvelles pistes rejoignent le cycle en cours, chacune une seule fois.
+        let mut s = seq(3, true, RepeatMode::Off);
+        s.play(0);
+        s.extend(2);
+        let played = walk(&mut s, 10);
+        assert_eq!(played.len(), 4);
+        assert_eq!(played.into_iter().collect::<HashSet<_>>(), HashSet::from([1, 2, 3, 4]));
     }
 
     /// Joue `steps` pistes en suivant toujours `peek()`.
@@ -452,7 +484,7 @@ mod tests {
             let mut s = Sequencer::new(seed ^ 0xABCD);
             s.reset(1 + rng.rand_below(12));
             for _ in 0..400 {
-                match rng.rand_below(7) {
+                match rng.rand_below(8) {
                     0 => {
                         if let Some(i) = s.peek() {
                             s.play(i)
@@ -475,6 +507,7 @@ mod tests {
                         let n = 1 + rng.rand_below(12);
                         s.reset(n)
                     }
+                    6 => s.extend(1 + rng.rand_below(4)),
                     _ => {
                         let _ = s.candidates();
                     }

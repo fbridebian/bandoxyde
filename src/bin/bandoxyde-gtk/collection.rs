@@ -28,6 +28,22 @@ pub(crate) enum Node {
     Item(Item),
 }
 
+/// Cible du menu contextuel pour la ligne `item` : un album (ou morceau), ou tous les éléments d'un artiste.
+/// `None` si la ligne n'a pas d'adresse Bandcamp exploitable.
+fn target_of(item: &gtk::ListItem) -> Option<RowTarget> {
+    let tree_row = item.item().and_downcast::<gtk::TreeListRow>()?;
+    let obj = tree_row.item().and_downcast::<glib::BoxedAnyObject>()?;
+    let node = obj.borrow::<Node>();
+    let web = |u: &Option<String>| u.clone().filter(|u| u.starts_with("https://"));
+    match &*node {
+        Node::Group(g) => {
+            let urls: Vec<String> = g.items.iter().filter_map(|i| web(&i.url)).collect();
+            (!urls.is_empty()).then(|| RowTarget::Artist { name: g.artist.clone(), urls })
+        }
+        Node::Item(it) => web(&it.url).map(|url| RowTarget::Album { url, title: it.title.clone() }),
+    }
+}
+
 /// Arbre à deux niveaux au-dessus de `groups` : artistes, puis leurs éléments (créés au premier dépliage seulement).
 /// `autoexpand` : tous les artistes sont dépliés (filtre actif), comme dans « Albums locaux ».
 fn make_tree(groups: &gtk::gio::ListStore, autoexpand: bool) -> gtk::TreeListModel {
@@ -36,8 +52,7 @@ fn make_tree(groups: &gtk::gio::ListStore, autoexpand: bool) -> gtk::TreeListMod
         let node = boxed.borrow::<Node>();
         let Node::Group(group) = &*node else { return None }; // un élément n'a pas d'enfants
         let children = gtk::gio::ListStore::new::<glib::BoxedAnyObject>();
-        let rows: Vec<glib::BoxedAnyObject> =
-            group.items.iter().cloned().map(|it| glib::BoxedAnyObject::new(Node::Item(it))).collect();
+        let rows: Vec<glib::BoxedAnyObject> = group.items.iter().cloned().map(|it| glib::BoxedAnyObject::new(Node::Item(it))).collect();
         children.splice(0, 0, &rows);
         Some(children.upcast())
     })
@@ -422,6 +437,8 @@ pub(crate) struct ListView {
     scroll_reset: Cell<bool>,
     /// Action du bouton ▶ d'un artiste.
     pub(crate) play_artist: PlayArtist,
+    /// Menu contextuel des lignes (clic droit ou bouton ⋮).
+    pub(crate) row_menu: RowMenu,
     pub(crate) view: gtk::ListView,
     pub(crate) search: gtk::SearchEntry,
     /// Filtre libre par lieu de l'artiste (en plus de la recherche), comme le champ « Lieu » d'Explorer.
@@ -466,6 +483,92 @@ pub(crate) fn update_status(lv: &ListView) {
     lv.status.set_label(&if lv.syncing.get() { format!("{base} · synchronisation…") } else { base });
 }
 
+/// Nom de l'icône d'entonnoir : `funnel-symbolic` (Adwaita récent), sinon une icône plus ancienne.
+fn filter_icon_name() -> &'static str {
+    let theme = gtk::gdk::Display::default().map(|d| gtk::IconTheme::for_display(&d));
+    match theme {
+        Some(t) if t.has_icon("funnel-symbolic") => "funnel-symbolic",
+        Some(t) if t.has_icon("view-filter-symbolic") => "view-filter-symbolic",
+        _ => "edit-find-symbolic",
+    }
+}
+
+/// Bouton entonnoir + popover (Tag, Lieu, ordre des artistes). Un point s'affiche sur le bouton tant qu'un
+/// filtre (tag ou lieu) est actif. Renvoie le conteneur à placer dans la barre (bouton + point).
+/// Les champs restent les mêmes objets qu'avant : leurs gestionnaires (`build_list_page`, `wire_lists`) n'ont pas changé.
+fn build_filter_button(tag: &gtk::Entry, loc: &gtk::Entry, sort_dd: &gtk::DropDown) -> gtk::Overlay {
+    let label = |text: &str| {
+        let l = gtk::Label::builder().label(text).xalign(0.0).build();
+        l.add_css_class("dim-label");
+        l.add_css_class("caption");
+        l
+    };
+    let clear_btn = gtk::Button::with_label("Effacer tag et lieu");
+    clear_btn.add_css_class("flat");
+    clear_btn.set_sensitive(false);
+    clear_btn.set_halign(gtk::Align::End);
+
+    let content = gtk::Box::new(gtk::Orientation::Vertical, 6);
+    content.set_margin_top(12);
+    content.set_margin_bottom(12);
+    content.set_margin_start(12);
+    content.set_margin_end(12);
+    content.set_width_request(260);
+    content.append(&label("Tag"));
+    content.append(tag);
+    content.append(&label("Lieu"));
+    content.append(loc);
+    content.append(&label("Ordre des artistes"));
+    content.append(sort_dd);
+    content.append(&clear_btn);
+    let pop = gtk::Popover::builder().child(&content).build();
+    let btn = gtk::MenuButton::builder().icon_name(filter_icon_name()).popover(&pop).build();
+    btn.add_css_class("flat");
+    btn.set_tooltip_text(Some("Filtres : tag, lieu, ordre des artistes"));
+
+    // Point « filtre actif » posé en haut à droite du bouton (ne capte pas les clics).
+    let dot = gtk::Image::from_icon_name("media-record-symbolic");
+    dot.set_pixel_size(10);
+    dot.add_css_class("accent");
+    dot.set_halign(gtk::Align::End);
+    dot.set_valign(gtk::Align::Start);
+    dot.set_margin_top(4);
+    dot.set_margin_end(4);
+    dot.set_can_target(false);
+    dot.set_visible(false);
+    let overlay = gtk::Overlay::new();
+    overlay.set_child(Some(&btn));
+    overlay.add_overlay(&dot);
+
+    let refresh: Rc<dyn Fn()> = Rc::new({
+        let (tag, loc, dot, clear_btn, btn) = (tag.clone(), loc.clone(), dot.clone(), clear_btn.clone(), btn.clone());
+        move || {
+            let active = !tag.text().trim().is_empty() || !loc.text().trim().is_empty();
+            dot.set_visible(active);
+            clear_btn.set_sensitive(active);
+            btn.set_tooltip_text(Some(if active { "Filtres actifs (tag ou lieu)" } else { "Filtres : tag, lieu, ordre des artistes" }));
+        }
+    });
+    for e in [tag, loc] {
+        e.connect_changed({
+            let refresh = refresh.clone();
+            move |_| refresh()
+        });
+        e.connect_activate({
+            let pop = pop.clone();
+            move |_| pop.popdown() // Entrée : referme le popover, le filtre est déjà appliqué
+        });
+    }
+    clear_btn.connect_clicked({
+        let (tag, loc) = (tag.clone(), loc.clone());
+        move |_| {
+            tag.set_text("");
+            loc.set_text("");
+        }
+    });
+    overlay
+}
+
 pub(crate) fn build_list_page(kind: ListKind, covers: Rc<CoverCache>, locs: Rc<LocFilter>, on_login: impl Fn() + 'static) -> Rc<ListView> {
     // Page « connexion requise »
     let login_btn = gtk::Button::with_label("Se connecter");
@@ -503,6 +606,7 @@ pub(crate) fn build_list_page(kind: ListKind, covers: Rc<CoverCache>, locs: Rc<L
     let tree = make_tree(&groups, false);
     let selection = gtk::NoSelection::new(Some(tree.clone()));
     let play_artist: PlayArtist = Rc::new(RefCell::new(None));
+    let row_menu: RowMenu = Rc::new(RefCell::new(None));
     let cfg = bandoxyde::config::load();
     let sort_az = match kind {
         ListKind::Collection => cfg.collection_sort_az,
@@ -513,7 +617,7 @@ pub(crate) fn build_list_page(kind: ListKind, covers: Rc<CoverCache>, locs: Rc<L
     // élément, nombre d'éléments), niveau 1 = élément (titre, type) ; un clic sur un élément le charge.
     let factory = gtk::SignalListItemFactory::new();
     factory.connect_setup({
-        let play_artist = play_artist.clone();
+        let (play_artist, row_menu) = (play_artist.clone(), row_menu.clone());
         move |_, item| {
             let Some(item) = item.downcast_ref::<gtk::ListItem>() else { return };
             let img = gtk::Image::from_icon_name(PLACEHOLDER_ICON);
@@ -550,17 +654,50 @@ pub(crate) fn build_list_page(kind: ListKind, covers: Rc<CoverCache>, locs: Rc<L
                     }
                 }
             });
+            // ⋮ : menu contextuel (lire, ajouter à la file, playlist locale, télécharger, ouvrir sur Bandcamp).
+            let more_btn = gtk::Button::from_icon_name("view-more-symbolic");
+            more_btn.add_css_class("flat");
+            more_btn.set_valign(gtk::Align::Center);
+            more_btn.set_tooltip_text(Some("Actions (ou clic droit sur la ligne)"));
+            more_btn.connect_clicked({
+                let (weak, row_menu) = (item.downgrade(), row_menu.clone());
+                move |b| {
+                    let Some(item) = weak.upgrade() else { return };
+                    let Some(target) = target_of(&item) else { return };
+                    let menu = row_menu.borrow().clone();
+                    if let Some(f) = menu {
+                        f(b.upcast_ref::<gtk::Widget>(), None, b, target);
+                    }
+                }
+            });
             let row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
             row.set_margin_top(6);
             row.set_margin_bottom(6);
             row.set_margin_start(4);
-            row.set_margin_end(12);
+            row.set_margin_end(4);
             row.append(&img);
             row.append(&txt);
             row.append(&play);
             row.append(&play_btn);
+            row.append(&more_btn);
             let expander = gtk::TreeExpander::new();
             expander.set_child(Some(&row));
+            // Clic droit n'importe où sur la ligne : même menu, ouvert au point cliqué.
+            let right_click = gtk::GestureClick::builder().button(3).build();
+            right_click.connect_pressed({
+                let (weak, row_menu, more_btn) = (item.downgrade(), row_menu.clone(), more_btn.clone());
+                move |g, _, x, y| {
+                    let Some(item) = weak.upgrade() else { return };
+                    let Some(target) = target_of(&item) else { return };
+                    let widget = g.widget();
+                    let menu = row_menu.borrow().clone();
+                    if let Some(f) = menu {
+                        g.set_state(gtk::EventSequenceState::Claimed);
+                        f(&widget, Some((x as i32, y as i32)), &more_btn, target);
+                    }
+                }
+            });
+            expander.add_controller(right_click);
             item.set_child(Some(&expander));
         }
     });
@@ -620,9 +757,9 @@ pub(crate) fn build_list_page(kind: ListKind, covers: Rc<CoverCache>, locs: Rc<L
 
     // Page : filtre + actualiser, état, liste
     let search = gtk::SearchEntry::builder().placeholder_text("Rechercher dans toute la liste…").hexpand(true).build();
-    let loc = gtk::Entry::builder().placeholder_text("Lieu…").width_request(140).build();
+    let loc = gtk::Entry::builder().placeholder_text("Lieu…").hexpand(true).build();
     loc.set_tooltip_text(Some("Filtrer par lieu de l'artiste (ex. « France », « Berlin »)"));
-    let tag = gtk::Entry::builder().placeholder_text("Tag…").width_request(120).build();
+    let tag = gtk::Entry::builder().placeholder_text("Tag…").hexpand(true).build();
     tag.set_tooltip_text(Some("Filtrer par tag de l'album (ex. « ambient », « jazz »). Les tags sont lus sur la page de chaque album : c'est long la première fois."));
     let sort_dd = gtk::DropDown::from_strings(&["Dernier ajout", "A → Z"]);
     sort_dd.set_selected(u32::from(sort_az));
@@ -630,11 +767,11 @@ pub(crate) fn build_list_page(kind: ListKind, covers: Rc<CoverCache>, locs: Rc<L
     let refresh_btn = gtk::Button::from_icon_name("view-refresh-symbolic");
     refresh_btn.add_css_class("flat");
     refresh_btn.set_tooltip_text(Some("Resynchroniser toute la liste avec Bandcamp"));
+    // Tag, lieu et ordre des artistes vivent dans un popover (bouton entonnoir) : la barre ne garde que recherche + ↻.
+    let filter_box = build_filter_button(&tag, &loc, &sort_dd);
     let top = gtk::Box::new(gtk::Orientation::Horizontal, 6);
     top.append(&search);
-    top.append(&tag);
-    top.append(&loc);
-    top.append(&sort_dd);
+    top.append(&filter_box);
     top.append(&refresh_btn);
     let status = gtk::Label::builder().xalign(0.0).build();
     status.add_css_class("dim-label");
@@ -669,6 +806,7 @@ pub(crate) fn build_list_page(kind: ListKind, covers: Rc<CoverCache>, locs: Rc<L
         sort_az: Cell::new(sort_az),
         scroll_reset: Cell::new(false),
         play_artist,
+        row_menu,
         view,
         search,
         loc,

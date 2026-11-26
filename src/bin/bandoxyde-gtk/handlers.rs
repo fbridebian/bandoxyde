@@ -8,7 +8,7 @@ pub(crate) async fn handle_event(ui: &Ui, act: &Actions, mpris: &Option<MprisPla
         Event::Now(_) | Event::Paused(_) | Event::Position(_) | Event::Seeked(_) | Event::Volume(_) | Event::Modes(..) | Event::Ended => {
             on_playback(ui, mpris, ev).await
         }
-        Event::Tracks(_) | Event::AlbumInfo { .. } => on_album(ui, ev),
+        Event::Tracks(_) | Event::Queue(_) | Event::AlbumInfo { .. } => on_album(ui, ev),
         Event::ShowLogin | Event::NoAccount | Event::Account(_) => on_account(ui, act, ev),
         Event::ListMsg { .. }
         | Event::SyncDone { .. }
@@ -186,6 +186,39 @@ async fn on_playback(ui: &Ui, mpris: &Option<MprisPlayer>, ev: Event) {
     }
 }
 
+/// Ajoute à la liste de l'onglet Lecteur les lignes des pistes `new`, qui occupent les places `start..` de la file.
+fn append_track_rows(
+    list: &gtk::ListBox,
+    rows: &Rc<RefCell<Vec<(adw::ActionRow, gtk::Label)>>>,
+    tx: &Sender<Cmd>,
+    start: usize,
+    new: &[Track],
+) {
+    for (k, t) in new.iter().enumerate() {
+        let i = start + k;
+        let subtitle = if t.album.is_empty() {
+            format!("{} · {}", t.artist, fmt_duration(t.duration_secs))
+        } else {
+            format!("{} — {} · {}", t.artist, t.album, fmt_duration(t.duration_secs))
+        };
+        let row = adw::ActionRow::builder()
+            .title(glib::markup_escape_text(&t.title))
+            .subtitle(glib::markup_escape_text(&subtitle))
+            .activatable(true)
+            .build();
+        let num = gtk::Label::new(Some(&t.number.to_string()));
+        num.add_css_class("dim-label");
+        num.set_width_chars(3);
+        row.add_prefix(&num);
+        let tx = tx.clone();
+        row.connect_activated(move |_| {
+            let _ = tx.send(Cmd::Play(i));
+        });
+        list.append(&row);
+        rows.borrow_mut().push((row, num));
+    }
+}
+
 /// Chargement d'un album ou d'une playlist dans l'onglet Lecteur.
 fn on_album(ui: &Ui, ev: Event) {
     let Ui {
@@ -202,10 +235,29 @@ fn on_album(ui: &Ui, ev: Event) {
         album_art,
         header_url,
         current_page_url,
+        queue_search,
         tx,
         ..
     } = ui;
     match ev {
+        Event::Queue(Ok(album)) => {
+            // File vide : rien à compléter, l'album est chargé et lu comme d'habitude.
+            if tracks.borrow().is_empty() {
+                return on_album(ui, Event::Tracks(Ok(album)));
+            }
+            let start = tracks.borrow().len();
+            let mut added = album.tracks;
+            for (k, t) in added.iter_mut().enumerate() {
+                t.number = (start + k) as u32 + 1; // numérotation à la suite de la file
+            }
+            append_track_rows(list, rows, tx, start, &added);
+            tracks.borrow_mut().extend(added.iter().cloned());
+            let n = added.len();
+            let _ = tx.send(Cmd::Enqueue(added));
+            queue_search.emit_by_name::<()>("search-changed", &[]); // le filtre de la file s'applique aussi aux nouvelles lignes
+            toasts.add_toast(toast(&format!("{n} piste(s) ajoutée(s) à la file")));
+        }
+        Event::Queue(Err(msg)) => toasts.add_toast(toast(&msg)),
         Event::Tracks(Ok(album)) => {
             let Album { info, tracks: new_tracks } = album;
             set_album(album_header, &info, covers);
@@ -222,28 +274,7 @@ fn on_album(ui: &Ui, ev: Event) {
                 list.remove(&child);
             }
             rows.borrow_mut().clear();
-            for (i, t) in new_tracks.iter().enumerate() {
-                let subtitle = if t.album.is_empty() {
-                    format!("{} · {}", t.artist, fmt_duration(t.duration_secs))
-                } else {
-                    format!("{} — {} · {}", t.artist, t.album, fmt_duration(t.duration_secs))
-                };
-                let row = adw::ActionRow::builder()
-                    .title(glib::markup_escape_text(&t.title))
-                    .subtitle(glib::markup_escape_text(&subtitle))
-                    .activatable(true)
-                    .build();
-                let num = gtk::Label::new(Some(&t.number.to_string()));
-                num.add_css_class("dim-label");
-                num.set_width_chars(3);
-                row.add_prefix(&num);
-                let tx = tx.clone();
-                row.connect_activated(move |_| {
-                    let _ = tx.send(Cmd::Play(i));
-                });
-                list.append(&row);
-                rows.borrow_mut().push((row, num));
-            }
+            append_track_rows(list, rows, tx, 0, &new_tracks);
             *tracks.borrow_mut() = new_tracks.clone();
             // Pré-chargement des infos d'album des premières pistes distinctes (lecture de playlist).
             {

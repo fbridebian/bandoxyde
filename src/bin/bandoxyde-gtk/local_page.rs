@@ -232,6 +232,18 @@ pub(crate) fn fill_local_albums(
 /// Popover « ajouter à une playlist locale » : choisir une playlist existante ou en
 /// créer une (champ), puis ajout en arrière-plan (la page est relue pour l\'aperçu).
 pub(crate) fn add_local_popover(parent: &gtk::Button, url: String, ev_tx: async_channel::Sender<Event>, state: Rc<State>) -> gtk::Popover {
+    let label = url.clone();
+    add_local_popover_multi(parent, vec![url], &label, ev_tx, state)
+}
+
+/// Même popover pour plusieurs pages à la fois (tous les albums d'un artiste) ; `label` décrit ce qui sera ajouté.
+pub(crate) fn add_local_popover_multi(
+    parent: &gtk::Button,
+    urls: Vec<String>,
+    label: &str,
+    ev_tx: async_channel::Sender<Event>,
+    state: Rc<State>,
+) -> gtk::Popover {
     let pop = gtk::Popover::new();
     pop.set_parent(parent);
     pop.set_autohide(true);
@@ -242,8 +254,8 @@ pub(crate) fn add_local_popover(parent: &gtk::Button, url: String, ev_tx: async_
     let url_lbl = gtk::Label::builder().xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::Middle).build();
     url_lbl.add_css_class("dim-label");
     url_lbl.add_css_class("caption");
-    url_lbl.set_label(&url);
-    url_lbl.set_tooltip_text(Some(&url));
+    url_lbl.set_label(label);
+    url_lbl.set_tooltip_text(Some(label));
 
     let names: Vec<String> = local::load().map(|db| db.playlists.iter().map(|p| p.name.clone()).collect()).unwrap_or_default();
     let strs: Vec<&str> = names.iter().map(String::as_str).collect();
@@ -280,7 +292,7 @@ pub(crate) fn add_local_popover(parent: &gtk::Button, url: String, ev_tx: async_
     pop.set_child(Some(&content));
 
     add_btn.connect_clicked({
-        let (pop, new_entry, combo, names, ev_tx, state, url) = (pop.clone(), new_entry, combo, names, ev_tx, state, url);
+        let (pop, new_entry, combo, names, ev_tx, state, urls) = (pop.clone(), new_entry, combo, names, ev_tx, state, urls);
         move |_| {
             pop.popdown();
             let typed = new_entry.text().trim().to_string();
@@ -296,16 +308,47 @@ pub(crate) fn add_local_popover(parent: &gtk::Button, url: String, ev_tx: async_
             };
             let identity = state.identity.borrow().clone();
             let ev_tx2 = ev_tx.clone();
-            let url2 = url.clone();
+            let urls2 = urls.clone();
             thread::spawn(move || {
-                let r = (|| -> anyhow::Result<String> {
-                    let e = local::entry_from_url(&url2, identity.as_deref())?;
-                    let added = local::add_entry(&name, e, true)?;
-                    Ok(if added { format!("Ajouté à « {name} »") } else { format!("Déjà présent dans « {name} »") })
-                })();
+                let r = add_urls(&name, &urls2, identity.as_deref());
                 let _ = ev_tx2.send_blocking(Event::Local(r.map_err(|e| format!("{e:#}"))));
             });
         }
     });
     pop
+}
+
+/// Ajoute les pages `urls` à la playlist locale `name` (créée si absente). Une page : message simple ; plusieurs
+/// (albums d'un artiste) : une requête par page, espacées de 0,3 s, et un bilan.
+fn add_urls(name: &str, urls: &[String], identity: Option<&str>) -> anyhow::Result<String> {
+    if let [url] = urls {
+        let e = local::entry_from_url(url, identity)?;
+        let added = local::add_entry(name, e, true)?;
+        return Ok(if added { format!("Ajouté à « {name} »") } else { format!("Déjà présent dans « {name} »") });
+    }
+    let (mut added, mut already, mut failed, mut last_err) = (0_usize, 0_usize, 0_usize, None);
+    for (i, url) in urls.iter().enumerate() {
+        if i > 0 {
+            thread::sleep(Duration::from_millis(300)); // discret avec Bandcamp
+        }
+        match local::entry_from_url(url, identity).and_then(|e| local::add_entry(name, e, true)) {
+            Ok(true) => added += 1,
+            Ok(false) => already += 1,
+            Err(e) => {
+                failed += 1;
+                last_err = Some(e);
+            }
+        }
+    }
+    if let (0, 0, Some(e)) = (added, already, last_err) {
+        return Err(e);
+    }
+    let mut msg = format!("{added} album(s) ajouté(s) à « {name} »");
+    if already > 0 {
+        msg.push_str(&format!(", {already} déjà présent(s)"));
+    }
+    if failed > 0 {
+        msg.push_str(&format!(", {failed} en erreur"));
+    }
+    Ok(msg)
 }

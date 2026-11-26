@@ -240,6 +240,13 @@ impl Player {
         self.prefetch.clear_fails();
     }
 
+    /// Ajoute des pistes à la fin de la file, sans interrompre la lecture ni changer la piste en cours.
+    pub fn enqueue(&mut self, tracks: Vec<Track>) {
+        let by = tracks.len();
+        self.queue.extend(tracks);
+        self.seq.extend(by);
+    }
+
     /// Cookie de session (ou `None` après déconnexion), utilisé pour renouveler les flux expirés.
     pub fn set_identity(&mut self, identity: Option<String>) {
         self.identity = identity;

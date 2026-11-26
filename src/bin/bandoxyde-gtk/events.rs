@@ -5,6 +5,8 @@ use crate::prelude::*;
 #[derive(Clone)]
 pub(crate) enum Cmd {
     Load(Vec<Track>),
+    /// Ajoute des pistes à la fin de la file en cours, sans la remplacer ni interrompre la lecture.
+    Enqueue(Vec<Track>),
     Play(usize),
     Toggle,
     Stop,
@@ -22,6 +24,8 @@ pub(crate) enum Cmd {
 
 pub(crate) enum Event {
     Tracks(Result<Album, String>),
+    /// Album(s) à ajouter à la fin de la file (menu contextuel) ; file vide : équivaut à `Tracks`.
+    Queue(Result<Album, String>),
     Now(usize),
     Paused(bool),
     Position(f64),

@@ -21,6 +21,7 @@ pub(crate) fn audio_thread(cmd_rx: mpsc::Receiver<Cmd>, ev_tx: async_channel::Se
                             player.play_index(0)?;
                             send(Event::Now(0));
                         }
+                        Cmd::Enqueue(tracks) => player.enqueue(tracks),
                         Cmd::Play(i) => {
                             player.play_index(i)?;
                             send(Event::Now(i));
