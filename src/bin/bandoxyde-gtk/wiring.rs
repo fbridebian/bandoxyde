@@ -327,8 +327,8 @@ pub(crate) fn wire_queue_search(ui: &Ui) {
             let tr = tracks.borrow();
             for (i, (row, _)) in rows.borrow().iter().enumerate() {
                 let Some(t) = tr.get(i) else { continue };
-                let hay = library::fold(&format!("{} {} {}", t.title, t.artist, t.album));
-                row.set_visible(q.is_empty() || q.split_whitespace().all(|w| hay.contains(w)));
+                let visible = q.is_empty() || library::words_match(&library::fold(&format!("{} {} {}", t.title, t.artist, t.album)), &q);
+                row.set_visible(visible);
             }
         }
     });

@@ -6,7 +6,7 @@
 //! (`~/.cache/bandoxyde/locations.json`, droits 0600). Une valeur vide signifie « page lue, aucun
 //! lieu affiché » : on ne la relit pas.
 
-use crate::{bandcamp, covers};
+use crate::{bandcamp, fsutil};
 use anyhow::{Context, Result};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -138,11 +138,7 @@ pub fn parse_location(html: &str) -> Option<String> {
 }
 
 fn path() -> Option<PathBuf> {
-    let base = match std::env::var_os("XDG_CACHE_HOME").filter(|v| !v.is_empty()) {
-        Some(x) => PathBuf::from(x),
-        None => PathBuf::from(std::env::var_os("HOME")?).join(".cache"),
-    };
-    Some(base.join("bandoxyde").join("locations.json"))
+    Some(fsutil::cache_base()?.join("bandoxyde").join("locations.json"))
 }
 
 /// Cache disque : origine d'artiste → lieu (chaîne vide = aucun lieu sur la page). Illisible = vide.
@@ -152,10 +148,7 @@ pub fn load() -> HashMap<String, String> {
 
 pub fn save(map: &HashMap<String, String>) -> Result<()> {
     let p = path().context("dossier de cache introuvable")?;
-    if let Some(d) = p.parent() {
-        std::fs::create_dir_all(d)?;
-    }
-    covers::write_atomic_private(&p, &serde_json::to_vec(map)?)?;
+    fsutil::save_private(&p, &serde_json::to_vec(map)?)?;
     Ok(())
 }
 

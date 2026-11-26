@@ -6,8 +6,6 @@
 
 use anyhow::{Context, Result};
 use std::fs;
-use std::io::Write;
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::PathBuf;
 
 const SERVICE: &str = "bandoxyde";
@@ -20,10 +18,7 @@ pub enum Stored {
 }
 
 fn file_path() -> Result<PathBuf> {
-    let base = match std::env::var_os("XDG_CONFIG_HOME").filter(|v| !v.is_empty()) {
-        Some(x) => PathBuf::from(x),
-        None => PathBuf::from(std::env::var_os("HOME").context("HOME non défini")?).join(".config"),
-    };
+    let base = crate::fsutil::config_base().context("HOME non défini")?;
     Ok(base.join("bandoxyde").join("identity"))
 }
 
@@ -44,19 +39,8 @@ pub fn save(identity: &str) -> Result<Stored> {
         return Ok(Stored::Keyring);
     }
     let path = file_path()?;
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    let mut f = fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .mode(0o600)
-        .open(&path)
-        .with_context(|| format!("écriture de {} impossible", path.display()))?;
-    // `mode` ne s'applique qu'à la création : on force aussi pour un fichier existant.
-    fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
-    f.write_all(identity.as_bytes())?;
+    // Écriture atomique directement en 0600 (dossier en 0700).
+    crate::fsutil::save_private(&path, identity.as_bytes()).with_context(|| format!("écriture de {} impossible", path.display()))?;
     Ok(Stored::File(path))
 }
 

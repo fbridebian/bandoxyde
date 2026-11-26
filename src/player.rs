@@ -323,8 +323,8 @@ impl Player {
             None => self.seq.peek(),
         };
         let Some(expected) = expected else { return };
-        let Some(next) = self.queue.get(expected).cloned() else { return };
-        let key = track_key(&next);
+        let Some(next_ref) = self.queue.get(expected) else { return };
+        let key = track_key(next_ref);
         if self.prefetch.has(&key) {
             return;
         }
@@ -334,6 +334,7 @@ impl Player {
         if !self.prefetch.begin(&key) {
             return; // déjà en cours de téléchargement
         }
+        let next = next_ref.clone(); // le clone n'a lieu qu'ici, pas à chaque sondage
         let (pf, identity) = (self.prefetch.clone(), self.identity.clone());
         std::thread::spawn(move || {
             match track_bytes(&next, identity.as_deref()) {

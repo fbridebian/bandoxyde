@@ -10,8 +10,6 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::fs;
-use std::io::Write;
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -56,6 +54,9 @@ pub fn key(it: &Item) -> String {
 /// Texte "de recherche" : minuscules et sans accents (« BÄRLIN » → « barlin », « numéro » → « numero »).
 pub fn fold(s: &str) -> String {
     use unicode_normalization::{char::is_combining_mark, UnicodeNormalization};
+    if s.is_ascii() {
+        return s.to_ascii_lowercase(); // cas courant : ni accents à retirer ni normalisation Unicode
+    }
     s.nfd().filter(|c| !is_combining_mark(*c)).collect::<String>().to_lowercase()
 }
 
@@ -64,8 +65,13 @@ pub fn matches(item: &Item, folded_query: &str) -> bool {
     if folded_query.is_empty() {
         return true;
     }
-    let hay = fold(&format!("{} {}", item.title, item.artist));
-    folded_query.split_whitespace().all(|w| hay.contains(w))
+    words_match(&fold(&format!("{} {}", item.title, item.artist)), folded_query)
+}
+
+/// Vrai si `folded_hay` contient chacun des mots de `folded_query` (les deux déjà passés par `fold`) ;
+/// une requête vide correspond à tout.
+pub fn words_match(folded_hay: &str, folded_query: &str) -> bool {
+    folded_query.split_whitespace().all(|w| folded_hay.contains(w))
 }
 
 fn kind_name(kind: ListKind) -> &'static str {
@@ -76,11 +82,7 @@ fn kind_name(kind: ListKind) -> &'static str {
 }
 
 fn dir() -> Option<PathBuf> {
-    let base = match std::env::var_os("XDG_CACHE_HOME").filter(|v| !v.is_empty()) {
-        Some(x) => PathBuf::from(x),
-        None => PathBuf::from(std::env::var_os("HOME")?).join(".cache"),
-    };
-    Some(base.join("bandoxyde").join("library"))
+    Some(crate::fsutil::cache_base()?.join("bandoxyde").join("library"))
 }
 
 fn path(kind: ListKind, fan_id: i64) -> Option<PathBuf> {
@@ -128,14 +130,7 @@ pub fn load(kind: ListKind, fan_id: i64) -> Option<Cached> {
 pub fn save(kind: ListKind, fan_id: i64, cached: &Cached) -> Result<()> {
     let p = path(kind, fan_id).context("dossier de cache introuvable")?;
     // Données personnelles (ta collection) : dossier et fichier réservés à ton utilisateur.
-    if let Some(parent) = p.parent() {
-        fs::DirBuilder::new().recursive(true).mode(0o700).create(parent)?;
-    }
-    let tmp = p.with_extension("json.tmp");
-    let mut f = fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&tmp)?;
-    f.write_all(&serde_json::to_vec(cached)?)?;
-    drop(f);
-    fs::rename(&tmp, &p)?; // écriture atomique
+    crate::fsutil::save_private(&p, &serde_json::to_vec(cached)?)?; // dossier 0700, fichier 0600, atomique
     Ok(())
 }
 

@@ -4,15 +4,13 @@
 //! est servie tout de suite et rafraîchie en arrière-plan.
 
 use crate::bandcamp::{self, AlbumInfo};
+use crate::fsutil::{evict_oldest, now_secs as now, stable_hash, write_atomic_private};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
-use std::collections::hash_map::DefaultHasher;
 use std::collections::HashSet;
 use std::fs;
-use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 const FRESH_SECS: u64 = 7 * 86_400;
 /// Nombre maximal d'entrées gardées sur disque (au-delà, les plus anciennes partent).
@@ -24,21 +22,12 @@ struct Entry {
     info: AlbumInfo,
 }
 
-fn now() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
-}
-
 fn base() -> Option<PathBuf> {
-    match std::env::var_os("XDG_CACHE_HOME").filter(|v| !v.is_empty()) {
-        Some(x) => Some(PathBuf::from(x)),
-        None => std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache")),
-    }
+    crate::fsutil::cache_base()
 }
 
 fn path_in(base: &std::path::Path, url: &str) -> PathBuf {
-    let mut h = DefaultHasher::new();
-    url.hash(&mut h);
-    base.join("bandoxyde").join("albums").join(format!("{:016x}.json", h.finish()))
+    base.join("bandoxyde").join("albums").join(format!("{:016x}.json", stable_hash(url)))
 }
 
 fn read_in(base: &std::path::Path, url: &str) -> Option<Entry> {
@@ -57,9 +46,9 @@ fn write_in(base: &std::path::Path, url: &str, info: &AlbumInfo) -> Result<()> {
     }
     let entry = Entry { at: now(), info: info.clone() };
     // écriture atomique 0600 (tmp unique : deux threads de rafraîchissement peuvent viser la même URL)
-    crate::covers::write_atomic_private(&p, &serde_json::to_vec(&entry)?)?;
+    write_atomic_private(&p, &serde_json::to_vec(&entry)?)?;
     if let Some(dir) = p.parent() {
-        crate::covers::evict_oldest(dir, MAX_ENTRIES); // plafond du cache disque
+        evict_oldest(dir, MAX_ENTRIES); // plafond du cache disque
     }
     Ok(())
 }

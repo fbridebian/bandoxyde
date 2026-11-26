@@ -7,19 +7,16 @@
 //! depuis le disque (`Track::local_file`), sans réseau.
 
 use crate::bandcamp::{self, Album, Track};
+use crate::fsutil::now_secs as now;
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Répertoire de téléchargement par défaut dédié à l'application.
 pub fn data_root() -> Result<PathBuf> {
-    let base = match std::env::var_os("XDG_DATA_HOME").filter(|v| !v.is_empty()) {
-        Some(x) => PathBuf::from(x),
-        None => std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")).context("HOME non défini")?,
-    };
+    let base = crate::fsutil::data_base().context("HOME non défini")?;
     Ok(base.join("bandoxyde").join("music"))
 }
 
@@ -34,10 +31,6 @@ pub fn offline_roots() -> Vec<PathBuf> {
         }
     }
     roots
-}
-
-fn now() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
 /// Nom de fichier/dossier sûr (pas de séparateurs, ni de points finales, longueur bornée).
@@ -141,7 +134,7 @@ pub fn load_index(root: &Path) -> Index {
 fn save_index(root: &Path, idx: &Index) -> Result<()> {
     fs::create_dir_all(root)?;
     // écriture atomique 0600 (tmp unique : téléchargements concurrents possibles)
-    crate::covers::write_atomic_private(&index_path(root), &serde_json::to_vec_pretty(idx)?)?;
+    crate::fsutil::write_atomic_private(&index_path(root), &serde_json::to_vec_pretty(idx)?)?;
     Ok(())
 }
 

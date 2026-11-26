@@ -442,8 +442,7 @@ fn list_queue(p: &Player, query: &str) {
     let q = library::fold(query);
     let mut shown = 0;
     for (i, t) in p.queue().iter().enumerate() {
-        let hay = library::fold(&format!("{} {} {}", t.title, t.artist, t.album));
-        if !q.is_empty() && !q.split_whitespace().all(|w| hay.contains(w)) {
+        if !q.is_empty() && !library::words_match(&library::fold(&format!("{} {} {}", t.title, t.artist, t.album)), &q) {
             continue;
         }
         let mark = if i == p.current_index() { "▶" } else { " " };

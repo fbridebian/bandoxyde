@@ -100,8 +100,13 @@ pub(crate) fn start_workers(ev_tx: &async_channel::Sender<Event>) -> Rc<CoverCac
     for _ in 0..3 {
         let (rx, ev_tx) = (cover_rx.clone(), ev_tx.clone());
         thread::spawn(move || loop {
-            let Ok(guard) = rx.lock() else { break };
-            let Ok(url) = guard.recv() else { break };
+            // Le verrou n'est tenu que le temps d'attendre une URL : s'il restait pris pendant `covers::fetch`,
+            // les 3 threads se relaieraient et un seul téléchargerait à la fois.
+            let url = {
+                let Ok(guard) = rx.lock() else { break };
+                let Ok(url) = guard.recv() else { break };
+                url
+            };
             match covers::fetch(&url) {
                 Ok(bytes) => {
                     let _ = ev_tx.send_blocking(Event::Cover(url, bytes));

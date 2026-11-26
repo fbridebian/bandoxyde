@@ -7,12 +7,11 @@
 //! entrée est résolue en pistes en rechargeant sa page, comme un album direct.
 
 use crate::bandcamp::{self, Album, AlbumInfo, Track};
+use crate::fsutil::now_secs as now;
 use anyhow::{anyhow, bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -78,17 +77,8 @@ pub struct LocalDb {
     pub playlists: Vec<LocalPlaylist>,
 }
 
-fn now() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
-}
-
 fn config_base() -> Result<PathBuf> {
-    match std::env::var_os("XDG_CONFIG_HOME").filter(|v| !v.is_empty()) {
-        Some(x) => Ok(PathBuf::from(x)),
-        None => std::env::var_os("HOME")
-            .map(|h| PathBuf::from(h).join(".config"))
-            .context("dossier de configuration introuvable (HOME non défini ?)"),
-    }
+    crate::fsutil::config_base().context("dossier de configuration introuvable (HOME non défini ?)")
 }
 
 fn db_path_in(base: &Path) -> PathBuf {
@@ -111,14 +101,8 @@ pub fn load() -> Result<LocalDb> {
 }
 
 fn save_in(base: &Path, db: &LocalDb) -> Result<()> {
-    let p = db_path_in(base);
-    if let Some(d) = p.parent() {
-        fs::create_dir_all(d)?;
-    }
-    let tmp = p.with_extension("json.tmp");
-    fs::write(&tmp, serde_json::to_vec_pretty(db)?)?;
-    fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600))?;
-    fs::rename(&tmp, &p)?; // écriture atomique
+    // Écriture atomique, fichier créé directement en 0600 (plus de fenêtre où il serait lisible par tous).
+    crate::fsutil::save_private(&db_path_in(base), &serde_json::to_vec_pretty(db)?)?;
     Ok(())
 }
 
@@ -491,6 +475,7 @@ mod tests {
         assert_eq!(db.playlists[0].entries[1].kind, EntryKind::Track);
 
         // Fichier en 0600.
+        use std::os::unix::fs::PermissionsExt;
         let meta = fs::metadata(db_path_in(&base)).unwrap();
         assert_eq!(meta.permissions().mode() & 0o777, 0o600);
 

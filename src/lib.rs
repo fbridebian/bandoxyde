@@ -7,6 +7,7 @@ pub mod bandcamp;
 pub mod config;
 pub mod covers;
 pub mod discover;
+mod fsutil;
 pub mod infocache;
 pub mod library;
 pub mod local;

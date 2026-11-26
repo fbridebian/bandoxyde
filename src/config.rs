@@ -5,8 +5,6 @@
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::fs;
-use std::io::Write;
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -23,10 +21,7 @@ pub struct Config {
 }
 
 fn base_dir() -> Option<PathBuf> {
-    match std::env::var_os("XDG_CONFIG_HOME").filter(|v| !v.is_empty()) {
-        Some(x) => Some(PathBuf::from(x)),
-        None => std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")),
-    }
+    crate::fsutil::config_base()
 }
 
 fn dir_in(base: &Path) -> PathBuf {
@@ -53,14 +48,7 @@ pub fn save(c: &Config) -> Result<()> {
 }
 
 pub(crate) fn save_in(base: &Path, c: &Config) -> Result<()> {
-    let dir = dir_in(base);
-    fs::DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
-    let p = path_in(base);
-    let tmp = p.with_extension("json.tmp");
-    let mut f = fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&tmp)?;
-    f.write_all(&serde_json::to_vec(c)?)?;
-    drop(f);
-    fs::rename(&tmp, &p)?; // écriture atomique
+    crate::fsutil::save_private(&path_in(base), &serde_json::to_vec(c)?)?; // dossier 0700, fichier 0600, atomique
     Ok(())
 }
 

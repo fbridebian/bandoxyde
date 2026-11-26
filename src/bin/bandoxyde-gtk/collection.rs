@@ -78,6 +78,8 @@ fn regroup(lv: &ListView) {
     let filter_active = !lv.query.borrow().is_empty() || !lv.loc_query.borrow().is_empty() || !lv.tag_query.borrow().is_empty();
     let mut order: Vec<Group> = Vec::new();
     let mut index: HashMap<String, usize> = HashMap::new();
+    // Nom d'artiste tel quel → groupe : `fold` (coûteux) n'est calculé qu'une fois par artiste distinct, pas par élément.
+    let mut by_raw: HashMap<String, usize> = HashMap::new();
     let mut hasher = DefaultHasher::new();
     filter_active.hash(&mut hasher);
     lv.sort_az.get().hash(&mut hasher);
@@ -85,14 +87,21 @@ fn regroup(lv: &ListView) {
         let Some(obj) = lv.filtered.item(i).and_downcast::<glib::BoxedAnyObject>() else { continue };
         let it = obj.borrow::<Item>().clone();
         (&it.url, &it.title, &it.artist, &it.art_url).hash(&mut hasher);
-        let key = library::fold(&it.artist);
-        let idx = match index.get(&key) {
+        let idx = match by_raw.get(&it.artist) {
             Some(&n) => n,
             None => {
-                let artist = if it.artist.trim().is_empty() { "Artiste inconnu".to_string() } else { it.artist.clone() };
-                order.push(Group { key: key.clone(), artist, cover: None, items: vec![] });
-                index.insert(key, order.len() - 1);
-                order.len() - 1
+                let key = library::fold(&it.artist);
+                let n = match index.get(&key) {
+                    Some(&n) => n,
+                    None => {
+                        let artist = if it.artist.trim().is_empty() { "Artiste inconnu".to_string() } else { it.artist.clone() };
+                        order.push(Group { key: key.clone(), artist, cover: None, items: vec![] });
+                        index.insert(key, order.len() - 1);
+                        order.len() - 1
+                    }
+                };
+                by_raw.insert(it.artist.clone(), n);
+                n
             }
         };
         let g = &mut order[idx];

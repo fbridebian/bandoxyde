@@ -5,17 +5,13 @@
 //! utilisé). Résultat gardé sur disque (`~/.cache/bandoxyde/tags.json`, droits 0600) : une liste vide
 //! signifie « page lue, aucun tag » et n'est pas relue.
 
-use crate::{bandcamp, covers};
+use crate::{bandcamp, fsutil};
 use anyhow::{Context, Result};
 use std::collections::HashMap;
 use std::path::PathBuf;
 
 fn path() -> Option<PathBuf> {
-    let base = match std::env::var_os("XDG_CACHE_HOME").filter(|v| !v.is_empty()) {
-        Some(x) => PathBuf::from(x),
-        None => PathBuf::from(std::env::var_os("HOME")?).join(".cache"),
-    };
-    Some(base.join("bandoxyde").join("tags.json"))
+    Some(fsutil::cache_base()?.join("bandoxyde").join("tags.json"))
 }
 
 /// Cache disque : URL de la page de l'élément → tags. Illisible = vide.
@@ -25,10 +21,7 @@ pub fn load() -> HashMap<String, Vec<String>> {
 
 pub fn save(map: &HashMap<String, Vec<String>>) -> Result<()> {
     let p = path().context("dossier de cache introuvable")?;
-    if let Some(d) = p.parent() {
-        std::fs::create_dir_all(d)?;
-    }
-    covers::write_atomic_private(&p, &serde_json::to_vec(map)?)?;
+    fsutil::save_private(&p, &serde_json::to_vec(map)?)?;
     Ok(())
 }
 
@@ -46,7 +39,7 @@ pub fn fetch(item_url: &str) -> Result<Vec<String>> {
 
 /// Vrai si `folded_tags` (tags passés par `fold`, séparés par des espaces) contient tous les mots de la requête.
 pub fn matches(folded_tags: &str, folded_query: &str) -> bool {
-    folded_query.split_whitespace().all(|w| folded_tags.contains(w))
+    crate::library::words_match(folded_tags, folded_query)
 }
 
 #[cfg(test)]

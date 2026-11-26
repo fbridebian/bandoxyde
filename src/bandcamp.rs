@@ -315,9 +315,11 @@ pub fn post_json(url: &str, body: &str) -> Result<String> {
 
 /// Télécharge un flux audio en mémoire (mp3 128k : quelques Mo).
 pub fn download(url: &str) -> Result<Vec<u8>> {
-    let mut buf = Vec::new();
     let resp = call_with_retry(|| agent_stream().get(url).set("User-Agent", USER_AGENT).call(), false)
         .with_context(|| "téléchargement du flux échoué")?;
+    // Taille annoncée (bornée à 64 Mo pour la réservation) : évite les réallocations successives du tampon.
+    let hint = resp.header("Content-Length").and_then(|v| v.trim().parse::<usize>().ok()).unwrap_or(0).min(64 << 20);
+    let mut buf = Vec::with_capacity(hint);
     resp.into_reader().read_to_end(&mut buf)?;
     Ok(buf)
 }
@@ -328,10 +330,31 @@ pub fn extract_attr(html: &str, name: &str) -> Option<String> {
     let needle = format!("{name}=\"");
     let start = html.find(&needle)? + needle.len();
     let len = html[start..].find('"')?;
-    let raw = &html[start..start + len];
-    Some(
-        raw.replace("&quot;", "\"").replace("&#39;", "'").replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&"), // en dernier, pour ne pas double-décoder
-    )
+    Some(decode_entities(&html[start..start + len]))
+}
+
+/// Décode `&quot;`, `&#39;`, `&lt;`, `&gt;` et `&amp;` en une seule passe (une entité décodée n'est jamais
+/// redécodée : `&amp;quot;` donne `&quot;`). `data-tralbum` pèse souvent plusieurs centaines de Ko.
+fn decode_entities(raw: &str) -> String {
+    const ENTITIES: [(&str, char); 5] = [("&quot;", '"'), ("&#39;", '\''), ("&lt;", '<'), ("&gt;", '>'), ("&amp;", '&')];
+    let mut out = String::with_capacity(raw.len());
+    let mut rest = raw;
+    while let Some(i) = rest.find('&') {
+        out.push_str(&rest[..i]);
+        rest = &rest[i..];
+        match ENTITIES.iter().find(|(e, _)| rest.starts_with(e)) {
+            Some((e, c)) => {
+                out.push(*c);
+                rest = &rest[e.len()..];
+            }
+            None => {
+                out.push('&');
+                rest = &rest[1..];
+            }
+        }
+    }
+    out.push_str(rest);
+    out
 }
 
 /// Comme `extract_attr`, mais en cherchant après `anchor` (ex. `id="PlaylistPage"`).
@@ -661,6 +684,15 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn entites_decodees_en_une_passe() {
+        assert_eq!(decode_entities("sans entite"), "sans entite");
+        assert_eq!(decode_entities("&quot;a&quot; &lt;b&gt; &#39;c&#39; &amp; d"), "\"a\" <b> 'c' & d");
+        assert_eq!(decode_entities("&amp;quot;"), "&quot;"); // pas de double décodage
+        assert_eq!(decode_entities("a & b &inconnu; &"), "a & b &inconnu; &");
+        assert_eq!(decode_entities("é&amp;ü"), "é&ü");
+    }
 
     #[test]
     fn parse_fixture() {
