@@ -172,6 +172,20 @@ impl Ui {
         labels.append(&now_title);
         labels.append(&now_sub);
 
+        // Pochette + titre du morceau en cours : un clic ouvre l'onglet « Lecteur » (lecture en cours).
+        let now_inner = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        now_inner.append(&now_cover_frame);
+        now_inner.append(&labels);
+        let now_btn = gtk::Button::new();
+        now_btn.add_css_class("flat");
+        now_btn.set_hexpand(true);
+        now_btn.set_child(Some(&now_inner));
+        now_btn.set_tooltip_text(Some("Afficher la lecture en cours"));
+        now_btn.connect_clicked({
+            let view_stack = view_stack.clone();
+            move |_| view_stack.set_visible_child_name("player")
+        });
+
         let prev_btn = icon_button("media-skip-backward-symbolic");
         let play_btn = icon_button("media-playback-start-symbolic");
         let next_btn = icon_button("media-skip-forward-symbolic");
@@ -192,8 +206,7 @@ impl Ui {
         volume.set_width_request(100);
 
         let controls_row = gtk::Box::new(gtk::Orientation::Horizontal, 4);
-        controls_row.append(&now_cover_frame);
-        controls_row.append(&labels);
+        controls_row.append(&now_btn);
         controls_row.append(&prev_btn);
         controls_row.append(&play_btn);
         controls_row.append(&next_btn);

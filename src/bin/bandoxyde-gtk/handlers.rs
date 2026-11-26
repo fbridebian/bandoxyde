@@ -249,9 +249,25 @@ fn on_album(ui: &Ui, ev: Event) {
                 return on_album(ui, Event::Tracks(Ok(album)));
             }
             let start = tracks.borrow().len();
+            // Les pistes d'un album chargé seul n'ont pas d'`album_url` (« l'album est déjà affiché en entier ») :
+            // sans elle, `Event::Now` ne sait pas que l'en-tête doit changer quand la lecture passe d'un album
+            // à l'autre. On la renseigne donc des deux côtés : pour les pistes déjà en file (album affiché
+            // actuellement) et pour celles qu'on ajoute (leur propre album).
+            {
+                let shown = header_url.borrow().clone();
+                if !shown.is_empty() {
+                    for t in tracks.borrow_mut().iter_mut().filter(|t| t.album_url.is_none()) {
+                        t.album_url = Some(shown.clone());
+                    }
+                }
+            }
+            let new_url = album.info.url.clone();
             let mut added = album.tracks;
             for (k, t) in added.iter_mut().enumerate() {
                 t.number = (start + k) as u32 + 1; // numérotation à la suite de la file
+                if t.album_url.is_none() && !new_url.is_empty() {
+                    t.album_url = Some(new_url.clone());
+                }
             }
             append_track_rows(list, rows, tx, start, &added);
             tracks.borrow_mut().extend(added.iter().cloned());
@@ -310,6 +326,13 @@ fn on_album(ui: &Ui, ev: Event) {
             match result {
                 Ok(info) => {
                     set_album(album_header, &info, covers);
+                    // Les boutons de l'en-tête (♥, +, téléchargement) doivent viser l'album affiché.
+                    *current_page_url.borrow_mut() = local::page_kind(&url).map(|_| url.clone()).unwrap_or_default();
+                    let has_page = !current_page_url.borrow().is_empty();
+                    album_header.add_btn.set_sensitive(has_page);
+                    album_header.dl_btn.set_sensitive(has_page);
+                    album_header.wish_btn.set_sensitive(has_page);
+                    refresh_wish_btn(album_header, &current_page_url.borrow(), &ui.wish_view);
                 }
                 Err(msg) => toasts.add_toast(toast(&msg)),
             }

@@ -41,12 +41,16 @@ pub(crate) fn wish_icon(wished: bool) -> &'static str {
     }
 }
 
-/// Aspect du ♥ : plein et en couleur d'accent si l'album est dans les souhaits (un clic l'en retire), sinon contour.
+/// Aspect du ♥ : plein et en couleur d'accent si l'album est dans les souhaits (un clic l'en retire), sinon contour grisé.
 pub(crate) fn set_wish_state(btn: &gtk::Button, wished: bool) {
     let name = wish_icon(wished);
     let tip = if wished { "Retirer cet album des souhaits Bandcamp" } else { "Ajouter cet album aux souhaits Bandcamp" };
     btn.set_icon_name(name);
     btn.set_tooltip_text(Some(tip));
+    // Écart visible quel que soit le thème d'icônes : beaucoup de thèmes n'ont pas de cœur « contour », et le
+    // repli `emblem-favorite-symbolic` serait alors le même dessin plein dans les deux états. Absent des
+    // souhaits = grisé (atténué), présent = opaque et en couleur d'accent.
+    btn.set_opacity(if wished { 1.0 } else { 0.45 });
     if wished {
         btn.add_css_class("accent");
     } else {
