@@ -1,9 +1,11 @@
-//! Ajout d'un album ou d'un morceau aux souhaits Bandcamp : la même requête que le bouton « wishlist » (cœur) du site.
+//! Ajout d'un album ou d'un morceau aux souhaits Bandcamp (ou retrait) : les mêmes requêtes que le bouton « wishlist »
+//! (cœur) du site : `collect_item_cb` pour ajouter, `uncollect_item_cb` pour retirer.
 //!
 //! Ce point d'accès n'est pas documenté officiellement (il a été relevé sur le site et chez d'autres outils tiers) :
 //! il peut changer sans préavis. Toute réponse inattendue est donc renvoyée telle quelle dans l'erreur, pour pouvoir
 //! diagnostiquer. Déroulement : lecture de la page de l'élément **avec la session** (elle porte les identifiants de
-//! l'élément et un « crumb », jeton propre à ce point d'accès), puis `POST https://bandcamp.com/collect_item_cb`.
+//! l'élément et un « crumb », jeton propre à chaque point d'accès), puis `POST https://bandcamp.com/collect_item_cb`
+//! (ou `uncollect_item_cb`, avec ses propres champs et son propre crumb).
 //! Bandcamp exige le domaine de base, l'en-tête `X-Requested-With` et une origine `bandcamp.com`.
 //! Les pages sur un domaine personnalisé d'artiste ne sont pas gérées : le cookie n'y est jamais envoyé.
 
@@ -13,8 +15,32 @@ use anyhow::{bail, Context, Result};
 use serde_json::Value;
 
 const COLLECT_URL: &str = "https://bandcamp.com/collect_item_cb";
+const UNCOLLECT_URL: &str = "https://bandcamp.com/uncollect_item_cb";
 
-/// Ce qu'il faut savoir d'une page pour demander son ajout aux souhaits.
+/// Ce qu'on demande à Bandcamp : ajouter aux souhaits, ou en retirer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Action {
+    Add,
+    Remove,
+}
+
+impl Action {
+    fn url(self) -> &'static str {
+        match self {
+            Action::Add => COLLECT_URL,
+            Action::Remove => UNCOLLECT_URL,
+        }
+    }
+    /// Nom du point d'accès dans `data-crumbs`.
+    fn crumb_key(self) -> &'static str {
+        match self {
+            Action::Add => "collect_item_cb",
+            Action::Remove => "uncollect_item_cb",
+        }
+    }
+}
+
+/// Ce qu'il faut savoir d'une page pour demander son ajout aux souhaits (ou son retrait).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Target {
     pub item_id: i64,
@@ -26,6 +52,11 @@ pub struct Target {
 
 /// Lit les identifiants de l'élément (`data-tralbum`) et le crumb de `collect_item_cb` (`data-crumbs`) dans la page.
 pub fn parse_target(html: &str, page_url: &str) -> Result<Target> {
+    parse_target_for(html, page_url, Action::Add)
+}
+
+/// Comme `parse_target`, avec le crumb du point d'accès de `action`.
+fn parse_target_for(html: &str, page_url: &str, action: Action) -> Result<Target> {
     let kind =
         local::page_kind(page_url).context("seules les pages d'album ou de morceau sur bandcamp.com peuvent être ajoutées aux souhaits")?;
     let raw = bandcamp::extract_attr(html, "data-tralbum").context("données de la page introuvables (data-tralbum)")?;
@@ -35,7 +66,7 @@ pub fn parse_target(html: &str, page_url: &str) -> Result<Target> {
         |key: &str| data.get(key).and_then(Value::as_i64).or_else(|| data.get("current").and_then(|c| c.get(key)).and_then(Value::as_i64));
     let item_id = pick("id").context("identifiant de l'élément introuvable dans la page")?;
     let band_id = pick("band_id").context("identifiant de l'artiste introuvable dans la page")?;
-    let crumb = find_crumb(html).context("jeton « crumb » introuvable : session expirée, ou page sur un domaine personnalisé ?")?;
+    let crumb = find_crumb(html, action).context("jeton « crumb » introuvable : session expirée, ou page sur un domaine personnalisé ?")?;
     let item_type = match kind {
         EntryKind::Album => "album",
         EntryKind::Track => "track",
@@ -43,14 +74,15 @@ pub fn parse_target(html: &str, page_url: &str) -> Result<Target> {
     Ok(Target { item_id, band_id, item_type, crumb })
 }
 
-/// Crumb de `collect_item_cb` dans l'attribut `data-crumbs` (JSON : point d'accès → jeton).
-fn find_crumb(html: &str) -> Option<String> {
+/// Crumb du point d'accès de `action` dans l'attribut `data-crumbs` (JSON : point d'accès → jeton).
+fn find_crumb(html: &str, action: Action) -> Option<String> {
     let raw = bandcamp::extract_attr(html, "data-crumbs")?;
     let crumbs: Value = serde_json::from_str(&raw).ok()?;
     let map = crumbs.as_object()?;
+    let key = action.crumb_key();
     let found = map
-        .get("collect_item_cb")
-        .or_else(|| map.iter().find(|(k, _)| k.contains("collect_item_cb") && !k.contains("uncollect")).map(|(_, v)| v));
+        .get(key)
+        .or_else(|| map.iter().find(|(k, _)| k.contains(key) && (action == Action::Remove || !k.contains("uncollect"))).map(|(_, v)| v));
     found.and_then(Value::as_str).map(str::to_string)
 }
 
@@ -86,12 +118,12 @@ fn interpret(body: &str) -> Reply {
     Reply::Refused(body.trim().chars().take(200).collect())
 }
 
-fn post(fields: &[(&'static str, String)], identity: &str) -> Result<String> {
+fn post(url: &str, fields: &[(&'static str, String)], identity: &str) -> Result<String> {
     let pairs: Vec<(&str, &str)> = fields.iter().map(|(k, v)| (*k, v.as_str())).collect();
     let resp = bandcamp::call_with_retry(
         || {
             bandcamp::agent()
-                .post(COLLECT_URL)
+                .post(url)
                 .set("User-Agent", USER_AGENT)
                 .set("Accept", "application/json")
                 .set("X-Requested-With", "XMLHttpRequest")
@@ -105,13 +137,13 @@ fn post(fields: &[(&'static str, String)], identity: &str) -> Result<String> {
     Ok(resp.into_string()?)
 }
 
-/// Ajoute la page `page_url` (album ou morceau) aux souhaits du fan `fan_id`, identifié par le cookie `identity`.
-pub fn add_to_wishlist(page_url: &str, identity: &str, fan_id: i64) -> Result<()> {
+/// Envoie la demande de `action` pour la page `page_url` (le crumb est relu dans la page, avec la session).
+fn submit(action: Action, page_url: &str, identity: &str, fan_id: i64) -> Result<()> {
     let html = bandcamp::fetch_page(page_url, Some(identity))?;
-    let target = parse_target(&html, page_url)?;
+    let target = parse_target_for(&html, page_url, action)?;
     let mut crumb = target.crumb.clone();
     for attempt in 0..2 {
-        let body = post(&form_fields(&target, fan_id, &crumb), identity)?;
+        let body = post(action.url(), &form_fields(&target, fan_id, &crumb), identity)?;
         match interpret(&body) {
             Reply::Done => return Ok(()),
             Reply::Retry(c) if attempt == 0 => crumb = c,
@@ -119,7 +151,17 @@ pub fn add_to_wishlist(page_url: &str, identity: &str, fan_id: i64) -> Result<()
             Reply::Refused(s) => bail!("réponse inattendue de Bandcamp : {s}"),
         }
     }
-    bail!("Bandcamp n'a pas confirmé l'ajout")
+    bail!("Bandcamp n'a pas confirmé la demande")
+}
+
+/// Ajoute la page `page_url` (album ou morceau) aux souhaits du fan `fan_id`, identifié par le cookie `identity`.
+pub fn add_to_wishlist(page_url: &str, identity: &str, fan_id: i64) -> Result<()> {
+    submit(Action::Add, page_url, identity, fan_id)
+}
+
+/// Retire la page `page_url` (album ou morceau) des souhaits du fan `fan_id`.
+pub fn remove_from_wishlist(page_url: &str, identity: &str, fan_id: i64) -> Result<()> {
+    submit(Action::Remove, page_url, identity, fan_id)
 }
 
 #[cfg(test)]
@@ -140,6 +182,18 @@ mod tests {
         );
         let t = parse_target(&html, ALBUM).unwrap();
         assert_eq!(t, Target { item_id: 123, band_id: 456, item_type: "album", crumb: "|collect_item_cb|171|abc".into() });
+    }
+
+    #[test]
+    fn remove_uses_the_uncollect_crumb() {
+        let html = page(
+            "{&quot;id&quot;:123,&quot;band_id&quot;:456}",
+            "{&quot;collect_item_cb&quot;:&quot;ajout&quot;,&quot;uncollect_item_cb&quot;:&quot;retrait&quot;}",
+        );
+        assert_eq!(parse_target_for(&html, ALBUM, Action::Remove).unwrap().crumb, "retrait");
+        assert_eq!(parse_target_for(&html, ALBUM, Action::Add).unwrap().crumb, "ajout");
+        let only_add = page("{&quot;id&quot;:1,&quot;band_id&quot;:2}", "{&quot;collect_item_cb&quot;:&quot;ajout&quot;}");
+        assert!(parse_target_for(&only_add, ALBUM, Action::Remove).is_err());
     }
 
     #[test]

@@ -310,6 +310,32 @@ pub fn list_albums(roots: &[PathBuf]) -> Vec<LocalAlbum> {
     out
 }
 
+/// Supprime du disque l'album téléchargé dans `dir` (dossier, pistes, pochette) et ses entrées dans l'index de chaque racine.
+/// Garde-fous : `dir` doit être **strictement à l'intérieur** d'une des `roots` et contenir un `album.json`
+/// (un index corrompu ne doit jamais pouvoir faire effacer un autre dossier).
+pub fn delete_album(dir: &Path, roots: &[PathBuf]) -> Result<()> {
+    if dir.exists() {
+        let canon = dir.canonicalize().with_context(|| format!("{} illisible", dir.display()))?;
+        let inside = roots.iter().filter_map(|r| r.canonicalize().ok()).any(|r| canon != r && canon.starts_with(&r));
+        if !inside {
+            bail!("{} n'est pas dans un dossier de téléchargement : suppression refusée", dir.display());
+        }
+        if !canon.join("album.json").is_file() {
+            bail!("{} ne ressemble pas à un album téléchargé (album.json absent) : suppression refusée", dir.display());
+        }
+        fs::remove_dir_all(&canon).with_context(|| format!("suppression de {} impossible", dir.display()))?;
+    }
+    for root in roots {
+        let mut idx = load_index(root);
+        let before = idx.albums.len();
+        idx.albums.retain(|_, e| e.dir != dir);
+        if idx.albums.len() != before {
+            save_index(root, &idx)?;
+        }
+    }
+    Ok(())
+}
+
 /// Réunit plusieurs albums en une seule file (lecture de « tous les albums d'un artiste ») :
 /// en-tête au nom de `title`, pistes renumérotées à la suite. Sans page d'origine : `info.url` est vide
 /// (comme pour une playlist), donc pas de « + » ni de téléchargement sur cet en-tête.
@@ -617,5 +643,43 @@ mod tests {
         assert!(!is_safe_relative(Path::new("../x")));
         assert!(!is_safe_relative(Path::new("a/../../x")));
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn delete_album_removes_dir_and_index_entries() {
+        let root = std::env::temp_dir().join(format!("bandoxyde-test-del-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let dir = root.join("Artiste").join("Album");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("album.json"), "{}").unwrap();
+        fs::write(dir.join("01 - A.mp3"), "x").unwrap();
+        let mut idx = Index::default();
+        let entry = || IndexEntry { dir: dir.clone(), title: "Album".into(), artist: "Artiste".into(), at: 0, tracks: 1 };
+        idx.albums.insert("https://a.bandcamp.com/album/x".into(), entry());
+        idx.albums.insert("https://a.bandcamp.com/track/y".into(), entry());
+        save_index(&root, &idx).unwrap();
+        delete_album(&dir, std::slice::from_ref(&root)).unwrap();
+        assert!(!dir.exists());
+        assert!(load_index(&root).albums.is_empty());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn delete_album_refuses_outside_roots_and_non_albums() {
+        let base = std::env::temp_dir().join(format!("bandoxyde-test-refuse-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let root = base.join("root");
+        let outside = base.join("ailleurs");
+        let plain = root.join("pas-un-album");
+        for d in [&outside, &plain] {
+            fs::create_dir_all(d).unwrap();
+        }
+        fs::write(outside.join("album.json"), "{}").unwrap();
+        assert!(delete_album(&outside, std::slice::from_ref(&root)).is_err());
+        assert!(outside.exists());
+        assert!(delete_album(&plain, std::slice::from_ref(&root)).is_err());
+        assert!(delete_album(&root, std::slice::from_ref(&root)).is_err()); // la racine elle-même
+        assert!(plain.exists());
+        let _ = fs::remove_dir_all(&base);
     }
 }

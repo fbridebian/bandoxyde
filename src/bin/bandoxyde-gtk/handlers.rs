@@ -20,7 +20,7 @@ pub(crate) async fn handle_event(ui: &Ui, act: &Actions, mpris: &Option<MprisPla
         Event::Error(_)
         | Event::Info(_)
         | Event::Toast(_)
-        | Event::Wishlisted(_)
+        | Event::Wishlisted { .. }
         | Event::BatchProgress { .. }
         | Event::BatchDone(_)
         | Event::Explorer { .. }
@@ -270,6 +270,7 @@ fn on_album(ui: &Ui, ev: Event) {
             album_header.add_btn.set_sensitive(!current_page_url.borrow().is_empty());
             album_header.dl_btn.set_sensitive(!current_page_url.borrow().is_empty());
             album_header.wish_btn.set_sensitive(!current_page_url.borrow().is_empty());
+            refresh_wish_btn(album_header, &current_page_url.borrow(), &ui.wish_view);
             covers.show(now_cover, info.art_url.as_deref());
             *album_art.borrow_mut() = info.art_url.clone();
             load_btn.set_sensitive(true);
@@ -450,6 +451,9 @@ fn on_lists(ui: &Ui, ev: Event) {
                 }
             }
             update_status(lv);
+            if kind == ListKind::Wishlist {
+                refresh_wish_btn(&ui.album_header, &ui.current_page_url.borrow(), wish_view);
+            }
         }
         Event::SyncDone { kind, result } => {
             let lv = if kind == ListKind::Collection { &col_view } else { &wish_view };
@@ -506,15 +510,37 @@ fn on_misc(ui: &Ui, act: &Actions, ev: Event) {
         Event::Error(msg) | Event::Info(msg) => {
             toasts.add_toast(toast(&msg));
         }
-        Event::Wishlisted(result) => {
+        Event::Wishlisted { added, url, result } => {
             album_header.wish_btn.set_sensitive(!current_page_url.borrow().is_empty());
             match result {
-                Ok(title) => {
+                Ok(title) if added => {
                     toasts.add_toast(toast(&format!("« {title} » ajouté à tes souhaits.")));
                     request(ListKind::Wishlist, false); // l'onglet Souhaits récupère la nouveauté
                 }
-                Err(msg) => toasts.add_toast(toast(&format!("Ajout aux souhaits impossible : {msg}"))),
+                Ok(title) => {
+                    // Retrait : on l'enlève aussi de la liste affichée (le cache disque l'a déjà été par le thread).
+                    let store = &ui.wish_view.store;
+                    let mut i = 0;
+                    while i < store.n_items() {
+                        let hit = store
+                            .item(i)
+                            .and_downcast::<glib::BoxedAnyObject>()
+                            .is_some_and(|o| o.borrow::<Item>().url.as_deref() == Some(url.as_str()));
+                        if hit {
+                            store.remove(i);
+                        } else {
+                            i += 1;
+                        }
+                    }
+                    update_status(&ui.wish_view);
+                    toasts.add_toast(toast(&format!("« {title} » retiré de tes souhaits.")));
+                }
+                Err(msg) => {
+                    let what = if added { "Ajout aux souhaits" } else { "Retrait des souhaits" };
+                    toasts.add_toast(toast(&format!("{what} impossible : {msg}")));
+                }
             }
+            refresh_wish_btn(album_header, &current_page_url.borrow(), &ui.wish_view);
         }
         Event::BatchProgress { index, total, label } => {
             batch_banner.set_title(&format!("Téléchargement {index}/{total} : {label}"));

@@ -134,6 +134,19 @@ pub fn save(kind: ListKind, fan_id: i64, cached: &Cached) -> Result<()> {
     Ok(())
 }
 
+/// Retire du cache disque l'élément d'URL `url` (ex. : retiré des souhaits) ; renvoie vrai s'il y était.
+/// Sans cela, la synchro incrémentale ne s'en apercevrait qu'à la prochaine synchro complète.
+pub fn remove_cached(kind: ListKind, fan_id: i64, url: &str) -> Result<bool> {
+    let Some(mut c) = load(kind, fan_id) else { return Ok(false) };
+    let before = c.items.len();
+    c.items.retain(|it| it.url.as_deref() != Some(url));
+    let changed = c.items.len() != before;
+    if changed {
+        save(kind, fan_id, &c)?;
+    }
+    Ok(changed)
+}
+
 /// Supprime les listes en cache (à la déconnexion).
 pub fn clear() {
     if let Some(d) = dir() {
@@ -382,6 +395,18 @@ mod tests {
 
             clear();
             assert!(load(ListKind::Wishlist, 7).is_none());
+        });
+    }
+
+    #[test]
+    fn remove_cached_drops_only_the_given_url() {
+        with_cache_dir("remove-cached", || {
+            let m = Mock { items: RefCell::new((0..3).map(item).collect()), cap: 10, calls: Cell::new(0), fail_above: None };
+            run(&m, false, 1);
+            assert!(remove_cached(ListKind::Collection, 7, "https://a.bandcamp.com/album/1").unwrap());
+            let urls: Vec<_> = load(ListKind::Collection, 7).unwrap().items.into_iter().filter_map(|i| i.url).collect();
+            assert_eq!(urls, ["https://a.bandcamp.com/album/0", "https://a.bandcamp.com/album/2"]);
+            assert!(!remove_cached(ListKind::Collection, 7, "https://a.bandcamp.com/album/1").unwrap());
         });
     }
 }

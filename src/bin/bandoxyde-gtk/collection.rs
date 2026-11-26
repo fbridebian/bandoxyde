@@ -801,7 +801,7 @@ pub(crate) fn build_list_page(kind: ListKind, covers: Rc<CoverCache>, locs: Rc<L
     refresh_btn.set_tooltip_text(Some("Resynchroniser toute la liste avec Bandcamp"));
     let dl_btn = gtk::Button::from_icon_name("folder-download-symbolic");
     dl_btn.add_css_class("flat");
-    dl_btn.set_tooltip_text(Some("Télécharger en mp3 les albums affichés (toute la collection si aucun filtre)"));
+    dl_btn.set_tooltip_text(Some("Télécharger en mp3 les albums affichés (toute la collection sans filtre), dossier au choix"));
     dl_btn.set_visible(kind == ListKind::Collection);
     // Tag, lieu et ordre des artistes vivent dans un popover (bouton entonnoir) : la barre ne garde que recherche + ↻.
     let filter_box = build_filter_button(&tag, &loc, &sort_dd);

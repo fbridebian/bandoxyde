@@ -320,7 +320,7 @@ pub(crate) fn wire_add_buttons(ui: &Ui) {
             }
         }
     });
-    // --- ♥ de l'en-tête : ajoute l'album affiché aux souhaits Bandcamp.
+    // --- ♥ de l'en-tête : ajoute l'album affiché aux souhaits Bandcamp, ou l'en retire s'il y est déjà.
     album_header.wish_btn.connect_clicked({
         let (album_header, current_page_url, state, ev_tx) = (album_header.clone(), current_page_url.clone(), state.clone(), ev_tx.clone());
         move |b| {
@@ -329,32 +329,33 @@ pub(crate) fn wire_add_buttons(ui: &Ui) {
                 return;
             }
             let (Some(identity), Some(fan)) = (state.identity.borrow().clone(), state.fan.borrow().clone()) else {
-                let _ = ev_tx.try_send(Event::Info("Connecte-toi à Bandcamp pour ajouter aux souhaits.".into()));
+                let _ = ev_tx.try_send(Event::Info("Connecte-toi à Bandcamp pour gérer tes souhaits.".into()));
                 return;
             };
-            // Déjà connu côté appli : inutile de demander à Bandcamp.
-            let known = |lv: &ListView| {
-                (0..lv.store.n_items()).any(|i| {
-                    lv.store
-                        .item(i)
-                        .and_downcast::<glib::BoxedAnyObject>()
-                        .is_some_and(|o| o.borrow::<Item>().url.as_deref() == Some(url.as_str()))
-                })
-            };
-            if known(&wish_view) {
-                let _ = ev_tx.try_send(Event::Info("Cet album est déjà dans tes souhaits.".into()));
+            let title = album_header.title.label().to_string();
+            let ev_tx = ev_tx.clone();
+            if list_has_url(&wish_view, &url) {
+                // Déjà dans les souhaits : le clic l'en retire.
+                b.set_sensitive(false); // réactivé par `Event::Wishlisted`
+                thread::spawn(move || {
+                    let r = bandoxyde::collect::remove_from_wishlist(&url, &identity, fan.id).map(|()| {
+                        // Cache disque à jour : la synchro incrémentale ne détecte pas les retraits.
+                        let _ = library::remove_cached(ListKind::Wishlist, fan.id, &url);
+                        title
+                    });
+                    let _ = ev_tx.send_blocking(Event::Wishlisted { added: false, url, result: r.map_err(|e| format!("{e:#}")) });
+                });
                 return;
             }
-            if known(&col_view) {
+            // Déjà connu côté appli : inutile de demander à Bandcamp.
+            if list_has_url(&col_view, &url) {
                 let _ = ev_tx.try_send(Event::Info("Cet album est déjà dans ta collection.".into()));
                 return;
             }
             b.set_sensitive(false); // réactivé par `Event::Wishlisted`
-            let title = album_header.title.label().to_string();
-            let ev_tx = ev_tx.clone();
             thread::spawn(move || {
                 let r = bandoxyde::collect::add_to_wishlist(&url, &identity, fan.id).map(|()| title);
-                let _ = ev_tx.send_blocking(Event::Wishlisted(r.map_err(|e| format!("{e:#}"))));
+                let _ = ev_tx.send_blocking(Event::Wishlisted { added: true, url, result: r.map_err(|e| format!("{e:#}")) });
             });
         }
     });
@@ -382,6 +383,7 @@ pub(crate) fn wire_queue_search(ui: &Ui) {
 pub(crate) fn wire_explorer(ui: &Ui, act: &Actions) {
     let Ui { album_header, xv, view_stack, header_url, current_page_url, artist_guard, x_state, search_gen, .. } = ui.clone();
     let Actions { load_url, request_discover, request_search, request_artist, .. } = act.clone();
+    *xv.row_menu.borrow_mut() = Some(make_row_menu(ui, act));
     // --- Onglet Explorer : recherche globale + discover (requêtes en arrière-plan)
     // Artiste : liste de ses sorties (grille #music-grid : /album/ + /track/).
     // Recherche : debounce 300 ms ; champ vide = retour au discover.

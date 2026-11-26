@@ -19,12 +19,50 @@ pub(crate) struct AlbumHeader {
     pub(crate) about_text: gtk::Label,
     /// « + » : ajouter l'album affiché à une playlist locale.
     pub(crate) add_btn: gtk::Button,
-    /// ♥ : ajouter l'album affiché aux souhaits Bandcamp (compte connecté).
+    /// ♥ : ajouter l'album affiché aux souhaits Bandcamp, ou l'en retirer s'il y est déjà (compte connecté).
+    /// Premier de la rangée d'icônes, avant « + », téléchargement et dossier par défaut.
     pub(crate) wish_btn: gtk::Button,
     /// Télécharger l'album affiché en mp3 (lecture hors ligne).
     pub(crate) dl_btn: gtk::Button,
     /// Choisir le dossier de téléchargement mp3 par défaut (surcharge persistée).
     pub(crate) dir_btn: gtk::Button,
+}
+
+/// Icône du cœur des souhaits (même famille partout : bouton de l'en-tête et onglet Souhaits).
+/// Plein si l'album est dans les souhaits, sinon contour ; repli sur `emblem-favorite-symbolic` si le thème n'a pas les deux.
+pub(crate) fn wish_icon(wished: bool) -> &'static str {
+    if wished {
+        first_available_icon(&["heart-filled-symbolic", "emblem-favorite-symbolic"], "emblem-favorite-symbolic")
+    } else {
+        first_available_icon(
+            &["heart-outline-thick-symbolic", "heart-outline-symbolic", "emblem-favorite-symbolic"],
+            "emblem-favorite-symbolic",
+        )
+    }
+}
+
+/// Aspect du ♥ : plein et en couleur d'accent si l'album est dans les souhaits (un clic l'en retire), sinon contour.
+pub(crate) fn set_wish_state(btn: &gtk::Button, wished: bool) {
+    let name = wish_icon(wished);
+    let tip = if wished { "Retirer cet album des souhaits Bandcamp" } else { "Ajouter cet album aux souhaits Bandcamp" };
+    btn.set_icon_name(name);
+    btn.set_tooltip_text(Some(tip));
+    if wished {
+        btn.add_css_class("accent");
+    } else {
+        btn.remove_css_class("accent");
+    }
+}
+
+/// Vrai si un élément de `lv` a l'adresse `url`.
+pub(crate) fn list_has_url(lv: &ListView, url: &str) -> bool {
+    (0..lv.store.n_items())
+        .any(|i| lv.store.item(i).and_downcast::<glib::BoxedAnyObject>().is_some_and(|o| o.borrow::<Item>().url.as_deref() == Some(url)))
+}
+
+/// Remet le ♥ de l'en-tête en phase avec les souhaits (album affiché, liste chargée).
+pub(crate) fn refresh_wish_btn(h: &AlbumHeader, current_page_url: &str, wish: &ListView) {
+    set_wish_state(&h.wish_btn, !current_page_url.is_empty() && list_has_url(wish, current_page_url));
 }
 
 pub(crate) fn info_label(classes: &[&str]) -> gtk::Label {
@@ -69,9 +107,8 @@ pub(crate) fn build_album_header() -> AlbumHeader {
     add_btn.set_tooltip_text(Some("Ajouter cet album à une playlist locale"));
     add_btn.set_valign(gtk::Align::Start);
     add_btn.set_sensitive(false);
-    let wish_btn = gtk::Button::from_icon_name(first_available_icon(&["emblem-favorite-symbolic", "starred-symbolic"], "starred-symbolic"));
+    let wish_btn = gtk::Button::from_icon_name(wish_icon(false));
     wish_btn.add_css_class("flat");
-    wish_btn.set_tooltip_text(Some("Ajouter cet album aux souhaits Bandcamp"));
     wish_btn.set_valign(gtk::Align::Start);
     wish_btn.set_sensitive(false);
     let dl_btn = gtk::Button::from_icon_name("folder-download-symbolic");
@@ -83,11 +120,12 @@ pub(crate) fn build_album_header() -> AlbumHeader {
     dir_btn.add_css_class("flat");
     dir_btn.set_tooltip_text(Some("Choisir le dossier de téléchargement mp3 par défaut"));
     dir_btn.set_valign(gtk::Align::Start);
+    set_wish_state(&wish_btn, false);
     let top = gtk::Box::new(gtk::Orientation::Horizontal, 16);
     top.append(&frame);
     top.append(&texts);
-    top.append(&add_btn);
     top.append(&wish_btn);
+    top.append(&add_btn);
     top.append(&dl_btn);
     top.append(&dir_btn);
 

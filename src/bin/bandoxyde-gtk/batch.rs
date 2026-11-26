@@ -39,8 +39,13 @@ impl BatchSummary {
 }
 
 /// Lance le téléchargement de `urls` (pages d'albums ou de morceaux) dans le dossier par défaut.
-/// Refusé si un autre téléchargement est en cours : le bandeau et `downloading` servent de verrou.
 pub(crate) fn start_batch_download(urls: Vec<String>, ui: &Ui) {
+    start_batch_download_in(urls, bandoxyde::config::download_dir(), ui);
+}
+
+/// Lance le téléchargement de `urls` (pages d'albums ou de morceaux) dans le dossier `root`.
+/// Refusé si un autre téléchargement est en cours : le bandeau et `downloading` servent de verrou.
+pub(crate) fn start_batch_download_in(urls: Vec<String>, root: std::path::PathBuf, ui: &Ui) {
     let mut seen: HashSet<String> = HashSet::new();
     let urls: Vec<String> = urls.into_iter().filter(|u| seen.insert(u.clone())).collect();
     if urls.is_empty() {
@@ -58,11 +63,11 @@ pub(crate) fn start_batch_download(urls: Vec<String>, ui: &Ui) {
     ui.batch_banner.set_revealed(true);
     let identity = ui.state.identity.borrow().clone();
     let (stop, ev_tx) = (ui.batch_stop.clone(), ui.ev_tx.clone());
-    let root = bandoxyde::config::download_dir();
     thread::spawn(move || run_batch(urls, identity, root, stop, ev_tx));
 }
 
-/// Télécharge les éléments actuellement affichés dans `lv` (toute la liste si aucun filtre), après confirmation.
+/// Télécharge les éléments actuellement affichés dans `lv` (toute la liste si aucun filtre), après confirmation
+/// puis choix du dossier de destination (comme le bouton de téléchargement de l'écran de lecture).
 pub(crate) fn download_displayed(ui: &Ui, lv: &ListView) {
     let urls: Vec<String> = (0..lv.filtered.n_items())
         .filter_map(|i| lv.filtered.item(i).and_downcast::<glib::BoxedAnyObject>())
@@ -73,24 +78,44 @@ pub(crate) fn download_displayed(ui: &Ui, lv: &ListView) {
         return;
     }
     let body = format!(
-        "Les {} élément(s) de la liste affichée (filtres compris) seront téléchargés en mp3 dans {}, un par un, en arrière-plan. \
-         Les albums déjà présents sont ignorés. Cela peut être long, et Bandcamp peut imposer des pauses. \
+        "Les {} élément(s) de la liste affichée (filtres compris) seront téléchargés en mp3, un par un, en arrière-plan, \
+         dans le dossier que tu vas choisir. \
+         Les albums déjà présents dans ce dossier sont ignorés. Cela peut être long, et Bandcamp peut imposer des pauses. \
          Tu peux annuler à tout moment depuis le bandeau en haut de la fenêtre.",
-        urls.len(),
-        bandoxyde::config::download_dir().display()
+        urls.len()
     );
     let dialog = adw::MessageDialog::builder().transient_for(&ui.window).heading("Télécharger la liste ?").body(body).build();
-    dialog.add_responses(&[("cancel", "Annuler"), ("download", "Télécharger")]);
+    dialog.add_responses(&[("cancel", "Annuler"), ("download", "Choisir le dossier…")]);
     dialog.set_response_appearance("download", adw::ResponseAppearance::Suggested);
     dialog.set_default_response(Some("cancel"));
     dialog.set_close_response("cancel");
     let ui = ui.clone();
     dialog.connect_response(None, move |_, resp| {
         if resp == "download" {
-            start_batch_download(urls.clone(), &ui);
+            choose_folder_and_download(urls.clone(), &ui);
         }
     });
     dialog.present();
+}
+
+/// Demande le dossier de destination (initialement le dossier par défaut), puis lance le téléchargement en lot.
+/// Fermer le sélecteur annule sans rien télécharger.
+fn choose_folder_and_download(urls: Vec<String>, ui: &Ui) {
+    if ui.downloading.get() {
+        let _ = ui.ev_tx.try_send(Event::Info("Un téléchargement est déjà en cours.".into()));
+        return;
+    }
+    let dlg = gtk::FileDialog::builder()
+        .title("Dossier de téléchargement (mp3)")
+        .modal(true)
+        .initial_folder(&gtk::gio::File::for_path(bandoxyde::config::download_dir()))
+        .build();
+    let ui2 = ui.clone();
+    dlg.select_folder(Some(&ui.window), None::<&gtk::gio::Cancellable>, move |res| {
+        let Ok(file) = res else { return };
+        let Some(dest) = file.path() else { return };
+        start_batch_download_in(urls, dest, &ui2);
+    });
 }
 
 /// Thread de fond : télécharge les albums l'un après l'autre. S'arrête sur demande (`stop`, vérifié entre deux

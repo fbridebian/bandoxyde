@@ -98,8 +98,12 @@ pub(crate) enum Event {
         total: usize,
         label: String,
     },
-    /// Résultat de l'ajout aux souhaits Bandcamp : titre de l'album, ou message d'erreur.
-    Wishlisted(Result<String, String>),
+    /// Résultat de l'ajout (`added`) ou du retrait aux/des souhaits Bandcamp : titre de l'album, ou message d'erreur.
+    Wishlisted {
+        added: bool,
+        url: String,
+        result: Result<String, String>,
+    },
     /// Fin du téléchargement en lot (terminé, annulé ou interrompu).
     BatchDone(BatchSummary),
 }

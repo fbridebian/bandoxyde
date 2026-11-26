@@ -145,6 +145,35 @@ fn play_dirs(ev_tx: &async_channel::Sender<Event>, name: String, dirs: Vec<std::
     });
 }
 
+/// Demande confirmation, puis supprime du disque l'album téléchargé dans `dir` (en arrière-plan).
+/// Le résultat arrive par `Event::Local`, qui affiche un message et reconstruit « Albums locaux ».
+fn confirm_delete_album(btn: &gtk::Button, ev_tx: &async_channel::Sender<Event>, title: &str, dir: &std::path::Path) {
+    let Some(window) = btn.root().and_downcast::<gtk::Window>() else { return };
+    let body = format!(
+        "« {title} » et ses fichiers mp3 seront effacés du disque ({}). Cette action est irréversible ; tu pourras toujours le retélécharger plus tard.",
+        dir.display()
+    );
+    let dialog = adw::MessageDialog::builder().transient_for(&window).heading("Supprimer cet album ?").body(body).build();
+    dialog.add_responses(&[("cancel", "Annuler"), ("delete", "Supprimer")]);
+    dialog.set_response_appearance("delete", adw::ResponseAppearance::Destructive);
+    dialog.set_default_response(Some("cancel"));
+    dialog.set_close_response("cancel");
+    let (ev_tx, title, dir) = (ev_tx.clone(), title.to_string(), dir.to_path_buf());
+    dialog.connect_response(None, move |_, resp| {
+        if resp != "delete" {
+            return;
+        }
+        let (ev_tx, title, dir) = (ev_tx.clone(), title.clone(), dir.clone());
+        thread::spawn(move || {
+            let r = offline::delete_album(&dir, &offline::offline_roots())
+                .map(|()| format!("« {title} » supprimé du disque."))
+                .map_err(|e| format!("{e:#}"));
+            let _ = ev_tx.send_blocking(Event::Local(r));
+        });
+    });
+    dialog.present();
+}
+
 /// Remplit « Albums locaux » : une ligne dépliable par artiste (▶ = lire tous ses albums), ses albums dessous
 /// (un clic charge l'album depuis le disque et le lit). La pochette de l'artiste est celle de son premier album ;
 /// celles des albums ne sont chargées qu'au premier dépliage de l'artiste (mémoire et disque ménagés).
@@ -202,6 +231,16 @@ pub(crate) fn fill_local_albums(
             }
             arow.add_prefix(&img);
             arow.add_suffix(&gtk::Image::from_icon_name("media-playback-start-symbolic"));
+            // Corbeille : supprime l'album du disque (après confirmation).
+            let del = gtk::Button::from_icon_name("user-trash-symbolic");
+            del.add_css_class("flat");
+            del.set_valign(gtk::Align::Center);
+            del.set_tooltip_text(Some("Supprimer cet album du disque"));
+            del.connect_clicked({
+                let (ev_tx, title, dir) = (ev_tx.clone(), a.title.clone(), a.dir.clone());
+                move |b| confirm_delete_album(b, &ev_tx, &title, &dir)
+            });
+            arow.add_suffix(&del);
             arow.connect_activated({
                 let (ev_tx, name, dir) = (ev_tx.clone(), a.title.clone(), a.dir.clone());
                 move |_| play_dirs(&ev_tx, name.clone(), vec![dir.clone()])

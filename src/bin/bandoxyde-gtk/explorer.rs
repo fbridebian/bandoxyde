@@ -62,6 +62,17 @@ pub(crate) struct ExplorerView {
     pub(crate) status: gtk::Label,
     pub(crate) store: gtk::gio::ListStore,
     pub(crate) view: gtk::ListView,
+    /// Menu contextuel des lignes (clic droit ou bouton ⋮), le même que celui de Collection / Souhaits.
+    /// Posé après coup par `wire_explorer`.
+    pub(crate) row_menu: RowMenu,
+}
+
+/// Cible du menu contextuel pour la ligne `item` : un album ou un morceau. `None` pour un artiste
+/// (un clic sur sa ligne ouvre déjà la liste de ses albums) ou sans adresse Bandcamp exploitable.
+fn xtarget_of(item: &gtk::ListItem) -> Option<RowTarget> {
+    let obj = item.item().and_downcast::<glib::BoxedAnyObject>()?;
+    let r = obj.borrow::<XRow>();
+    (r.kind != 'b' && r.url.starts_with("https://")).then(|| RowTarget::Album { url: r.url.clone(), title: r.title.clone() })
 }
 
 pub(crate) fn combo_of_labels(labels: &[&str]) -> adw::ComboRow {
@@ -109,31 +120,68 @@ pub(crate) fn build_explorer_page(covers: Rc<CoverCache>) -> Rc<ExplorerView> {
     more_btn.set_halign(gtk::Align::Center);
     more_btn.set_visible(false);
 
+    let row_menu: RowMenu = Rc::new(RefCell::new(None));
     // Liste de résultats (search ou discover, même modèle de lignes).
     let store = gtk::gio::ListStore::new::<glib::BoxedAnyObject>();
     let selection = gtk::NoSelection::new(Some(store.clone()));
     let factory = gtk::SignalListItemFactory::new();
-    factory.connect_setup(|_, item| {
-        let Some(item) = item.downcast_ref::<gtk::ListItem>() else { return };
-        let img = gtk::Image::from_icon_name(PLACEHOLDER_ICON);
-        img.set_pixel_size(48);
-        let title = gtk::Label::builder().xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).build();
-        let sub = gtk::Label::builder().xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).build();
-        sub.add_css_class("dim-label");
-        sub.add_css_class("caption");
-        let txt = gtk::Box::new(gtk::Orientation::Vertical, 2);
-        txt.set_hexpand(true);
-        txt.set_valign(gtk::Align::Center);
-        txt.append(&title);
-        txt.append(&sub);
-        let row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
-        row.set_margin_top(6);
-        row.set_margin_bottom(6);
-        row.set_margin_start(10);
-        row.set_margin_end(12);
-        row.append(&img);
-        row.append(&txt);
-        item.set_child(Some(&row));
+    factory.connect_setup({
+        let row_menu = row_menu.clone();
+        move |_, item| {
+            let Some(item) = item.downcast_ref::<gtk::ListItem>() else { return };
+            let img = gtk::Image::from_icon_name(PLACEHOLDER_ICON);
+            img.set_pixel_size(48);
+            let title = gtk::Label::builder().xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).build();
+            let sub = gtk::Label::builder().xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).build();
+            sub.add_css_class("dim-label");
+            sub.add_css_class("caption");
+            let txt = gtk::Box::new(gtk::Orientation::Vertical, 2);
+            txt.set_hexpand(true);
+            txt.set_valign(gtk::Align::Center);
+            txt.append(&title);
+            txt.append(&sub);
+            let row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+            row.set_margin_top(6);
+            row.set_margin_bottom(6);
+            row.set_margin_start(10);
+            row.set_margin_end(12);
+            row.append(&img);
+            row.append(&txt);
+            // ⋮ : menu contextuel (lire, ajouter à la file, playlist locale, télécharger, ouvrir sur Bandcamp).
+            let more_btn = gtk::Button::from_icon_name("view-more-symbolic");
+            more_btn.add_css_class("flat");
+            more_btn.set_valign(gtk::Align::Center);
+            more_btn.set_tooltip_text(Some("Actions (ou clic droit sur la ligne)"));
+            more_btn.connect_clicked({
+                let (weak, row_menu) = (item.downgrade(), row_menu.clone());
+                move |b| {
+                    let Some(item) = weak.upgrade() else { return };
+                    let Some(target) = xtarget_of(&item) else { return };
+                    let menu = row_menu.borrow().clone();
+                    if let Some(f) = menu {
+                        f(b.upcast_ref::<gtk::Widget>(), None, b, target);
+                    }
+                }
+            });
+            row.append(&more_btn);
+            // Clic droit n'importe où sur la ligne : même menu, ouvert au point cliqué.
+            let right_click = gtk::GestureClick::builder().button(3).build();
+            right_click.connect_pressed({
+                let (weak, row_menu, more_btn) = (item.downgrade(), row_menu.clone(), more_btn.clone());
+                move |g, _, x, y| {
+                    let Some(item) = weak.upgrade() else { return };
+                    let Some(target) = xtarget_of(&item) else { return };
+                    let widget = g.widget();
+                    let menu = row_menu.borrow().clone();
+                    if let Some(f) = menu {
+                        g.set_state(gtk::EventSequenceState::Claimed);
+                        f(&widget, Some((x as i32, y as i32)), &more_btn, target);
+                    }
+                }
+            });
+            row.add_controller(right_click);
+            item.set_child(Some(&row));
+        }
     });
     factory.connect_bind({
         let covers = covers.clone();
@@ -146,6 +194,9 @@ pub(crate) fn build_explorer_page(covers: Rc<CoverCache>) -> Rc<ExplorerView> {
             let Some(title) = txt.first_child().and_downcast::<gtk::Label>() else { return };
             let Some(sub) = title.next_sibling().and_downcast::<gtk::Label>() else { return };
             let r = obj.borrow::<XRow>();
+            if let Some(more) = txt.next_sibling() {
+                more.set_visible(r.kind != 'b'); // pas de menu sur les lignes d'artiste
+            }
             title.set_label(&r.title);
             sub.set_label(&r.sub);
             covers.show(&img, r.art.as_deref());
@@ -174,5 +225,5 @@ pub(crate) fn build_explorer_page(covers: Rc<CoverCache>) -> Rc<ExplorerView> {
     let clamp =
         adw::Clamp::builder().maximum_size(720).margin_top(12).margin_bottom(12).margin_start(12).margin_end(12).child(&col).build();
     let page = gtk::ScrolledWindow::builder().vexpand(true).child(&clamp).build();
-    Rc::new(ExplorerView { page, search, filters, genre, sort, time, tag, loc, refresh_btn, more_btn, status, store, view })
+    Rc::new(ExplorerView { page, search, filters, genre, sort, time, tag, loc, refresh_btn, more_btn, status, store, view, row_menu })
 }

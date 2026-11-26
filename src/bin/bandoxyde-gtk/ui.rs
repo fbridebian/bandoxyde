@@ -131,7 +131,7 @@ impl Ui {
         let view_stack = adw::ViewStack::new();
         view_stack.add_titled_with_icon(&player_page, Some("player"), "Lecteur", "media-playback-start-symbolic");
         view_stack.add_titled_with_icon(&col_view.root, Some("collection"), "Collection", collection_tab_icon());
-        view_stack.add_titled_with_icon(&wish_view.root, Some("wishlist"), "Souhaits", "starred-symbolic");
+        view_stack.add_titled_with_icon(&wish_view.root, Some("wishlist"), "Souhaits", wish_icon(true));
         view_stack.add_titled_with_icon(&pl_view.root, Some("playlists"), "Playlists", playlists_tab_icon());
         view_stack.add_titled_with_icon(&local_view.page, Some("local"), "Local", "view-list-symbolic");
         view_stack.add_titled_with_icon(&xv.page, Some("explorer"), "Explorer", "system-search-symbolic");
