@@ -76,6 +76,13 @@ pub(crate) enum Event {
         page: u32,
         result: Result<(Vec<XRow>, u64), String>,
         append: bool,
+        /// Résultats de la vue d'un artiste (albums + morceaux) : affiche le filtre Tout / Albums / Morceaux.
+        artist: bool,
+    },
+    /// Adresses des albums / morceaux d'un artiste de l'Explorer (bouton ▶ de sa ligne), lues en arrière-plan : on les lit ensuite en une file.
+    ArtistUrls {
+        name: String,
+        result: Result<Vec<String>, String>,
     },
     ShowLogin,
     /// Lieu d'un artiste (clé = origine de sa page) lu en arrière-plan pour le filtre par lieu

@@ -13,6 +13,9 @@ pub(crate) struct XRow {
     pub(crate) kind: char,
 }
 
+/// Action du bouton ▶ d'une ligne : (genre 'a' / 't' / 'b', adresse, titre). Posée après coup par `wire_explorer`.
+pub(crate) type PlayRow = Rc<RefCell<Option<Rc<dyn Fn(char, String, String)>>>>;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum XMode {
     Search,
@@ -60,19 +63,50 @@ pub(crate) struct ExplorerView {
     pub(crate) refresh_btn: gtk::Button,
     pub(crate) more_btn: gtk::Button,
     pub(crate) status: gtk::Label,
+    /// Tous les résultats ; `shown` en est la vue filtrée (type album / morceau en vue artiste).
     pub(crate) store: gtk::gio::ListStore,
+    pub(crate) shown: gtk::FilterListModel,
     pub(crate) view: gtk::ListView,
+    /// Barre « Tout / Artistes / Albums / Morceaux », visible pour une recherche (pas pour le discover).
+    pub(crate) kind_bar: gtk::Box,
+    /// Boutons de la barre, avec leur genre ('*' tout, 'b' artistes, 'a' albums, 't' morceaux).
+    pub(crate) kind_btns: Vec<(char, gtk::ToggleButton)>,
+    /// Genre choisi dans la barre. En recherche, il part au serveur (voir `request_search`) ;
+    /// dans la vue d'un artiste (liste complète déjà chargée), il filtre seulement l'affichage.
+    pub(crate) kind_mode: Rc<Cell<char>>,
+    /// Vrai quand la liste affichée est celle d'un artiste (albums + morceaux).
+    pub(crate) artist_view: Rc<Cell<bool>>,
+    pub(crate) kind_filter: gtk::CustomFilter,
+    /// Action du bouton ▶ des lignes (lire l'album / le morceau, ou tous les albums d'un artiste).
+    pub(crate) play_row: PlayRow,
     /// Menu contextuel des lignes (clic droit ou bouton ⋮), le même que celui de Collection / Souhaits.
     /// Posé après coup par `wire_explorer`.
     pub(crate) row_menu: RowMenu,
 }
 
-/// Cible du menu contextuel pour la ligne `item` : un album ou un morceau. `None` pour un artiste
-/// (un clic sur sa ligne ouvre déjà la liste de ses albums) ou sans adresse Bandcamp exploitable.
+/// Cible du menu contextuel pour la ligne `item` : un album, un morceau ou un artiste (dont les albums sont cherchés
+/// à l'action choisie, voir `RowTarget::RemoteArtist`). `None` sans adresse Bandcamp exploitable.
 fn xtarget_of(item: &gtk::ListItem) -> Option<RowTarget> {
     let obj = item.item().and_downcast::<glib::BoxedAnyObject>()?;
     let r = obj.borrow::<XRow>();
-    (r.kind != 'b' && r.url.starts_with("https://")).then(|| RowTarget::Album { url: r.url.clone(), title: r.title.clone() })
+    if !r.url.starts_with("https://") {
+        return None;
+    }
+    Some(if r.kind == 'b' {
+        RowTarget::RemoteArtist { name: r.title.clone(), url: r.url.clone() }
+    } else {
+        RowTarget::Album { url: r.url.clone(), title: r.title.clone() }
+    })
+}
+
+/// Libellé d'état des résultats de recherche / vue artiste, en tenant compte du filtre Albums / Morceaux.
+pub(crate) fn search_status(store: &gtk::gio::ListStore, shown: &gtk::FilterListModel) -> String {
+    let (n, shown) = (store.n_items(), shown.n_items());
+    if shown == n {
+        format!("{n} résultat(s)")
+    } else {
+        format!("{shown} sur {n} résultat(s)")
+    }
 }
 
 pub(crate) fn combo_of_labels(labels: &[&str]) -> adw::ComboRow {
@@ -121,12 +155,43 @@ pub(crate) fn build_explorer_page(covers: Rc<CoverCache>) -> Rc<ExplorerView> {
     more_btn.set_visible(false);
 
     let row_menu: RowMenu = Rc::new(RefCell::new(None));
+    let play_row: PlayRow = Rc::new(RefCell::new(None));
     // Liste de résultats (search ou discover, même modèle de lignes).
     let store = gtk::gio::ListStore::new::<glib::BoxedAnyObject>();
-    let selection = gtk::NoSelection::new(Some(store.clone()));
+    // Filtre par type : '*' = tout, 'b' = artistes, 'a' = albums, 't' = morceaux.
+    // Recherche : le genre est demandé au serveur ; vue d'un artiste : filtre local (pas de bouton « Artistes »).
+    let kind_mode = Rc::new(Cell::new('*'));
+    let artist_view = Rc::new(Cell::new(false));
+    let all_btn = gtk::ToggleButton::builder().label("Tout").active(true).build();
+    let artists_btn = gtk::ToggleButton::with_label("Artistes");
+    let albums_btn = gtk::ToggleButton::with_label("Albums");
+    let tracks_btn = gtk::ToggleButton::with_label("Morceaux");
+    artists_btn.set_group(Some(&all_btn));
+    albums_btn.set_group(Some(&all_btn));
+    tracks_btn.set_group(Some(&all_btn));
+    let kind_bar = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    kind_bar.add_css_class("linked");
+    kind_bar.set_halign(gtk::Align::Start);
+    kind_bar.set_visible(false);
+    kind_bar.append(&all_btn);
+    kind_bar.append(&artists_btn);
+    kind_bar.append(&albums_btn);
+    kind_bar.append(&tracks_btn);
+    let kind_filter = gtk::CustomFilter::new({
+        let (mode, artist_view) = (kind_mode.clone(), artist_view.clone());
+        move |o| {
+            let m = mode.get();
+            if m == '*' || !artist_view.get() {
+                return true; // en recherche, le serveur a déjà filtré : rien à faire ici
+            }
+            o.downcast_ref::<glib::BoxedAnyObject>().map(|o| o.borrow::<XRow>().kind == m).unwrap_or(true)
+        }
+    });
+    let shown = gtk::FilterListModel::new(Some(store.clone()), Some(kind_filter.clone()));
+    let selection = gtk::NoSelection::new(Some(shown.clone()));
     let factory = gtk::SignalListItemFactory::new();
     factory.connect_setup({
-        let row_menu = row_menu.clone();
+        let (row_menu, play_row) = (row_menu.clone(), play_row.clone());
         move |_, item| {
             let Some(item) = item.downcast_ref::<gtk::ListItem>() else { return };
             let img = gtk::Image::from_icon_name(PLACEHOLDER_ICON);
@@ -147,7 +212,28 @@ pub(crate) fn build_explorer_page(covers: Rc<CoverCache>) -> Rc<ExplorerView> {
             row.set_margin_end(12);
             row.append(&img);
             row.append(&txt);
-            // ⋮ : menu contextuel (lire, ajouter à la file, playlist locale, télécharger, ouvrir sur Bandcamp).
+            // ▶ : lit l'album / le morceau, ou tous les albums d'un artiste (comme dans Collection et Souhaits).
+            // La ligne est relue au clic (la ligne GTK est recyclée).
+            let play_btn = gtk::Button::from_icon_name("media-playback-start-symbolic");
+            play_btn.add_css_class("flat");
+            play_btn.set_valign(gtk::Align::Center);
+            play_btn.connect_clicked({
+                let (weak, play_row) = (item.downgrade(), play_row.clone());
+                move |_| {
+                    let Some(item) = weak.upgrade() else { return };
+                    let Some(obj) = item.item().and_downcast::<glib::BoxedAnyObject>() else { return };
+                    let (kind, url, title) = {
+                        let r = obj.borrow::<XRow>();
+                        (r.kind, r.url.clone(), r.title.clone())
+                    };
+                    let action = play_row.borrow().clone();
+                    if let (Some(f), true) = (action, url.starts_with("https://")) {
+                        f(kind, url, title);
+                    }
+                }
+            });
+            row.append(&play_btn);
+            // ⋮ : menu contextuel (lire, ajouter à la file, playlist locale, télécharger, ouvrir sur Bandcamp ; pour un artiste, tous ses albums).
             let more_btn = gtk::Button::from_icon_name("view-more-symbolic");
             more_btn.add_css_class("flat");
             more_btn.set_valign(gtk::Align::Center);
@@ -194,8 +280,12 @@ pub(crate) fn build_explorer_page(covers: Rc<CoverCache>) -> Rc<ExplorerView> {
             let Some(title) = txt.first_child().and_downcast::<gtk::Label>() else { return };
             let Some(sub) = title.next_sibling().and_downcast::<gtk::Label>() else { return };
             let r = obj.borrow::<XRow>();
-            if let Some(more) = txt.next_sibling() {
-                more.set_visible(r.kind != 'b'); // pas de menu sur les lignes d'artiste
+            let Some(play_btn) = txt.next_sibling().and_downcast::<gtk::Button>() else { return };
+            let playable = r.url.starts_with("https://");
+            play_btn.set_visible(playable);
+            play_btn.set_tooltip_text(Some(if r.kind == 'b' { "Lire tous les albums de cet artiste" } else { "Lire" }));
+            if let Some(more) = play_btn.next_sibling() {
+                more.set_visible(playable); // menu pour les albums, morceaux et artistes
             }
             title.set_label(&r.title);
             sub.set_label(&r.sub);
@@ -219,11 +309,50 @@ pub(crate) fn build_explorer_page(covers: Rc<CoverCache>) -> Rc<ExplorerView> {
     let col = gtk::Box::new(gtk::Orientation::Vertical, 8);
     col.append(&search);
     col.append(&filters);
+    col.append(&kind_bar);
     col.append(&status);
     col.append(&more_btn);
     col.append(&scrolled);
     let clamp =
         adw::Clamp::builder().maximum_size(720).margin_top(12).margin_bottom(12).margin_start(12).margin_end(12).child(&col).build();
     let page = gtk::ScrolledWindow::builder().vexpand(true).child(&clamp).build();
-    Rc::new(ExplorerView { page, search, filters, genre, sort, time, tag, loc, refresh_btn, more_btn, status, store, view, row_menu })
+    let kind_btns = vec![('*', all_btn), ('b', artists_btn), ('a', albums_btn), ('t', tracks_btn)];
+    for (m, btn) in &kind_btns {
+        let m = *m;
+        btn.connect_toggled({
+            let (mode, filter, status, store, shown) =
+                (kind_mode.clone(), kind_filter.clone(), status.clone(), store.clone(), shown.clone());
+            move |b| {
+                if !b.is_active() {
+                    return;
+                }
+                mode.set(m);
+                filter.changed(gtk::FilterChange::Different);
+                status.set_label(&search_status(&store, &shown));
+            }
+        });
+    }
+    Rc::new(ExplorerView {
+        page,
+        search,
+        filters,
+        genre,
+        sort,
+        time,
+        tag,
+        loc,
+        refresh_btn,
+        more_btn,
+        status,
+        store,
+        shown,
+        view,
+        kind_bar,
+        kind_btns,
+        kind_mode,
+        artist_view,
+        kind_filter,
+        play_row,
+        row_menu,
+    })
 }

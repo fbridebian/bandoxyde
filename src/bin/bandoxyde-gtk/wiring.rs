@@ -290,7 +290,7 @@ pub(crate) fn wire_progress(ui: &Ui) {
 
 /// Boutons « + » : ajout à une playlist locale (barre du bas et en-tête).
 pub(crate) fn wire_add_buttons(ui: &Ui) {
-    let Ui { album_header, state, add_now_btn, tracks, now_idx, current_page_url, ev_tx, col_view, wish_view, .. } = ui.clone();
+    let Ui { album_header, state, add_now_btn, tracks, now_idx, current_page_url, ev_tx, .. } = ui.clone();
     // --- « + » barre du bas : ajoute le morceau en cours (sa page /track/… si connue,
     // sinon l'album du morceau) à une playlist locale.
     add_now_btn.connect_clicked({
@@ -321,42 +321,15 @@ pub(crate) fn wire_add_buttons(ui: &Ui) {
         }
     });
     // --- ♥ de l'en-tête : ajoute l'album affiché aux souhaits Bandcamp, ou l'en retire s'il y est déjà.
+    // (Même action que l'entrée « Ajouter aux souhaits » des menus contextuels : voir `toggle_wishlist`.)
     album_header.wish_btn.connect_clicked({
-        let (album_header, current_page_url, state, ev_tx) = (album_header.clone(), current_page_url.clone(), state.clone(), ev_tx.clone());
+        let (ui, album_header, current_page_url) = (ui.clone(), album_header.clone(), current_page_url.clone());
         move |b| {
             let url = current_page_url.borrow().clone();
-            if local::page_kind(&url).is_none() {
-                return;
-            }
-            let (Some(identity), Some(fan)) = (state.identity.borrow().clone(), state.fan.borrow().clone()) else {
-                let _ = ev_tx.try_send(Event::Info("Connecte-toi à Bandcamp pour gérer tes souhaits.".into()));
-                return;
-            };
             let title = album_header.title.label().to_string();
-            let ev_tx = ev_tx.clone();
-            if list_has_url(&wish_view, &url) {
-                // Déjà dans les souhaits : le clic l'en retire.
+            if toggle_wishlist(&ui, url, title) {
                 b.set_sensitive(false); // réactivé par `Event::Wishlisted`
-                thread::spawn(move || {
-                    let r = bandoxyde::collect::remove_from_wishlist(&url, &identity, fan.id).map(|()| {
-                        // Cache disque à jour : la synchro incrémentale ne détecte pas les retraits.
-                        let _ = library::remove_cached(ListKind::Wishlist, fan.id, &url);
-                        title
-                    });
-                    let _ = ev_tx.send_blocking(Event::Wishlisted { added: false, url, result: r.map_err(|e| format!("{e:#}")) });
-                });
-                return;
             }
-            // Déjà connu côté appli : inutile de demander à Bandcamp.
-            if list_has_url(&col_view, &url) {
-                let _ = ev_tx.try_send(Event::Info("Cet album est déjà dans ta collection.".into()));
-                return;
-            }
-            b.set_sensitive(false); // réactivé par `Event::Wishlisted`
-            thread::spawn(move || {
-                let r = bandoxyde::collect::add_to_wishlist(&url, &identity, fan.id).map(|()| title);
-                let _ = ev_tx.send_blocking(Event::Wishlisted { added: true, url, result: r.map_err(|e| format!("{e:#}")) });
-            });
         }
     });
 }
@@ -381,9 +354,41 @@ pub(crate) fn wire_queue_search(ui: &Ui) {
 
 /// Onglet Explorer : recherche, filtres, pagination, clic sur une ligne ou sur le nom de l'artiste.
 pub(crate) fn wire_explorer(ui: &Ui, act: &Actions) {
-    let Ui { album_header, xv, view_stack, header_url, current_page_url, artist_guard, x_state, search_gen, .. } = ui.clone();
+    let Ui { album_header, xv, view_stack, header_url, current_page_url, artist_guard, x_state, search_gen, ev_tx, .. } = ui.clone();
     let Actions { load_url, request_discover, request_search, request_artist, .. } = act.clone();
     *xv.row_menu.borrow_mut() = Some(make_row_menu(ui, act));
+    // ▶ des lignes : album / morceau -> lecture ; artiste -> on lit d'abord la liste de ses sorties (réseau,
+    // en arrière-plan), puis `Event::ArtistUrls` lance la lecture de toute la file.
+    *xv.play_row.borrow_mut() = Some({
+        let load_url = load_url.clone();
+        Rc::new(move |kind: char, url: String, title: String| {
+            if kind != 'b' {
+                load_url(url);
+                return;
+            }
+            let _ = ev_tx.try_send(Event::Info(format!("Recherche des albums de {title}…")));
+            let ev_tx = ev_tx.clone();
+            thread::spawn(move || {
+                let result = discover::artist_albums(&url, &title)
+                    .map(|hits| hits.into_iter().filter(|h| matches!(h.kind, 'a' | 't')).map(|h| h.url).collect::<Vec<_>>())
+                    .map_err(|e| format!("{e:#}"));
+                let _ = ev_tx.send_blocking(Event::ArtistUrls { name: title, result });
+            });
+        }) as Rc<dyn Fn(char, String, String)>
+    });
+    // Changer de genre dans une recherche relance la recherche (le filtre est côté serveur). Dans la vue d'un artiste,
+    // le filtre est local et déjà appliqué par `explorer`.
+    for (_, btn) in &xv.kind_btns {
+        btn.connect_toggled({
+            let (xv, request_search) = (xv.clone(), request_search.clone());
+            move |b| {
+                let text = xv.search.text().trim().to_string();
+                if b.is_active() && xv.kind_bar.is_visible() && !xv.artist_view.get() && !text.is_empty() {
+                    request_search(text);
+                }
+            }
+        });
+    }
     // --- Onglet Explorer : recherche globale + discover (requêtes en arrière-plan)
     // Artiste : liste de ses sorties (grille #music-grid : /album/ + /track/).
     // Recherche : debounce 300 ms ; champ vide = retour au discover.
@@ -462,7 +467,7 @@ pub(crate) fn wire_explorer(ui: &Ui, act: &Actions) {
         let (xv, load_url, request_artist, search_gen, artist_guard) =
             (xv.clone(), load_url.clone(), request_artist.clone(), search_gen.clone(), artist_guard.clone());
         move |_, pos| {
-            let Some(obj) = xv.store.item(pos).and_downcast::<glib::BoxedAnyObject>() else { return };
+            let Some(obj) = xv.shown.item(pos).and_downcast::<glib::BoxedAnyObject>() else { return };
             let row = obj.borrow::<XRow>();
             if row.kind == 'b' {
                 // Artiste : affiche ses albums. Le set_text émet search-changed (debounce

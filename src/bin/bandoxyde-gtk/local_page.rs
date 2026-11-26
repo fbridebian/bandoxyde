@@ -1,5 +1,5 @@
 //! Onglet Local : playlists locales (fichier JSON), création, renommage, réorganisation,
-//! et albums téléchargés par l'appli (navigation + lecture hors ligne).
+//! et albums téléchargés par l'appli (navigation, lecture hors ligne, ouverture du dossier, suppression d'un album ou d'un artiste).
 
 use crate::prelude::*;
 
@@ -174,7 +174,66 @@ fn confirm_delete_album(btn: &gtk::Button, ev_tx: &async_channel::Sender<Event>,
     dialog.present();
 }
 
-/// Remplit « Albums locaux » : une ligne dépliable par artiste (▶ = lire tous ses albums), ses albums dessous
+/// Ouvre le dossier `dir` dans le gestionnaire de fichiers (application par défaut des dossiers).
+fn open_folder(btn: &gtk::Button, ev_tx: &async_channel::Sender<Event>, dir: &std::path::Path) {
+    let window = btn.root().and_downcast::<gtk::Window>();
+    let ev_tx = ev_tx.clone();
+    let file = gtk::gio::File::for_path(dir);
+    gtk::FileLauncher::new(Some(&file)).launch(window.as_ref(), None::<&gtk::gio::Cancellable>, move |res| {
+        if res.is_err() {
+            let _ = ev_tx.try_send(Event::Error("Impossible d'ouvrir le dossier dans le gestionnaire de fichiers.".into()));
+        }
+    });
+}
+
+/// Bouton « Ouvrir le dossier » d'une ligne de « Albums locaux ».
+fn open_folder_button(ev_tx: &async_channel::Sender<Event>, dir: std::path::PathBuf, tooltip: &str) -> gtk::Button {
+    let b = gtk::Button::from_icon_name("folder-open-symbolic");
+    b.add_css_class("flat");
+    b.set_valign(gtk::Align::Center);
+    b.set_tooltip_text(Some(tooltip));
+    b.connect_clicked({
+        let ev_tx = ev_tx.clone();
+        move |b| open_folder(b, &ev_tx, &dir)
+    });
+    b
+}
+
+/// Demande confirmation, puis supprime du disque tous les albums téléchargés de l'artiste (en arrière-plan).
+/// Le résultat arrive par `Event::Local`, qui affiche un message et reconstruit « Albums locaux ».
+fn confirm_delete_artist(btn: &gtk::Button, ev_tx: &async_channel::Sender<Event>, artist: &str, dirs: &[std::path::PathBuf]) {
+    let Some(window) = btn.root().and_downcast::<gtk::Window>() else { return };
+    let body = format!(
+        "Les {} album(s) téléchargé(s) de « {artist} » et leurs fichiers mp3 seront effacés du disque. \
+         Cette action est irréversible ; tu pourras toujours les retélécharger plus tard.",
+        dirs.len()
+    );
+    let dialog = adw::MessageDialog::builder().transient_for(&window).heading("Supprimer les albums de cet artiste ?").body(body).build();
+    dialog.add_responses(&[("cancel", "Annuler"), ("delete", "Tout supprimer")]);
+    dialog.set_response_appearance("delete", adw::ResponseAppearance::Destructive);
+    dialog.set_default_response(Some("cancel"));
+    dialog.set_close_response("cancel");
+    let (ev_tx, artist, dirs) = (ev_tx.clone(), artist.to_string(), dirs.to_vec());
+    dialog.connect_response(None, move |_, resp| {
+        if resp != "delete" {
+            return;
+        }
+        let (ev_tx, artist, dirs) = (ev_tx.clone(), artist.clone(), dirs.clone());
+        thread::spawn(move || {
+            let (deleted, errors) = offline::delete_albums(&dirs, &offline::offline_roots());
+            let r = if errors.is_empty() {
+                Ok(format!("{deleted} album(s) de « {artist} » supprimé(s) du disque."))
+            } else {
+                let failed = errors.len();
+                Err(format!("{deleted} album(s) de « {artist} » supprimé(s), {failed} en échec : {}", errors.join(" ; ")))
+            };
+            let _ = ev_tx.send_blocking(Event::Local(r));
+        });
+    });
+    dialog.present();
+}
+
+/// Remplit « Albums locaux » : une ligne dépliable par artiste (▶ = lire tous ses albums, dossier, corbeille = tout supprimer), ses albums dessous
 /// (un clic charge l'album depuis le disque et le lit). La pochette de l'artiste est celle de son premier album ;
 /// celles des albums ne sont chargées qu'au premier dépliage de l'artiste (mémoire et disque ménagés).
 pub(crate) fn fill_local_albums(
@@ -215,6 +274,21 @@ pub(crate) fn fill_local_albums(
             move |_| play_dirs(&ev_tx, name.clone(), dirs.clone())
         });
         row.add_suffix(&play_all);
+        // Dossier de l'artiste (le parent de ses albums ; le premier si les albums sont répartis dans plusieurs dossiers).
+        if let Some(parent) = items[0].dir.parent() {
+            row.add_suffix(&open_folder_button(ev_tx, parent.to_path_buf(), "Ouvrir le dossier de l'artiste"));
+        }
+        // Corbeille : supprime tous les albums téléchargés de l'artiste (après confirmation).
+        let del_all = gtk::Button::from_icon_name("user-trash-symbolic");
+        del_all.add_css_class("flat");
+        del_all.set_valign(gtk::Align::Center);
+        del_all.set_tooltip_text(Some("Supprimer du disque tous les albums de cet artiste"));
+        del_all.connect_clicked({
+            let (ev_tx, name) = (ev_tx.clone(), artist_name.clone());
+            let dirs: Vec<_> = items.iter().map(|a| a.dir.clone()).collect();
+            move |b| confirm_delete_artist(b, &ev_tx, &name, &dirs)
+        });
+        row.add_suffix(&del_all);
         let mut rows = vec![];
         let mut pending: Vec<(gtk::Image, String)> = vec![];
         for a in items {
@@ -231,6 +305,7 @@ pub(crate) fn fill_local_albums(
             }
             arow.add_prefix(&img);
             arow.add_suffix(&gtk::Image::from_icon_name("media-playback-start-symbolic"));
+            arow.add_suffix(&open_folder_button(ev_tx, a.dir.clone(), "Ouvrir le dossier de l'album"));
             // Corbeille : supprime l'album du disque (après confirmation).
             let del = gtk::Button::from_icon_name("user-trash-symbolic");
             del.add_css_class("flat");

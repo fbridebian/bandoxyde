@@ -135,6 +135,7 @@ Test MPRIS : `playerctl -p io.github.bandoxyde status` · `playerctl -p io.githu
   rangés **par artiste** : une ligne dépliable par artiste (nombre d'albums et de pistes), ses albums dessous. Un clic sur un album le charge depuis le disque
   et le lit, sans réseau ; le bouton ▶ d'un artiste lit **tous ses albums téléchargés** à la suite. Un champ de filtre cherche dans les artistes et les titres
   (accents/casse ignorés, mots dans n'importe quel ordre) et déplie les artistes trouvés. Chaque artiste affiche la **pochette de son premier album** (`cover.jpg` du dossier), chaque album la sienne (chargée au premier dépliage de l'artiste). Seuls les albums des deux dossiers connus de l'appli sont listés.
+  Le bouton 📂 (album ou artiste) **ouvre le dossier dans le gestionnaire de fichiers** (pour un artiste : le dossier qui contient ses albums). Le bouton 🗑 d'un artiste **supprime du disque tous ses albums téléchargés** après confirmation (même garde-fous que ci-dessous ; son dossier est retiré s'il est alors vide ; un album refusé ou en échec n'empêche pas les autres, le bilan l'indique).
   Le bouton 🗑 d'un album le **supprime du disque** (dossier, mp3, pochette et entrées de l'index) après confirmation ; la suppression est refusée si le dossier n'est pas dans un des dossiers de téléchargement connus ou n'a pas d'`album.json`.
   **Playlists locales** : chaque playlist (ligne dépliable) liste ses
   entrées avec pochette ; boutons ▶ (lire), ✏ (renommer), 🗑 (supprimer la playlist ou une entrée),
@@ -145,7 +146,10 @@ Test MPRIS : `playerctl -p io.github.bandoxyde status` · `playerctl -p io.githu
   (droits 0600). Les entrées sont des URL de pages Bandcamp : à la lecture, chaque page est
   rechargée (les URL de flux signées expirent), la piste garde son album d'origine pour l'en-tête.
 - **Explorer** (sans connexion) : champ de recherche globale Bandcamp (albums, morceaux, artistes ;
-  les résultats (albums et morceaux) ont le même **menu contextuel** que Collection / Souhaits (clic droit ou bouton ⋮ : lire, ajouter à la file, playlist locale, télécharger, ouvrir sur Bandcamp) ;
+  les résultats (albums, morceaux **et artistes**) ont le même **menu contextuel** que Collection / Souhaits (clic droit ou bouton ⋮ : lire, ajouter à la file, playlist locale, ajouter aux / retirer des souhaits, télécharger, ouvrir sur Bandcamp ; sur un artiste, les actions portent sur tous ses albums, cherchés sur Bandcamp au moment du choix) ;
+  chaque ligne a un bouton **▶** comme dans Collection / Souhaits (sur un artiste : lit tous ses albums, après lecture de la liste de ses sorties) ;
+  une barre **Tout / Artistes / Albums / Morceaux** filtre la recherche (le genre est demandé au serveur ; dans la vue d'un artiste, filtre local
+  Tout / Albums / Morceaux) ;
   debounce 300 ms ; **un clic sur un artiste affiche la liste de ses sorties** (albums + singles, grille `#music-grid`
   de sa page `/music`, ou repli par recherche filtrée sur le nom du band si la page redirige)) ;
   sinon discover avec filtres
@@ -193,6 +197,8 @@ Test MPRIS : `playerctl -p io.github.bandoxyde status` · `playerctl -p io.githu
   - **Menu contextuel** (clic droit sur une ligne, ou bouton ⋮ à son extrémité), sans charger l'album dans le lecteur :
     - sur un **album** : *Lire* · *Ajouter à la file* (à la fin de la file en cours, sans la remplacer ni interrompre la lecture ; si la file
       est vide, l'album est chargé et lu) · *Ajouter à une playlist locale…* (le même popover que le « + » du lecteur) ·
+      *Ajouter aux souhaits* / *Retirer des souhaits* (même action que le ♥ de l'en-tête ; grisé pour un album déjà dans la collection ;
+      compte connecté requis) ·
       *Télécharger (mp3)* (dans le dossier par défaut, en arrière-plan, un seul téléchargement à la fois ; un album déjà présent
       n'est pas retéléchargé) · *Ouvrir sur Bandcamp* (navigateur par défaut) ;
     - sur un **artiste** : *Lire tous les albums* · *Ajouter à la file* (tous ses albums) · *Ajouter à une playlist locale…* (tous ses albums,
@@ -327,7 +333,7 @@ Pendant la lecture, `pw-top` (PipeWire) montre la fréquence réellement utilis�
   - `main.rs` (orchestration, ~70 lignes) · `ui.rs` (widgets et états partagés `Ui`) · `actions.rs` (chargements en arrière-plan)
   - `wiring.rs` (une fonction `wire_*` par groupe de widgets) · `handlers.rs` (un gestionnaire par thème d'événement) · `mpris.rs`
   - `audio.rs` (thread audio) · `events.rs` (`Cmd` / `Event`) · `common.rs` · `prelude.rs`
-  - `list_menu.rs` : menu contextuel des lignes de Collection / Souhaits (clic droit, ⋮) · `Cmd::Enqueue` / `Event::Queue` : ajout à la file
+  - `list_menu.rs` : menu contextuel des lignes de Collection / Souhaits / Explorer (clic droit, ⋮) et `toggle_wishlist` (♥) · `Cmd::Enqueue` / `Event::Queue` : ajout à la file
   - `batch.rs` : téléchargement mp3 en lot en tâche de fond (menu des artistes, bouton ⤓ de la Collection) · `Event::BatchProgress` / `Event::BatchDone`
   - une page par module : `collection.rs`, `playlists_page.rs`, `local_page.rs`, `explorer.rs`, `info_header.rs`, `dialogs.rs`, `cover_cache.rs`
 

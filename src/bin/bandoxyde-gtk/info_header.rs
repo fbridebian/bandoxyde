@@ -92,6 +92,14 @@ pub(crate) fn build_album_header() -> AlbumHeader {
     artist.add_css_class("flat");
     artist.set_halign(gtk::Align::Start);
     artist.set_tooltip_text(Some("Voir les albums de cet artiste (onglet Explorer)"));
+    // Le libellé d'un bouton ne passe pas à la ligne par défaut : sa largeur minimale est celle du nom entier,
+    // et un nom d'artiste long (fenêtre de 620 px par défaut) élargit toute la page, d'où un défilement
+    // horizontal. Le retour à la ligne rend le nom compressible. (`set_label` garde ce même libellé interne.)
+    if let Some(label) = artist.child().and_downcast::<gtk::Label>() {
+        label.set_wrap(true);
+        label.set_wrap_mode(gtk::pango::WrapMode::WordChar);
+        label.set_xalign(0.0);
+    }
     let meta = info_label(&["dim-label"]);
     let tags = info_label(&["dim-label", "caption"]);
     let link = info_label(&[]); // lien texte : s'aligne avec les autres lignes

@@ -336,15 +336,47 @@ pub fn delete_album(dir: &Path, roots: &[PathBuf]) -> Result<()> {
     Ok(())
 }
 
+/// Supprime plusieurs albums (tous ceux d'un artiste) : chaque dossier passe par les garde-fous de `delete_album`, et un
+/// échec n'interrompt pas les suivants. Renvoie le nombre d'albums supprimés et les erreurs rencontrées. Le dossier de
+/// l'artiste est retiré à son tour s'il est alors vide et strictement à l'intérieur d'une racine.
+pub fn delete_albums(dirs: &[PathBuf], roots: &[PathBuf]) -> (usize, Vec<String>) {
+    let (mut deleted, mut errors) = (0, vec![]);
+    for dir in dirs {
+        match delete_album(dir, roots) {
+            Ok(()) => deleted += 1,
+            Err(e) => errors.push(format!("{e:#}")),
+        }
+    }
+    let canon_roots: Vec<PathBuf> = roots.iter().filter_map(|r| r.canonicalize().ok()).collect();
+    let mut parents: Vec<&Path> = dirs.iter().filter_map(|d| d.parent()).collect();
+    parents.sort();
+    parents.dedup();
+    for parent in parents {
+        let Ok(p) = parent.canonicalize() else { continue };
+        if canon_roots.iter().any(|r| p != *r && p.starts_with(r)) {
+            let _ = fs::remove_dir(&p); // échoue s'il reste des fichiers : le dossier est alors laissé tel quel
+        }
+    }
+    (deleted, errors)
+}
+
 /// Réunit plusieurs albums en une seule file (lecture de « tous les albums d'un artiste ») :
-/// en-tête au nom de `title`, pistes renumérotées à la suite. Sans page d'origine : `info.url` est vide
-/// (comme pour une playlist), donc pas de « + » ni de téléchargement sur cet en-tête.
+/// en-tête au nom de `title`, pistes renumérotées à la suite. L'en-tête réuni n'a pas de page d'origine
+/// (`info.url` est vide, comme pour une playlist), mais chaque piste garde l'adresse de son propre album
+/// (`album_url`) : l'interface s'en sert pour que l'en-tête (♥, « + », téléchargement) suive l'album
+/// de la piste en cours de lecture.
 pub fn combine_albums(title: &str, albums: Vec<Album>) -> Option<Album> {
     let mut it = albums.into_iter();
     let first = it.next()?;
     let mut info = first.info.clone();
-    let mut tracks = first.tracks;
-    for a in it {
+    let mut tracks = Vec::new();
+    for mut a in std::iter::once(first).chain(it) {
+        let page = a.info.url.clone();
+        for t in &mut a.tracks {
+            if t.album_url.is_none() && page.starts_with("https://") {
+                t.album_url = Some(page.clone());
+            }
+        }
         tracks.extend(a.tracks);
     }
     for (i, t) in tracks.iter_mut().enumerate() {
@@ -500,6 +532,8 @@ mod tests {
         assert_eq!(both.tracks.len(), 4);
         assert_eq!(both.tracks.iter().map(|t| t.number).collect::<Vec<_>>(), vec![1, 2, 3, 4]);
         assert!(both.info.url.is_empty() && both.info.title == "Noah" && both.info.track_count == 4);
+        // Chaque piste garde la page de son album : l'en-tête peut suivre l'album en cours de lecture.
+        assert!(both.tracks.iter().all(|t| t.album_url.as_deref() == Some(loaded.info.url.as_str())));
         assert!(combine_albums("x", vec![]).is_none());
         // Liste des albums téléchargés (onglet Local).
         let listed = list_albums(&roots);
@@ -680,6 +714,30 @@ mod tests {
         assert!(delete_album(&plain, std::slice::from_ref(&root)).is_err());
         assert!(delete_album(&root, std::slice::from_ref(&root)).is_err()); // la racine elle-même
         assert!(plain.exists());
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn delete_albums_removes_all_and_empty_artist_dir() {
+        let base = std::env::temp_dir().join(format!("bandoxyde-test-delmany-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let root = base.join("root");
+        let dirs: Vec<PathBuf> = ["A1", "A2"].iter().map(|n| root.join("Artiste").join(n)).collect();
+        for d in &dirs {
+            fs::create_dir_all(d).unwrap();
+            fs::write(d.join("album.json"), "{}").unwrap();
+        }
+        let bad = root.join("Artiste").join("pas-un-album");
+        fs::create_dir_all(&bad).unwrap();
+        let mut all = dirs.clone();
+        all.push(bad.clone());
+        let (n, errors) = delete_albums(&all, std::slice::from_ref(&root));
+        assert_eq!((n, errors.len()), (2, 1));
+        assert!(dirs.iter().all(|d| !d.exists()));
+        assert!(bad.exists() && root.join("Artiste").exists(), "le dossier non vide est conservé");
+        fs::remove_dir(&bad).unwrap();
+        let (n, errors) = delete_albums(&[], std::slice::from_ref(&root));
+        assert_eq!((n, errors.len()), (0, 0));
         let _ = fs::remove_dir_all(&base);
     }
 }

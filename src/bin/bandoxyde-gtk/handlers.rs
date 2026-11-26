@@ -24,6 +24,7 @@ pub(crate) async fn handle_event(ui: &Ui, act: &Actions, mpris: &Option<MprisPla
         | Event::BatchProgress { .. }
         | Event::BatchDone(_)
         | Event::Explorer { .. }
+        | Event::ArtistUrls { .. }
         | Event::Local(_)
         | Event::LocalAlbums(_)
         | Event::Cover(..)
@@ -528,7 +529,7 @@ fn on_lists(ui: &Ui, ev: Event) {
 /// Erreurs, notifications, Explorer, playlists locales et pochettes.
 fn on_misc(ui: &Ui, act: &Actions, ev: Event) {
     let Ui { toasts, covers, xv, x_state, downloading, batch_banner, album_header, current_page_url, .. } = ui;
-    let Actions { rebuild_local, request, .. } = act;
+    let Actions { rebuild_local, request, load_artist, .. } = act;
     match ev {
         Event::Error(msg) | Event::Info(msg) => {
             toasts.add_toast(toast(&msg));
@@ -589,12 +590,30 @@ fn on_misc(ui: &Ui, act: &Actions, ev: Event) {
             };
             toasts.add_toast(toast(&msg));
         }
-        Event::Explorer { mode, page, result, append } => {
+        Event::ArtistUrls { name, result } => match result {
+            Ok(urls) if !urls.is_empty() => load_artist(name, urls),
+            Ok(_) => toasts.add_toast(toast(&format!("Aucun album trouvé pour « {name} »."))),
+            Err(msg) => toasts.add_toast(toast(&format!("Erreur : {msg}"))),
+        },
+        Event::Explorer { mode, page, result, append, artist } => {
             // Mise à jour différée à l'idle : évite de modifier la vue pendant la
             // présentation d'une frame (warning Gdk « discarded frame » au changement d'onglet).
             let (xv, x_state, toasts) = (xv.clone(), x_state.clone(), toasts.clone());
             glib::idle_add_local_once(move || {
                 xv.filters.set_visible(mode == XMode::Discover);
+                // Filtre Tout / Artistes / Albums / Morceaux : pour toute recherche. La vue d'un artiste n'a pas de
+                // bouton « Artistes » (elle ne liste que des albums et morceaux) : s'il était actif, retour à « Tout ».
+                xv.artist_view.set(artist && mode == XMode::Search);
+                xv.kind_bar.set_visible(mode == XMode::Search);
+                for (k, b) in &xv.kind_btns {
+                    if *k == 'b' {
+                        b.set_visible(!xv.artist_view.get());
+                    }
+                }
+                if xv.artist_view.get() && xv.kind_mode.get() == 'b' {
+                    xv.kind_btns[0].1.set_active(true);
+                }
+                xv.kind_filter.changed(gtk::FilterChange::Different);
                 match result {
                     Ok((rows, total)) => {
                         let wrap = |items: Vec<XRow>| items.into_iter().map(glib::BoxedAnyObject::new).collect::<Vec<_>>();
@@ -607,7 +626,7 @@ fn on_misc(ui: &Ui, act: &Actions, ev: Event) {
                         *x_state.borrow_mut() = (page, total);
                         let n = xv.store.n_items();
                         xv.status.set_label(&match mode {
-                            XMode::Search => format!("{n} résultat(s)"),
+                            XMode::Search => search_status(&xv.store, &xv.shown),
                             XMode::Discover => format!("{n} affiché(s) sur {total}"),
                         });
                         xv.more_btn.set_visible(mode == XMode::Discover && (n as u64) < total);

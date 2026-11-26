@@ -353,16 +353,22 @@ impl Actions {
                         Some(e) => Err(format!("{e:#}")),
                         None => Ok((rows, total)),
                     };
-                    let _ = ev_tx.send_blocking(Event::Explorer { mode: XMode::Discover, page: next, result, append });
+                    let _ = ev_tx.send_blocking(Event::Explorer { mode: XMode::Discover, page: next, result, append, artist: false });
                 });
             })
         };
         let request_search: Rc<dyn Fn(String)> = {
-            let ev_tx = ev_tx.clone();
+            let (ev_tx, xv) = (ev_tx.clone(), xv.clone());
             Rc::new(move |q: String| {
                 let ev_tx = ev_tx.clone();
+                // Filtre Tout / Artistes / Albums / Morceaux : demandé au serveur (plus de résultats du genre voulu
+                // qu'en filtrant localement une recherche « tout »).
+                let filter = match xv.kind_mode.get() {
+                    c @ ('a' | 't' | 'b') => c.to_string(),
+                    _ => String::new(),
+                };
                 thread::spawn(move || {
-                    let r = discover::search(&q, "").map(|hits| {
+                    let r = discover::search(&q, &filter).map(|hits| {
                         let rows: Vec<XRow> = hits
                             .into_iter()
                             .map(|h| XRow {
@@ -381,6 +387,7 @@ impl Actions {
                         page: 0,
                         result: r.map_err(|e| format!("{e:#}")),
                         append: false,
+                        artist: false,
                     });
                 });
             })
@@ -409,6 +416,7 @@ impl Actions {
                         page: 0,
                         result: r.map_err(|e| format!("{e:#}")),
                         append: false,
+                        artist: true,
                     });
                 });
             })
