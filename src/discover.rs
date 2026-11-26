@@ -6,13 +6,20 @@
 //!   n'accepte que 0/90/365 — toute autre valeur renvoie 0 résultat — donc le filtrage
 //!   par période se fait côté client, cf. `item_matches`)
 //!
-//! La localisation et la période ne sont pas des paramètres serveur fiables (testé) :
+//! - discover_web : POST /api/discover/1/discover_web (celle de la page bandcamp.com/discover ; pagination par
+//!   curseur). FORMAT NON VÉRIFIÉ : à confirmer dans les outils de développement du navigateur
+//!   (onglet Réseau) ou avec `bandoxyde discover --raw`. `discover_auto` l'essaie d'abord et se replie
+//!   sur l'ancienne API `discover/2/get` si elle échoue.
+//!
+//! Avec l'ancienne API, la localisation et la période ne sont pas des paramètres serveur fiables (testé) :
 //! elles sont filtrées côté client sur `location_text` et `publish_date` de chaque item.
 
 use crate::bandcamp::{self, Release};
 use crate::playlists::art_url_from_id;
 use anyhow::{anyhow, Context, Result};
 use serde_json::Value;
+use std::collections::HashMap;
+use std::sync::Mutex;
 
 /// Genres de la page discover de Bandcamp (slug, libellé).
 pub const GENRES: &[(&str, &str)] = &[
@@ -43,8 +50,8 @@ pub const GENRES: &[(&str, &str)] = &[
     ("blues", "Blues"),
 ];
 
-/// Tris discover (slug, libellé).
-pub const SORTS: &[(&str, &str)] = &[("new", "Nouveautés"), ("rec", "Recommandés"), ("top", "Best-sellers")];
+/// Tris discover (slug, libellé). « Recommandés » (`rec`) est retiré : il ne fonctionne pas avec discover_web.
+pub const SORTS: &[(&str, &str)] = &[("new", "Nouveautés"), ("top", "Best-sellers")];
 
 /// Fenêtres de temps proposées (jours, libellé). Le paramètre serveur `w` n'est pas fiable
 /// (seules 0/90/365 sont acceptées, les autres donnent 0 résultat) : le filtrage par
@@ -206,17 +213,32 @@ pub fn parse_artist_albums(html: &str, page_url: &str, artist: &str) -> Vec<Sear
 pub struct DiscoverParams {
     /// Slug de genre ("all" = tous).
     pub genre: String,
-    /// Tri : "new" | "rec" | "top".
+    /// Tri : "new" | "top".
     pub sort: String,
     pub page: u32,
     pub tag: String,
     /// Fenêtre serveur `w` en jours (n'agit qu'avec s=new) ; 0 = depuis toujours.
     pub window_days: u32,
+    /// discover_web : identifiant de lieu (`geoname_id`) ; 0 = partout. Aucune table de lieux pour l'instant.
+    pub geoname_id: u64,
+    /// discover_web : format (`category_id`) ; 0 = tous. Voir `FORMATS`.
+    pub format_id: u32,
+    /// discover_web : fenêtre de temps (`time_facet_id`) ; `None` = depuis toujours.
+    pub time_facet_id: Option<u32>,
 }
 
 impl Default for DiscoverParams {
     fn default() -> Self {
-        Self { genre: "all".into(), sort: "top".into(), page: 0, tag: String::new(), window_days: 0 }
+        Self {
+            genre: "all".into(),
+            sort: "top".into(),
+            page: 0,
+            tag: String::new(),
+            window_days: 0,
+            geoname_id: 0,
+            format_id: 0,
+            time_facet_id: None,
+        }
     }
 }
 
@@ -239,7 +261,22 @@ pub struct DiscoverPage {
     pub page: u32,
 }
 
-/// Appel à l'API discover (public, sans cookie).
+/// URL d'un item via `url_hints { subdomain, custom_domain, slug, item_type }`.
+fn url_from_hints(it: &Value) -> Option<String> {
+    let h = it.get("url_hints")?;
+    let slug = text(h, "slug")?;
+    let path = match text(h, "item_type").as_deref() {
+        Some("t") => "track",
+        _ => "album",
+    };
+    let host = match text(h, "custom_domain").filter(|d| !d.is_empty()) {
+        Some(d) => d,
+        None => format!("{}.bandcamp.com", text(h, "subdomain")?),
+    };
+    Some(format!("https://{host}/{path}/{slug}"))
+}
+
+/// Appel à l'ancienne API discover (public, sans cookie).
 pub fn discover(p: &DiscoverParams) -> Result<DiscoverPage> {
     let mut url = format!("https://bandcamp.com/api/discover/2/get?s={}&p={}&f=all", p.sort, p.page);
     if p.genre != "all" && !p.genre.is_empty() {
@@ -268,19 +305,7 @@ pub fn parse_discover(raw: &str, page: u32) -> Result<DiscoverPage> {
             if title.is_empty() {
                 continue;
             }
-            // URL via url_hints { subdomain, custom_domain, slug, item_type }.
-            let url = it.get("url_hints").and_then(|h| {
-                let slug = text(h, "slug")?;
-                let path = match text(h, "item_type").as_deref() {
-                    Some("t") => "track",
-                    _ => "album",
-                };
-                let host = match text(h, "custom_domain").filter(|d| !d.is_empty()) {
-                    Some(d) => d,
-                    None => format!("{}.bandcamp.com", text(h, "subdomain")?),
-                };
-                Some(format!("https://{host}/{path}/{slug}"))
-            });
+            let url = url_from_hints(it);
             let Some(url) = url.filter(|u| u.starts_with("https://")) else { continue };
             items.push(DiscoverItem {
                 title,
@@ -294,6 +319,214 @@ pub fn parse_discover(raw: &str, page: u32) -> Result<DiscoverPage> {
         }
     }
     Ok(DiscoverPage { items, total, page })
+}
+
+// ---------- discover_web (API de la page bandcamp.com/discover) ----------
+
+/// Nombre de résultats demandés par page (`size`).
+pub const WEB_PAGE_SIZE: u32 = 48;
+
+/// Valeur de `DiscoverPage::total` quand le serveur ne donne pas de total mais qu'une page suivante existe.
+/// (`0` après une page non vide = plus rien à charger.)
+pub const TOTAL_UNKNOWN: u64 = u64::MAX;
+
+/// Formats proposés par la page discover (`category_id`, libellé). Seul « tous » est connu avec certitude :
+/// compléter avec les identifiants relevés dans les requêtes de la page.
+pub const FORMATS: &[(u32, &str)] = &[(0, "Tous formats")];
+
+/// Forme normalisée d'un tag (`tag_norm_names`) : minuscules, espaces -> tirets (« Field Recording » -> `field-recording`).
+pub fn norm_tag(s: &str) -> String {
+    let mut out = String::new();
+    for c in s.trim().chars().flat_map(char::to_lowercase) {
+        if c.is_alphanumeric() {
+            out.push(c);
+        } else if (c.is_whitespace() || c == '-') && !out.ends_with('-') && !out.is_empty() {
+            out.push('-');
+        }
+    }
+    out.trim_end_matches('-').to_string()
+}
+
+/// `tag_norm_names` : le genre choisi (c'est un tag pour Bandcamp) puis les tags saisis, séparés par des virgules.
+pub fn web_tags(p: &DiscoverParams) -> Vec<String> {
+    let mut out: Vec<String> = vec![];
+    if p.genre != "all" && !p.genre.is_empty() {
+        out.push(norm_tag(&p.genre));
+    }
+    for t in p.tag.split(',') {
+        let n = norm_tag(t);
+        if !n.is_empty() && !out.contains(&n) {
+            out.push(n);
+        }
+    }
+    out
+}
+
+/// Corps JSON de la requête discover_web. `cursor` : `"*"` pour la première page.
+pub fn web_body(p: &DiscoverParams, cursor: &str) -> Value {
+    serde_json::json!({
+        "category_id": p.format_id,
+        "tag_norm_names": web_tags(p),
+        "geoname_id": p.geoname_id,
+        "slice": p.sort,
+        "time_facet_id": p.time_facet_id,
+        "cursor": cursor,
+        "size": WEB_PAGE_SIZE,
+        "include_result_types": ["a", "s"],
+    })
+}
+
+const WEB_URL: &str = "https://bandcamp.com/api/discover/1/discover_web";
+
+/// Réponse brute de discover_web (pour `bandoxyde discover --raw` : vérifier le format réel).
+pub fn discover_web_raw(p: &DiscoverParams, cursor: &str) -> Result<String> {
+    bandcamp::post_json(WEB_URL, &web_body(p, cursor).to_string())
+}
+
+/// Une page discover_web : la page et le curseur de la suivante (`None` = dernière page).
+pub fn discover_web(p: &DiscoverParams, cursor: &str) -> Result<(DiscoverPage, Option<String>)> {
+    parse_discover_web(&discover_web_raw(p, cursor)?, p.page)
+}
+
+/// Premier texte non vide parmi plusieurs noms de champ possibles (le format exact n'est pas vérifié).
+fn first_text(v: &Value, keys: &[&str]) -> Option<String> {
+    keys.iter().find_map(|k| text(v, k)).filter(|s| !s.is_empty())
+}
+
+/// Analyse la réponse de discover_web. Tolérante sur les noms de champs (non vérifiés) ; une réponse sans
+/// tableau de résultats est une erreur, pour que `discover_auto` se replie sur l'ancienne API.
+pub fn parse_discover_web(raw: &str, page: u32) -> Result<(DiscoverPage, Option<String>)> {
+    let v: Value = serde_json::from_str(raw).context("réponse discover_web illisible")?;
+    if v.get("error").and_then(Value::as_bool).unwrap_or(false) {
+        return Err(anyhow!("discover_web en erreur : {}", first_text(&v, &["error_message", "message"]).unwrap_or_else(|| "?".into())));
+    }
+    let arr = ["results", "items"]
+        .iter()
+        .find_map(|k| v.get(*k).and_then(Value::as_array))
+        .ok_or_else(|| anyhow!("discover_web : format de réponse inattendu (ni `results` ni `items`)"))?;
+    let mut items = vec![];
+    for it in arr {
+        let Some(title) = first_text(it, &["title", "primary_text"]) else { continue };
+        // `itemUrl` porte un `?from=discover_page` inutile : on le retire.
+        let url = first_text(it, &["itemUrl", "item_url", "tralbum_url"])
+            .map(|u| u.split('?').next().unwrap_or("").to_string())
+            .filter(|u| u.starts_with("https://"))
+            .or_else(|| url_from_hints(it));
+        let Some(url) = url.filter(|u| u.starts_with("https://")) else { continue };
+        items.push(DiscoverItem {
+            title,
+            artist: first_text(it, &["bandName", "band_name", "secondary_text"]).unwrap_or_default(),
+            url,
+            art_url: it
+                .get("primaryImage")
+                .and_then(|i| i.get("imageId"))
+                .or_else(|| it.get("art_id"))
+                .and_then(art_url_from_id)
+                .or_else(|| first_text(it, &["art_url"]).filter(|u| u.starts_with("https://"))),
+            location: first_text(it, &["bandLocation", "location", "band_location", "location_text"]),
+            released: first_text(it, &["releaseDate", "publishDate", "publish_date", "release_date"])
+                .as_deref()
+                .and_then(bandcamp::parse_release),
+            genre: first_text(it, &["genre", "genre_text"]),
+        });
+    }
+    let next = first_text(&v, &["cursor", "nextCursor", "next_cursor"]).filter(|c| c != "*");
+    // `resultCount` = total serveur. Sans curseur suivant, c'est la dernière page : total 0 = « terminé »
+    // (sinon « Charger plus » resterait affiché et retomberait sur l'ancienne API).
+    let total = match (&next, v.get("resultCount").and_then(Value::as_u64)) {
+        (None, _) => 0,
+        (Some(_), Some(n)) => n,
+        (Some(_), None) => TOTAL_UNKNOWN,
+    };
+    Ok((DiscoverPage { items, total, page }, next))
+}
+
+// ---------- recherche de lieux (geoname_search) ----------
+
+/// Un lieu proposé par `geoname_search` : `id` = GeoNames ID, à passer en `geoname_id` à discover_web.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Place {
+    pub id: u64,
+    pub name: String,
+    /// Nom affiché, avec la région (« Paris, Île-de-France »).
+    pub fullname: String,
+}
+
+/// Texte envoyé à `geoname_search` : le serveur ne comprend que le nom de la ville (« Lille, France » ou
+/// « Lille fr » ne donnent rien) ; on garde donc ce qui précède la première virgule.
+fn place_query(q: &str) -> &str {
+    q.split(',').next().unwrap_or("").trim()
+}
+
+/// Cherche des lieux par leur nom (POST /api/location/1/geoname_search, sans cookie).
+pub fn search_places(q: &str, n: u32) -> Result<Vec<Place>> {
+    let body = serde_json::json!({ "q": place_query(q), "n": n, "geocoder_fallback": false });
+    parse_places(&bandcamp::post_json("https://bandcamp.com/api/location/1/geoname_search", &body.to_string())?)
+}
+
+/// Analyse la réponse de `geoname_search` (`results[]` : `id` en texte, `name`, `fullname`).
+pub fn parse_places(raw: &str) -> Result<Vec<Place>> {
+    let v: Value = serde_json::from_str(raw).context("réponse geoname_search illisible")?;
+    if v.get("ok").and_then(Value::as_bool) == Some(false) {
+        return Err(anyhow!("recherche de lieux en erreur"));
+    }
+    let arr = v.get("results").and_then(Value::as_array).ok_or_else(|| anyhow!("geoname_search : format de réponse inattendu"))?;
+    Ok(arr
+        .iter()
+        .filter_map(|r| {
+            let id = match r.get("id")? {
+                Value::String(s) => s.parse::<u64>().ok()?,
+                Value::Number(n) => n.as_u64()?,
+                _ => return None,
+            };
+            let name = text(r, "name")?;
+            let fullname = text(r, "fullname").filter(|f| !f.is_empty()).unwrap_or_else(|| name.clone());
+            Some(Place { id, name, fullname })
+        })
+        .collect())
+}
+
+/// Curseurs de la pagination discover_web : (empreinte des filtres, numéro de page -> curseur de cette page).
+/// L'interface pagine par numéro de page ; on garde ici le curseur de chaque page suivante. L'empreinte évite
+/// d'utiliser le curseur d'une autre recherche.
+static CURSORS: Mutex<Option<(String, HashMap<u32, String>)>> = Mutex::new(None);
+
+/// Discover « comme le site » : discover_web d'abord, ancienne API en repli.
+/// - page 0 : discover_web ; en cas d'échec (réseau, format inattendu), repli sur `discover` ;
+/// - page > 0 : curseur gardé à la page précédente ; sans curseur (la page 0 venait de l'ancienne API), `discover`.
+pub fn discover_auto(p: &DiscoverParams) -> Result<DiscoverPage> {
+    let fp = web_body(p, "").to_string();
+    let cursor = if p.page == 0 {
+        Some("*".to_string())
+    } else {
+        CURSORS.lock().ok().and_then(|g| g.as_ref().filter(|t| t.0 == fp).and_then(|t| t.1.get(&p.page).cloned()))
+    };
+    let Some(cursor) = cursor else { return discover(p) };
+    match discover_web(p, &cursor) {
+        Ok((page, next)) => {
+            if let Ok(mut g) = CURSORS.lock() {
+                if p.page == 0 || g.as_ref().map(|t| t.0 != fp).unwrap_or(true) {
+                    *g = Some((fp, HashMap::new()));
+                }
+                if let (Some(t), Some(n)) = (g.as_mut(), next) {
+                    t.1.insert(p.page + 1, n);
+                }
+            }
+            Ok(page)
+        }
+        Err(e) if p.page == 0 => {
+            if let Ok(mut g) = CURSORS.lock() {
+                *g = None;
+            }
+            if p.geoname_id != 0 {
+                // L'ancienne API ne sait pas filtrer par lieu : mieux vaut une erreur que des résultats hors sujet.
+                return Err(e.context("discover_web indisponible : le filtre de lieu n'existe pas avec l'ancienne API"));
+            }
+            eprintln!("discover_web indisponible ({e:#}) : repli sur l'ancienne API");
+            discover(p)
+        }
+        Err(e) => Err(e),
+    }
 }
 
 /// Filtre côté client : localisation (dans `location_text`, insensible casse/accents)
@@ -434,6 +667,99 @@ mod tests {
                                                                  // les deux filtres combinés
         assert!(item_matches(&p.items[1], "france", 30, now));
         assert!(!item_matches(&p.items[0], "france", 365, now));
+    }
+
+    #[test]
+    fn tags_normalises() {
+        assert_eq!(norm_tag("Field Recording"), "field-recording");
+        assert_eq!(norm_tag("  Hip-Hop "), "hip-hop");
+        assert_eq!(norm_tag("R&B/Soul"), "rbsoul");
+        assert_eq!(norm_tag(""), "");
+        let p = DiscoverParams { genre: "electronic".into(), tag: "Dark Ambient, drone, electronic".into(), ..Default::default() };
+        assert_eq!(web_tags(&p), vec!["electronic", "dark-ambient", "drone"]);
+        assert!(web_tags(&DiscoverParams::default()).is_empty());
+    }
+
+    #[test]
+    fn web_body_fields() {
+        let p = DiscoverParams { genre: "jazz".into(), sort: "new".into(), format_id: 2, geoname_id: 2988507, ..Default::default() };
+        let b = web_body(&p, "*");
+        assert_eq!(b["tag_norm_names"], serde_json::json!(["jazz"]));
+        assert_eq!(b["slice"], "new");
+        assert_eq!(b["category_id"], 2);
+        assert_eq!(b["geoname_id"], 2988507);
+        assert_eq!(b["cursor"], "*");
+        assert_eq!(b["size"], WEB_PAGE_SIZE);
+        assert!(b["time_facet_id"].is_null());
+        assert_eq!(b["include_result_types"], serde_json::json!(["a", "s"]));
+    }
+
+    // Réponse SUPPOSÉE (format non vérifié) : à remplacer par une vraie réponse relevée dans le navigateur.
+    const DISCOVER_WEB: &str = r#"{"resultCount":1982962,"batchResultCount":2,"cursor":"abc123","results":[
+        {"itemId":321472596,"itemType":"a","title":"Lacunae","itemUrl":"https://noah390.bandcamp.com/album/lacunae?from=discover_page",
+         "primaryImage":{"imageId":4128034778,"isArt":true},"bandName":"Noah",
+         "bandLocation":"Roubaix, France","bandGenreId":10,"releaseDate":"2021-01-29 00:00:00 UTC"},
+        {"title":"Via hints","band_name":"X","url_hints":{"subdomain":"x","slug":"via-hints","item_type":"t"}},
+        {"title":"Sans URL","band_name":"Y"}
+    ]}"#;
+
+    #[test]
+    fn discover_web_parsing() {
+        let (p, next) = parse_discover_web(DISCOVER_WEB, 0).unwrap();
+        assert_eq!(p.items.len(), 2); // l'item sans URL est sauté
+        assert_eq!(p.items[0].artist, "Noah");
+        assert_eq!(p.items[0].url, "https://noah390.bandcamp.com/album/lacunae");
+        assert_eq!(p.items[0].released, Some(Release { day: 29, month: 1, year: 2021 }));
+        assert_eq!(p.items[0].location.as_deref(), Some("Roubaix, France"));
+        assert_eq!(p.items[0].art_url.as_deref(), Some("https://f4.bcbits.com/img/a4128034778_9.jpg"));
+        assert_eq!(p.items[1].url, "https://x.bandcamp.com/track/via-hints");
+        assert_eq!(next.as_deref(), Some("abc123"));
+        assert_eq!(p.total, 1_982_962);
+        // dernière page : plus de curseur
+        let (p, next) = parse_discover_web(r#"{"results":[]}"#, 3).unwrap();
+        assert!(p.items.is_empty() && next.is_none() && p.total == 0);
+        // format inattendu / erreur : Err (déclenche le repli)
+        assert!(parse_discover_web(r#"{"foo":1}"#, 0).is_err());
+        assert!(parse_discover_web(r#"{"error":true,"error_message":"nope"}"#, 0).is_err());
+        assert!(parse_discover_web("pas du json", 0).is_err());
+    }
+
+    #[test]
+    fn places_parsing() {
+        let raw = r#"{"ok":true,"results":[
+            {"id":"2988507","name":"Paris","fullname":"Paris, Île-de-France"},
+            {"id":4303602,"name":"Paris","fullname":"Paris, Kentucky"},
+            {"id":"x","name":"Cassé","fullname":"Cassé"}],"count":3}"#;
+        let v = parse_places(raw).unwrap();
+        assert_eq!(v.len(), 2); // l'identifiant illisible est sauté
+        assert_eq!(v[0], Place { id: 2988507, name: "Paris".into(), fullname: "Paris, Île-de-France".into() });
+        assert_eq!(v[1].id, 4303602);
+        assert!(parse_places(r#"{"ok":true,"results":[],"count":0}"#).unwrap().is_empty());
+        assert!(parse_places(r#"{"ok":false}"#).is_err());
+        assert!(parse_places(r#"{"ok":true}"#).is_err());
+        assert_eq!(place_query("Lille, France"), "Lille");
+        assert_eq!(place_query("  Paris "), "Paris");
+    }
+
+    #[test]
+    #[ignore = "réseau : cargo test -- --ignored"]
+    fn live_places_and_geo_filter() {
+        let paris = search_places("Paris", 5).unwrap();
+        assert_eq!(paris.first().map(|p| p.id), Some(2988507));
+        let p = DiscoverParams { genre: "electronic".into(), geoname_id: 2988507, ..Default::default() };
+        let (page, _) = discover_web(&p, "*").unwrap();
+        assert!(!page.items.is_empty());
+        assert!(page.items.iter().all(|i| i.location.as_deref().is_some_and(|l| l.contains("Paris"))));
+    }
+
+    #[test]
+    #[ignore = "réseau : cargo test -- --ignored"]
+    fn live_discover_web() {
+        let p = DiscoverParams { genre: "electronic".into(), sort: "top".into(), ..Default::default() };
+        let (page, next) = discover_web(&p, "*").unwrap();
+        assert!(!page.items.is_empty());
+        assert!(page.items.iter().all(|i| i.url.starts_with("https://")));
+        assert!(next.is_some(), "pas de curseur de page suivante : champ `cursor` mal nommé ?");
     }
 
     #[test]

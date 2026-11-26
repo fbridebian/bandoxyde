@@ -309,14 +309,18 @@ impl Actions {
                 let gi = xv.genre.selected() as usize;
                 let si = xv.sort.selected() as usize;
                 let ti = xv.time.selected() as usize;
+                // Lieu choisi dans les suggestions : filtré par le serveur (geoname_id). Sinon, le texte filtre côté client.
+                let place = xv.loc_id.get();
                 let p = DiscoverParams {
                     genre: GENRES.get(gi).map(|(s, _)| s.to_string()).unwrap_or_else(|| "all".into()),
                     sort: SORTS.get(si).map(|(s, _)| s.to_string()).unwrap_or_else(|| "top".into()),
                     page,
                     tag: xv.tag.text().trim().to_string(),
                     window_days: TIME_WINDOWS.get(ti).map(|(d, _)| *d).unwrap_or(0),
+                    geoname_id: place,
+                    ..Default::default()
                 };
-                let loc = xv.loc.text().trim().to_string();
+                let loc = if place != 0 { String::new() } else { xv.loc.text().trim().to_string() };
                 let days = p.window_days;
                 let ev_tx = ev_tx.clone();
                 thread::spawn(move || {
@@ -331,7 +335,7 @@ impl Actions {
                     loop {
                         let mut pp = p.clone();
                         pp.page = page + fetched;
-                        match discover::discover(&pp) {
+                        match discover::discover_auto(&pp) {
                             Ok(pg) => {
                                 total = pg.total;
                                 rows.extend(

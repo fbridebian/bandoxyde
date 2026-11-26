@@ -80,6 +80,11 @@ pub(crate) enum Event {
         artist: bool,
     },
     /// Adresses des albums / morceaux d'un artiste de l'Explorer (bouton ▶ de sa ligne), lues en arrière-plan : on les lit ensuite en une file.
+    /// Suggestions de lieux pour le champ « Lieu » de l'Explorer : texte cherché + résultat.
+    Places {
+        query: String,
+        result: Result<Vec<discover::Place>, String>,
+    },
     ArtistUrls {
         name: String,
         result: Result<Vec<String>, String>,

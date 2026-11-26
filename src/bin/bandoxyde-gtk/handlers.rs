@@ -24,6 +24,7 @@ pub(crate) async fn handle_event(ui: &Ui, act: &Actions, mpris: &Option<MprisPla
         | Event::BatchProgress { .. }
         | Event::BatchDone(_)
         | Event::Explorer { .. }
+        | Event::Places { .. }
         | Event::ArtistUrls { .. }
         | Event::Local(_)
         | Event::LocalAlbums(_)
@@ -625,8 +626,11 @@ fn on_misc(ui: &Ui, act: &Actions, ev: Event) {
                         }
                         *x_state.borrow_mut() = (page, total);
                         let n = xv.store.n_items();
+                        // discover_web ne donne pas de total : « inconnu » (reste des pages) ou 0 (terminé).
+                        let total_unknown = total == discover::TOTAL_UNKNOWN || (total == 0 && n > 0);
                         xv.status.set_label(&match mode {
                             XMode::Search => search_status(&xv.store, &xv.shown),
+                            XMode::Discover if total_unknown => format!("{n} affiché(s)"),
                             XMode::Discover => format!("{n} affiché(s) sur {total}"),
                         });
                         xv.more_btn.set_visible(mode == XMode::Discover && (n as u64) < total);
@@ -637,6 +641,16 @@ fn on_misc(ui: &Ui, act: &Actions, ev: Event) {
                     }
                 }
             });
+        }
+        Event::Places { query, result } => {
+            // Réponse périmée (le texte a changé depuis la requête) : ignorée.
+            if xv.loc.text().trim() != query {
+                return;
+            }
+            match result {
+                Ok(places) => fill_places(xv, places),
+                Err(msg) => toasts.add_toast(toast(&msg)),
+            }
         }
         Event::Local(result) => {
             rebuild_local();

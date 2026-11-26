@@ -60,6 +60,14 @@ pub(crate) struct ExplorerView {
     pub(crate) time: adw::ComboRow,
     pub(crate) tag: gtk::Entry,
     pub(crate) loc: gtk::Entry,
+    /// Suggestions de lieux sous le champ « Lieu » (recherche `geoname_search`) et leur liste courante.
+    pub(crate) loc_pop: gtk::Popover,
+    pub(crate) loc_list: gtk::ListBox,
+    pub(crate) loc_places: Rc<RefCell<Vec<discover::Place>>>,
+    /// Lieu choisi dans les suggestions (GeoNames ID, 0 = aucun : le texte seul filtre côté client).
+    pub(crate) loc_id: Rc<Cell<u64>>,
+    /// Vrai pendant qu'on écrit le texte du champ par programme (pas une saisie de la personne).
+    pub(crate) loc_silent: Rc<Cell<bool>>,
     pub(crate) refresh_btn: gtk::Button,
     pub(crate) more_btn: gtk::Button,
     pub(crate) status: gtk::Label,
@@ -109,6 +117,28 @@ pub(crate) fn search_status(store: &gtk::gio::ListStore, shown: &gtk::FilterList
     }
 }
 
+/// Remplit et ouvre la liste de suggestions de lieux (la ferme si elle est vide).
+pub(crate) fn fill_places(xv: &ExplorerView, places: Vec<discover::Place>) {
+    while let Some(c) = xv.loc_list.first_child() {
+        xv.loc_list.remove(&c);
+    }
+    for p in &places {
+        let label =
+            gtk::Label::builder().label(&p.fullname).xalign(0.0).margin_top(6).margin_bottom(6).margin_start(8).margin_end(8).build();
+        xv.loc_list.append(&label);
+        // Une ligne non focalisable : cliquer dessus ne retire pas le focus du champ.
+        if let Some(row) = xv.loc_list.last_child() {
+            row.set_focusable(false);
+        }
+    }
+    if places.is_empty() {
+        xv.loc_pop.popdown();
+    } else {
+        xv.loc_pop.popup();
+    }
+    *xv.loc_places.borrow_mut() = places;
+}
+
 pub(crate) fn combo_of_labels(labels: &[&str]) -> adw::ComboRow {
     let model = gtk::StringList::new(labels);
     adw::ComboRow::builder().model(&model).build()
@@ -121,7 +151,7 @@ pub(crate) fn build_explorer_page(covers: Rc<CoverCache>) -> Rc<ExplorerView> {
     genre.set_tooltip_text(Some("Genre"));
     let sort = combo_of_labels(&SORTS.iter().map(|(_, l)| *l).collect::<Vec<_>>());
     sort.set_tooltip_text(Some("Tri"));
-    sort.set_selected(2); // best-sellers
+    sort.set_selected(1); // best-sellers
     let time = combo_of_labels(&TIME_WINDOWS.iter().map(|(_, l)| *l).collect::<Vec<_>>());
     time.set_tooltip_text(Some("Période"));
     // Un AdwComboRow est un GtkListBoxRow : il lui faut un ListBox (dans un Box,
@@ -135,6 +165,32 @@ pub(crate) fn build_explorer_page(covers: Rc<CoverCache>) -> Rc<ExplorerView> {
 
     let tag = gtk::Entry::builder().placeholder_text("Tag…").width_request(110).build();
     let loc = gtk::Entry::builder().placeholder_text("Lieu…").width_request(120).build();
+    loc.set_tooltip_text(Some("Lieu : tapez une ville et choisissez une suggestion (Entrée = filtre sur le texte)"));
+    let loc_list = gtk::ListBox::new();
+    loc_list.set_selection_mode(gtk::SelectionMode::None);
+    loc_list.set_activate_on_single_click(true);
+    loc_list.set_width_request(240);
+    // autohide désactivé : le champ garde le focus pendant la frappe.
+    let loc_pop = gtk::Popover::builder().autohide(false).has_arrow(false).position(gtk::PositionType::Bottom).child(&loc_list).build();
+    loc_pop.set_parent(&loc);
+    loc.connect_destroy({
+        let pop = loc_pop.clone();
+        move |_| pop.unparent()
+    });
+    // Échap ferme les suggestions.
+    let esc = gtk::EventControllerKey::new();
+    esc.connect_key_pressed({
+        let pop = loc_pop.clone();
+        move |_, key, _, _| {
+            if key == gtk::gdk::Key::Escape && pop.is_visible() {
+                pop.popdown();
+                glib::Propagation::Stop
+            } else {
+                glib::Propagation::Proceed
+            }
+        }
+    });
+    loc.add_controller(esc);
     let refresh_btn = gtk::Button::from_icon_name("view-refresh-symbolic");
     refresh_btn.add_css_class("flat");
     refresh_btn.set_tooltip_text(Some("Relancer la recherche discover"));
@@ -341,6 +397,11 @@ pub(crate) fn build_explorer_page(covers: Rc<CoverCache>) -> Rc<ExplorerView> {
         time,
         tag,
         loc,
+        loc_pop,
+        loc_list,
+        loc_places: Rc::new(RefCell::new(vec![])),
+        loc_id: Rc::new(Cell::new(0)),
+        loc_silent: Rc::new(Cell::new(false)),
         refresh_btn,
         more_btn,
         status,

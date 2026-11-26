@@ -360,7 +360,7 @@ pub(crate) fn wire_explorer(ui: &Ui, act: &Actions) {
     // ▶ des lignes : album / morceau -> lecture ; artiste -> on lit d'abord la liste de ses sorties (réseau,
     // en arrière-plan), puis `Event::ArtistUrls` lance la lecture de toute la file.
     *xv.play_row.borrow_mut() = Some({
-        let load_url = load_url.clone();
+        let (load_url, ev_tx) = (load_url.clone(), ev_tx.clone());
         Rc::new(move |kind: char, url: String, title: String| {
             if kind != 'b' {
                 load_url(url);
@@ -429,26 +429,72 @@ pub(crate) fn wire_explorer(ui: &Ui, act: &Actions) {
         move |_| rd(0, false)
     });
     xv.loc.connect_activate({
-        let rd = request_discover.clone();
-        move |_| rd(0, false)
+        let (rd, pop) = (request_discover.clone(), xv.loc_pop.clone());
+        move |_| {
+            pop.popdown();
+            rd(0, false);
+        }
     });
-    for e in [&xv.tag, &xv.loc] {
-        // Changement de texte (même sans Entrée) : relance avec debounce 500 ms.
+    // Champ « Lieu » : la frappe propose des villes (recherche de lieux, debounce 350 ms) ; en choisir une filtre côté
+    // serveur par son identifiant. Entrée sans choix = filtre sur le texte, côté client, comme avant.
+    xv.loc.connect_changed({
+        let (xv, ev_tx, rd) = (xv.clone(), ev_tx.clone(), request_discover.clone());
         let gen = Rc::new(Cell::new(0_u32));
-        e.connect_changed({
-            let (rd, gen) = (request_discover.clone(), gen.clone());
-            move |_| {
-                let id = gen.get().wrapping_add(1);
-                gen.set(id);
-                let (rd, gen) = (rd.clone(), gen.clone());
-                glib::timeout_add_local_once(Duration::from_millis(500), move || {
-                    if gen.get() == id {
-                        rd(0, false);
-                    }
-                });
+        move |e| {
+            if xv.loc_silent.get() {
+                return;
             }
-        });
-    }
+            xv.loc_id.set(0); // le texte a changé : le lieu choisi ne vaut plus
+            let text = e.text().trim().to_string();
+            let id = gen.get().wrapping_add(1);
+            gen.set(id);
+            let (xv, ev_tx, rd, gen) = (xv.clone(), ev_tx.clone(), rd.clone(), gen.clone());
+            glib::timeout_add_local_once(Duration::from_millis(350), move || {
+                if gen.get() != id {
+                    return;
+                }
+                if text.is_empty() {
+                    xv.loc_pop.popdown();
+                    rd(0, false); // champ vidé : retour à « partout »
+                } else if text.chars().count() < 2 {
+                    xv.loc_pop.popdown();
+                } else {
+                    thread::spawn(move || {
+                        let result = discover::search_places(&text, 10).map_err(|e| format!("{e:#}"));
+                        let _ = ev_tx.send_blocking(Event::Places { query: text, result });
+                    });
+                }
+            });
+        }
+    });
+    xv.loc_list.connect_row_activated({
+        let (xv, rd) = (xv.clone(), request_discover.clone());
+        move |_, row| {
+            let Some(place) = xv.loc_places.borrow().get(row.index() as usize).cloned() else { return };
+            xv.loc_silent.set(true);
+            xv.loc.set_text(&place.fullname);
+            xv.loc.set_position(-1);
+            xv.loc_silent.set(false);
+            xv.loc_id.set(place.id);
+            xv.loc_pop.popdown();
+            rd(0, false);
+        }
+    });
+    // Tag : changement de texte (même sans Entrée) = relance avec debounce 500 ms.
+    let tag_gen = Rc::new(Cell::new(0_u32));
+    xv.tag.connect_changed({
+        let (rd, gen) = (request_discover.clone(), tag_gen.clone());
+        move |_| {
+            let id = gen.get().wrapping_add(1);
+            gen.set(id);
+            let (rd, gen) = (rd.clone(), gen.clone());
+            glib::timeout_add_local_once(Duration::from_millis(500), move || {
+                if gen.get() == id {
+                    rd(0, false);
+                }
+            });
+        }
+    });
     xv.refresh_btn.connect_clicked({
         let rd = request_discover.clone();
         move |_| rd(0, false)

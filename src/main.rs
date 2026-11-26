@@ -267,15 +267,19 @@ fn artist_cmd(args: &[String]) -> Result<()> {
     Ok(())
 }
 
-/// Discover Bandcamp : `bandoxyde discover [genre] [--sort new|rec|top] [--tag x] [--loc texte] [--days N] [--page N]`
+/// Discover Bandcamp : `bandoxyde discover [genre] [--sort new|top] [--tag x] [--loc texte] [--days N] [--page N] [--raw] [--legacy]`
+/// (--raw : réponse brute de discover_web ; --legacy : ancienne API seulement)
 /// Les filtres --loc et --days sont appliqués côté client (location_text / date de sortie).
 fn discover_cmd(args: &[String]) -> Result<()> {
     let mut p = discover::DiscoverParams::default();
     let mut loc = String::new();
     let mut days: u32 = 0;
+    let (mut raw, mut legacy) = (false, false);
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
+            "--raw" => raw = true,
+            "--legacy" => legacy = true,
             "--sort" => {
                 i += 1;
                 p.sort = args.get(i).cloned().unwrap_or_else(|| "top".into());
@@ -309,7 +313,12 @@ fn discover_cmd(args: &[String]) -> Result<()> {
         }
         i += 1;
     }
-    let page = discover::discover(&p)?;
+    if raw {
+        // Réponse brute de discover_web : sert à vérifier le format réel de l'API.
+        println!("{}", discover::discover_web_raw(&p, "*")?);
+        return Ok(());
+    }
+    let page = if legacy { discover::discover(&p)? } else { discover::discover_auto(&p)? };
     let now = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
     let shown = page.items.iter().filter(|it| discover::item_matches(it, &loc, days, now)).collect::<Vec<_>>();
     println!(
@@ -475,7 +484,7 @@ const USAGE: &str = "usage :
   bandoxyde offline [--max N]              pré-télécharger pochettes + infos de la collection (hors ligne)
   bandoxyde search <texte> [a|t|b]         recherche globale Bandcamp (albums/morceaux/artistes)
   bandoxyde artist <url-artiste> [nom]     albums et morceaux d'un artiste (sa page Bandcamp)
-  bandoxyde discover [genre] [--sort new|rec|top] [--tag x] [--loc texte] [--days N] [--page N]
+  bandoxyde discover [genre] [--sort new|top] [--tag x] [--loc texte] [--days N] [--page N]
   bandoxyde logout                        supprimer le cookie enregistré
   bandoxyde info <url>                    infos détectées sur une page (diagnostic)
   bandoxyde location <url>                lieu lu sur la page de l'artiste + extraits du balisage (diagnostic du filtre « Lieu »)";

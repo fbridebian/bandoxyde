@@ -153,14 +153,18 @@ Test MPRIS : `playerctl -p io.github.bandoxyde status` · `playerctl -p io.githu
   debounce 300 ms ; **un clic sur un artiste affiche la liste de ses sorties** (albums + singles, grille `#music-grid`
   de sa page `/music`, ou repli par recherche filtrée sur le nom du band si la page redirige)) ;
   sinon discover avec filtres
-  genre / tri (nouveautés, recommandés, best-sellers) / tag / **lieu** / **période** et « Charger plus ».
-  Le serveur ignorant `l=` (et `w` n'acceptant que 0/90/365), **lieu et période sont filtrées côté
-  client** ; quand un filtre est actif, l'appli balaie automatiquement jusqu'à 5 pages pour afficher
-  des résultats significatifs. Le **nom de l'artiste est cliquable dans l'en-tête du lecteur** :
-  cela ouvre l'onglet Explorer avec la liste de ses albums.
-  Lieu et période sont filtrés côté client (les paramètres serveur ne sont pas fiables) sur `location_text`
-  et la date de sortie de chaque item. Un clic sur un résultat le charge dans le lecteur (hors ligne
-  s'il a déjà été téléchargé).
+  genre / tri (nouveautés, best-sellers) / tag(s) / **lieu** / **période** et « Charger plus ».
+  Le discover utilise l'API de la page bandcamp.com/discover (`discover_web`, pagination par curseur), avec
+  l'ancienne API (`discover/2/get`) en repli si elle échoue. Genre et tags sont envoyés ensemble comme tags
+  (plusieurs tags séparés par des virgules, ex. `dark ambient, drone`).
+  **Lieu** : en tapant une ville dans le champ « Lieu… », des suggestions apparaissent (recherche de lieux de
+  Bandcamp) ; en choisir une filtre **côté serveur** par son identifiant GeoNames. Entrée sans choix de suggestion
+  filtre sur le texte, côté client (champ `location` de chaque résultat). Sans `discover_web`, le filtre par
+  suggestion n'est pas disponible (l'ancienne API ne sait pas filtrer par lieu) : une erreur s'affiche.
+  **Période** : filtrée côté client sur la date de sortie de chaque résultat ; quand un filtre côté client est
+  actif, l'appli balaie automatiquement jusqu'à 5 pages pour afficher des résultats significatifs.
+  Le **nom de l'artiste est cliquable dans l'en-tête du lecteur** : cela ouvre l'onglet Explorer avec la liste
+  de ses albums. Un clic sur un résultat le charge dans le lecteur (hors ligne s'il a déjà été téléchargé).
 - **Collection** et **Souhaits** : visibles une fois connecté (bouton avatar en haut à gauche, ou « Se connecter » dans l'onglet).
   - Les listes sont gardées sur disque (`~/.cache/bandoxyde/library/`, droits 0600) : affichage instantané au lancement,
     puis seules les nouveautés sont récupérées (pages de 100, repli automatique à 20 si Bandcamp refuse).
@@ -269,8 +273,10 @@ Test MPRIS : `playerctl -p io.github.bandoxyde status` · `playerctl -p io.githu
     bandoxyde search <texte> [a|t|b]     # recherche globale Bandcamp (a=albums, t=morceaux, b=artistes)
     bandoxyde location <url>             # lieu lu sur la page de l'artiste + extraits du balisage (diagnostic du filtre « Lieu »)
     bandoxyde artist <url-artiste> [nom] # albums et morceaux d'un artiste (grille de sa page Bandcamp)
-    bandoxyde discover [genre] [--sort new|rec|top] [--tag x] [--loc texte] [--days N] [--page N]
-                                        # discover Bandcamp, filtres lieu/période côté client
+    bandoxyde discover [genre] [--sort new|top] [--tag x] [--loc texte] [--days N] [--page N]
+                                        # discover Bandcamp (discover_web, repli sur l'ancienne API) ; --loc et --days filtrent côté client
+    bandoxyde discover <genre> --raw     # réponse JSON brute de discover_web (vérifier le format de l'API)
+    bandoxyde discover <genre> --legacy  # force l'ancienne API discover/2/get
 
 Le cookie est stocké dans le trousseau du système (Secret Service : GNOME Keyring, KWallet, KeePassXC…).
 Sans trousseau actif, repli sur `~/.config/bandoxyde/identity` (droits 0600). Il n'est jamais affiché ni journalisé.
@@ -321,7 +327,8 @@ Pendant la lecture, `pw-top` (PipeWire) montre la fréquence réellement utilis�
 - `src/offline.rs` : téléchargement mp3 hors ligne (`~/.local/share/bandoxyde/music` par défaut, surchargeable) + index
   + relecture depuis le disque quand une URL a déjà été téléchargée
 - `src/discover.rs` : recherche globale (`bcsearch_public_api/1/autocomplete_elastic`) + discover
-  (`discover/2/get`) de Bandcamp, sans cookie ; filtres lieu/période côté client
+  (`discover/1/discover_web`, repli sur `discover/2/get`) + recherche de lieux (`location/1/geoname_search`)
+  de Bandcamp, sans cookie ; période filtrée côté client, lieu côté serveur (suggestion) ou côté client (texte)
 - `src/infocache.rs` : cache disque des infos d'album (`~/.cache/bandoxyde/albums/`, fraîcheur 7 jours)
 - `src/player.rs`  : lecteur + file d'attente (rodio/symphonia), indépendant de l'interface — enchaînement gapless via `Sink::append` + sondage `Player::poll`
 - `src/sequence.rs` : ordre de lecture pur (suivant/précédent, aléatoire en sac, répétition, candidates à essayer en cas d'erreur, ajout de pistes en fin de file : `extend`)
