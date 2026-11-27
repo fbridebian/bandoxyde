@@ -4,7 +4,21 @@
 use std::fs;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
+
+/// Verrou global des fichiers JSON de l'appli (playlists locales, index des téléchargements).
+/// Ces fichiers sont modifiés par cycles « lire → modifier → réécrire » : l'écriture atomique évite
+/// la corruption, mais pas la perte d'une mise à jour quand deux threads font le cycle en même temps.
+/// À tenir pendant tout le cycle, jamais pendant une requête réseau, et sans l'imbriquer (non réentrant).
+/// Ne protège qu'à l'intérieur d'un processus (pas le CLI et l'interface lancés en même temps).
+static STORE_LOCK: Mutex<()> = Mutex::new(());
+
+pub(crate) fn store_lock() -> MutexGuard<'static, ()> {
+    // Un thread qui a paniqué ne doit pas bloquer à jamais les écritures suivantes : le fichier,
+    // lui, est toujours cohérent (écriture atomique).
+    STORE_LOCK.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 /// `$VAR` s'il est défini et non vide, sinon `$HOME/<home_fallback>` (convention XDG).
 fn xdg_base(var: &str, home_fallback: &str) -> Option<PathBuf> {
@@ -38,6 +52,30 @@ pub(crate) fn stable_hash(s: &str) -> u64 {
 /// Secondes écoulées depuis l'epoch Unix (0 si l'horloge est avant 1970).
 pub(crate) fn now_secs() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+/// Cadence du ménage des caches disque : `evict_oldest` liste et `stat` tout le dossier (jusqu'à
+/// quelques milliers de fichiers), trop coûteux pour chaque écriture. Le plafond peut donc être
+/// dépassé d'au plus `EVICT_EVERY - 1` fichiers entre deux ménages.
+pub(crate) const EVICT_EVERY: u64 = 50;
+
+/// Compteur d'écritures d'un cache : `tick()` est vrai une fois toutes les `every` écritures,
+/// la première comprise (un dossier déjà trop plein au lancement est donc nettoyé dès la 1re écriture).
+pub(crate) struct EvictCounter {
+    n: std::sync::atomic::AtomicU64,
+    every: u64,
+}
+
+impl EvictCounter {
+    pub(crate) const fn new(every: u64) -> Self {
+        Self { n: std::sync::atomic::AtomicU64::new(0), every }
+    }
+
+    /// À appeler après chaque écriture ; vrai quand il faut lancer le ménage.
+    pub(crate) fn tick(&self) -> bool {
+        // `checked_rem` plutôt que `% == 0` / `is_multiple_of` (stable seulement depuis Rust 1.90, le projet vise 1.88).
+        self.n.fetch_add(1, std::sync::atomic::Ordering::Relaxed).checked_rem(self.every) == Some(0)
+    }
 }
 
 /// Supprime les entrées les plus anciennes (mtime) pour revenir sous `max_files`.
@@ -110,6 +148,16 @@ mod tests {
         // pas de fichier tmp qui traîne
         assert_eq!(fs::read_dir(p.parent().unwrap()).unwrap().count(), 1);
         let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn compteur_de_menage() {
+        let c = EvictCounter::new(50);
+        assert_eq!((0..120).filter(|_| c.tick()).count(), 3); // écritures 0, 50 et 100 sur 120
+        let c = EvictCounter::new(50);
+        assert!(c.tick(), "la première écriture déclenche un ménage");
+        assert!((1..50).all(|_| !c.tick()));
+        assert!(c.tick());
     }
 
     #[test]

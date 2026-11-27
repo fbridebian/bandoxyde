@@ -109,7 +109,7 @@ fn download_to_default(url: String, state: &State, ev_tx: &async_channel::Sender
                 return Ok(format!("Déjà téléchargé dans {}", root.display()));
             }
             let album = bandcamp::fetch_album_auth(&url, identity.as_deref())?;
-            let dir = offline::download_album(&album, &root, identity.as_deref())?;
+            let dir = offline::download_album(&album, &root)?;
             Ok(format!("« {} » téléchargé : {} ({} piste(s) mp3)", album.info.title, dir.display(), album.tracks.len()))
         })();
         let _ = ev_tx.send_blocking(Event::Toast(r.map_err(|e| format!("{e:#}"))));

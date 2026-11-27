@@ -449,14 +449,6 @@ impl Player {
         r
     }
 
-    /// Piste suivante (bouton « suivant ») : suit l'ordre aléatoire si activé ; boucle en fin de
-    /// file si repeat = All.
-    pub fn next_track(&mut self) -> Result<bool> {
-        let Some(i) = self.seq.peek() else { return Ok(false) };
-        self.play_index(i)?;
-        Ok(true)
-    }
-
     /// Enchaînement automatique en fin de piste, en sautant les flux illisibles :
     /// repeat One rejoue le morceau en cours, sinon on avance (avec bouclage si repeat = All).
     pub fn next_auto_skipping_errors(&mut self) -> Result<bool> {
@@ -518,11 +510,6 @@ impl Player {
             s.set_volume(self.volume);
         }
         self.volume
-    }
-
-    /// Vrai quand la piste en cours est terminée.
-    pub fn finished(&self) -> bool {
-        self.sink.as_ref().is_some_and(|s| s.empty())
     }
 
     /// Sondage périodique (~250 ms) de la boucle d'interface :

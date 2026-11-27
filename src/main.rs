@@ -49,7 +49,7 @@ fn download_cmd(url: &str, dest: Option<&str>) -> Result<()> {
         None => config::download_dir(),
     };
     println!("Téléchargement de « {} » ({} piste(s)) dans {} …", album.info.title, album.tracks.len(), root.display());
-    let dir = offline::download_album(&album, &root, identity.as_deref())?;
+    let dir = offline::download_album(&album, &root)?;
     println!("OK : {} ({} piste(s) mp3)", dir.display(), album.tracks.len());
     println!("La prochaine lecture de cette URL se fera hors ligne depuis ce dossier.");
     Ok(())

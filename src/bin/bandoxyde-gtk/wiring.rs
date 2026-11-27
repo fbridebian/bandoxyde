@@ -57,14 +57,21 @@ pub(crate) fn wire_lists(ui: &Ui, act: &Actions) {
         *lv.play_artist.borrow_mut() = Some(load_artist.clone());
         // Champ « Lieu » : les lieux manquants sont lus en arrière-plan (voir `sync_locations`).
         // Ce gestionnaire est connecté après celui de `build_list_page`, qui a déjà mis la requête à jour.
+        // Même anti-rebond que le refiltrage : la lecture ne démarre qu'à la fin de la frappe.
         lv.loc.connect_changed({
-            let (col, wish, ev_tx) = (col_view.clone(), wish_view.clone(), ev_tx.clone());
-            move |_| sync_locations(&col, &wish, &ev_tx)
+            let (col, wish, ev_tx, debounce) = (col_view.clone(), wish_view.clone(), ev_tx.clone(), Debounce::default());
+            move |_| {
+                let (col, wish, ev_tx) = (col.clone(), wish.clone(), ev_tx.clone());
+                debounce.call(FILTER_DEBOUNCE, move || sync_locations(&col, &wish, &ev_tx));
+            }
         });
         // Champ « Tag » : les tags manquants sont lus en arrière-plan (voir `sync_tags`).
         lv.tag.connect_changed({
-            let (col, wish, ev_tx) = (col_view.clone(), wish_view.clone(), ev_tx.clone());
-            move |_| sync_tags(&col, &wish, &ev_tx)
+            let (col, wish, ev_tx, debounce) = (col_view.clone(), wish_view.clone(), ev_tx.clone(), Debounce::default());
+            move |_| {
+                let (col, wish, ev_tx) = (col.clone(), wish.clone(), ev_tx.clone());
+                debounce.call(FILTER_DEBOUNCE, move || sync_tags(&col, &wish, &ev_tx));
+            }
         });
         lv.refresh_btn.connect_clicked({
             let r = request.clone();
@@ -612,7 +619,7 @@ pub(crate) fn wire_downloads(ui: &Ui) {
                 thread::spawn(move || {
                     let r = (|| -> anyhow::Result<String> {
                         let album = bandcamp::fetch_album_auth(&url, identity.as_deref())?;
-                        let dir = offline::download_album(&album, &dest, identity.as_deref())?;
+                        let dir = offline::download_album(&album, &dest)?;
                         Ok(format!("« {} » téléchargé : {} ({} piste(s) mp3)", album.info.title, dir.display(), album.tracks.len()))
                     })();
                     let _ = ev_tx2.send_blocking(Event::Toast(r.map_err(|e| format!("{e:#}"))));

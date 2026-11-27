@@ -120,6 +120,7 @@ fn clean_name(name: &str) -> Result<String> {
 
 fn create_in(base: &Path, name: &str) -> Result<()> {
     let name = clean_name(name)?;
+    let _guard = crate::fsutil::store_lock();
     let mut db = load_in(base)?;
     if db.playlists.iter().any(|p| p.name == name) {
         bail!("la playlist « {name} » existe déjà");
@@ -135,6 +136,7 @@ pub fn create(name: &str) -> Result<()> {
 
 fn add_entry_in(base: &Path, name: &str, entry: LocalEntry, create_if_missing: bool) -> Result<bool> {
     let name = clean_name(name)?;
+    let _guard = crate::fsutil::store_lock();
     let mut db = load_in(base)?;
     if !db.playlists.iter().any(|p| p.name == name) {
         if !create_if_missing {
@@ -161,6 +163,7 @@ pub fn add_entry(name: &str, entry: LocalEntry, create_if_missing: bool) -> Resu
 
 fn remove_entry_in(base: &Path, name: &str, selector: &str) -> Result<bool> {
     let name = clean_name(name)?;
+    let _guard = crate::fsutil::store_lock();
     let mut db = load_in(base)?;
     let Some(pl) = db.playlists.iter_mut().find(|p| p.name == name) else {
         bail!("playlist « {name} » introuvable");
@@ -200,6 +203,7 @@ fn resolve_entry_index(entries: &[LocalEntry], selector: &str) -> Option<usize> 
 }
 
 fn move_entry_in(base: &Path, name: &str, selector: &str, dir: MoveDir) -> Result<Option<usize>> {
+    let _guard = crate::fsutil::store_lock();
     let mut db = load_in(base)?;
     let Some(pl) = db.playlists.iter_mut().find(|p| p.name == name.trim()) else {
         return Ok(None);
@@ -225,6 +229,7 @@ pub fn move_entry(name: &str, selector: &str, dir: MoveDir) -> Result<Option<usi
 
 fn move_playlist_in(base: &Path, name: &str, dir: MoveDir) -> Result<Option<usize>> {
     let name = clean_name(name)?;
+    let _guard = crate::fsutil::store_lock();
     let mut db = load_in(base)?;
     let Some(i) = db.playlists.iter().position(|p| p.name == name) else {
         return Ok(None);
@@ -246,6 +251,7 @@ pub fn move_playlist(name: &str, dir: MoveDir) -> Result<Option<usize>> {
 
 fn remove_playlist_in(base: &Path, name: &str) -> Result<bool> {
     let name = clean_name(name)?;
+    let _guard = crate::fsutil::store_lock();
     let mut db = load_in(base)?;
     let before = db.playlists.len();
     db.playlists.retain(|p| p.name != name);
@@ -267,6 +273,7 @@ fn rename_in(base: &Path, old: &str, new: &str) -> Result<()> {
     if old == new {
         return Ok(());
     }
+    let _guard = crate::fsutil::store_lock();
     let mut db = load_in(base)?;
     if !db.playlists.iter().any(|p| p.name == old) {
         bail!("playlist « {old} » introuvable");
@@ -439,6 +446,24 @@ mod tests {
             album_url: None,
             added_at: 0,
         }
+    }
+
+    /// Plusieurs threads ajoutent en même temps : aucune entrée ne doit se perdre (cycle lire/modifier/écrire verrouillé).
+    #[test]
+    fn concurrent_adds_lose_nothing() {
+        let base = std::env::temp_dir().join(format!("bandoxyde-test-local-concurrent-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        create_in(&base, "p").unwrap();
+        std::thread::scope(|s| {
+            for i in 0..16 {
+                let base = &base;
+                s.spawn(move || {
+                    add_entry_in(base, "p", entry(&format!("https://a.bandcamp.com/album/x{i}")), true).unwrap();
+                });
+            }
+        });
+        assert_eq!(load_in(&base).unwrap().playlists[0].entries.len(), 16);
+        let _ = fs::remove_dir_all(&base);
     }
 
     #[test]

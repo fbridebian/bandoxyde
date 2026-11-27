@@ -354,12 +354,12 @@ fn on_account(ui: &Ui, act: &Actions, ev: Event) {
             *state.identity.borrow_mut() = None;
             *state.fan.borrow_mut() = None;
             // Les lieux des artistes révèlent la collection : lecteur de fond arrêté, table vidée.
-            col_view.locs.stop.store(true, std::sync::atomic::Ordering::Relaxed);
+            col_view.locs.loc_read.stop.store(true, std::sync::atomic::Ordering::Relaxed);
             col_view.locs.map.borrow_mut().clear();
-            col_view.locs.failed.borrow_mut().clear();
-            col_view.locs.tags_stop.store(true, std::sync::atomic::Ordering::Relaxed);
+            col_view.locs.loc_read.failed.borrow_mut().clear();
+            col_view.locs.tag_read.stop.store(true, std::sync::atomic::Ordering::Relaxed);
             col_view.locs.tags.borrow_mut().clear();
-            col_view.locs.tags_failed.borrow_mut().clear();
+            col_view.locs.tag_read.failed.borrow_mut().clear();
             for lv in [&col_view, &wish_view] {
                 lv.store.remove_all();
                 lv.syncing.set(false);
@@ -409,7 +409,7 @@ fn on_lists(ui: &Ui, ev: Event) {
                     locs.map.borrow_mut().insert(origin, (raw, folded));
                 }
                 Err(_) => {
-                    locs.failed.borrow_mut().insert(origin);
+                    locs.loc_read.failed.borrow_mut().insert(origin);
                 }
             }
             for lv in [col_view, wish_view] {
@@ -426,7 +426,7 @@ fn on_lists(ui: &Ui, ev: Event) {
                     locs.tags.borrow_mut().insert(url, fold_tags(&t));
                 }
                 Err(_) => {
-                    locs.tags_failed.borrow_mut().insert(url);
+                    locs.tag_read.failed.borrow_mut().insert(url);
                 }
             }
             for lv in [col_view, wish_view] {
@@ -437,12 +437,12 @@ fn on_lists(ui: &Ui, ev: Event) {
             }
         }
         Event::TagsDone { aborted, last_error } => {
-            col_view.locs.tags_busy.set(false);
+            col_view.locs.tag_read.busy.set(false);
             if aborted {
                 let cause = last_error.map(|e| format!(" Dernière erreur : {e}.")).unwrap_or_default();
                 let retry = "Modifie le champ « Tag » pour réessayer.";
                 toasts.add_toast(toast(&format!("Lecture des tags interrompue (erreurs réseau).{cause} {retry}")));
-                col_view.locs.tags_failed.borrow_mut().clear();
+                col_view.locs.tag_read.failed.borrow_mut().clear();
             } else {
                 sync_tags(col_view, wish_view, ev_tx);
             }
@@ -450,10 +450,10 @@ fn on_lists(ui: &Ui, ev: Event) {
             update_status(wish_view);
         }
         Event::LocationsDone { aborted } => {
-            col_view.locs.busy.set(false);
+            col_view.locs.loc_read.busy.set(false);
             if aborted {
                 toasts.add_toast(toast("Lecture des lieux interrompue (erreurs réseau). Modifie le champ « Lieu » pour réessayer."));
-                col_view.locs.failed.borrow_mut().clear(); // le prochain essai repart de zéro
+                col_view.locs.loc_read.failed.borrow_mut().clear(); // le prochain essai repart de zéro
             } else {
                 // Un champ « Lieu » modifié pendant la lecture peut avoir laissé des artistes en attente.
                 sync_locations(col_view, wish_view, ev_tx);
@@ -467,7 +467,7 @@ fn on_lists(ui: &Ui, ev: Event) {
                 return;
             }
             let lv = if kind == ListKind::Collection { &col_view } else { &wish_view };
-            let wrap = |items: Vec<Item>| items.into_iter().map(glib::BoxedAnyObject::new).collect::<Vec<_>>();
+            let wrap = |items: Vec<Item>| items.into_iter().map(|it| glib::BoxedAnyObject::new(ListEntry::new(it))).collect::<Vec<_>>();
             match msg {
                 Msg::Replace(items) => lv.store.splice(0, lv.store.n_items(), &wrap(items)),
                 Msg::Insert { at, items } => {
@@ -550,7 +550,7 @@ fn on_misc(ui: &Ui, act: &Actions, ev: Event) {
                         let hit = store
                             .item(i)
                             .and_downcast::<glib::BoxedAnyObject>()
-                            .is_some_and(|o| o.borrow::<Item>().url.as_deref() == Some(url.as_str()));
+                            .is_some_and(|o| o.borrow::<ListEntry>().url.as_deref() == Some(url.as_str()));
                         if hit {
                             store.remove(i);
                         } else {

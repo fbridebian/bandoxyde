@@ -8,41 +8,70 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::io::Read;
 use std::path::PathBuf;
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 pub(crate) const USER_AGENT: &str = "Mozilla/5.0 (X11; Linux x86_64; rv:128.0) Gecko/20100101 Firefox/128.0";
 
 static AGENT: OnceLock<ureq::Agent> = OnceLock::new();
 
-/// Interval minimal entre deux requêtes vers bandcamp.com (évite les 429 de rate-limiting).
+/// Intervalle minimal entre deux requêtes vers bandcamp.com (évite les 429 de rate-limiting).
 const MIN_REQ_INTERVAL: Duration = Duration::from_millis(300);
-static LAST_REQ: OnceLock<Mutex<Option<Instant>>> = OnceLock::new();
-/// Après un 429/503, toutes les requêtes bandcamp.com sont suspendues jusqu'à cet instant :
-/// Bandcamp limite aussi le volume (≈100 pages HTML avant 429), cette pause laisse le
-/// compteur se remplir au lieu d'enchaîner les échecs.
-static COOLDOWN_UNTIL: OnceLock<Mutex<Option<Instant>>> = OnceLock::new();
 
-/// Attend si la dernière requête est trop récente, ou si un 429 récent impose une pause
-/// (sérialise les appels bandcamp.com).
+/// Cadence des requêtes vers bandcamp.com, partagée par tous les threads.
+#[derive(Default)]
+struct Pacing {
+    /// Premier instant où la prochaine requête peut partir (créneau suivant le dernier réservé).
+    next_free: Option<Instant>,
+    /// Après un 429/503, toutes les requêtes sont suspendues jusqu'à cet instant :
+    /// Bandcamp limite aussi le volume (≈100 pages HTML avant 429), cette pause laisse le
+    /// compteur se remplir au lieu d'enchaîner les échecs.
+    cooldown_until: Option<Instant>,
+}
+
+impl Pacing {
+    /// `None` : la requête peut partir maintenant (son créneau est réservé) ; `Some(d)` : il faut attendre `d`,
+    /// puis redemander (une pause 429 a pu être déclarée entre-temps).
+    fn reserve(&mut self, now: Instant) -> Option<Duration> {
+        let ready = [self.next_free, self.cooldown_until].into_iter().flatten().max();
+        match ready.filter(|t| *t > now) {
+            Some(t) => Some(t - now),
+            None => {
+                self.next_free = Some(now + MIN_REQ_INTERVAL);
+                None
+            }
+        }
+    }
+
+    /// Déclare une pause de `wait` (jamais raccourcie si une pause plus longue est déjà en cours).
+    /// Renvoie vrai si une pause était déjà en cours (elle a donc déjà été annoncée).
+    fn start_cooldown(&mut self, now: Instant, wait: Duration) -> bool {
+        let already = self.cooldown_until.is_some_and(|u| u > now);
+        let until = now + wait;
+        self.cooldown_until = Some(self.cooldown_until.map_or(until, |u| u.max(until)));
+        already
+    }
+}
+
+static PACING: Mutex<Pacing> = Mutex::new(Pacing { next_free: None, cooldown_until: None });
+
+fn pacing() -> MutexGuard<'static, Pacing> {
+    // Un thread qui a paniqué ne doit pas désactiver la limitation de cadence.
+    PACING.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Attend si la dernière requête est trop récente, ou si un 429 récent impose une pause.
+/// Le verrou n'est tenu que le temps de calculer l'attente : les threads dorment sans le bloquer,
+/// de sorte qu'un thread qui reçoit un 429 peut déclarer sa pause immédiatement.
 fn throttle() {
-    let m = LAST_REQ.get_or_init(|| Mutex::new(None));
-    let cd = COOLDOWN_UNTIL.get_or_init(|| Mutex::new(None));
-    if let (Ok(mut g), Ok(mut c)) = (m.lock(), cd.lock()) {
-        if let Some(until) = *c {
-            let wait = until.saturating_duration_since(Instant::now());
-            if !wait.is_zero() {
-                std::thread::sleep(wait);
-            }
-            *c = None;
+    loop {
+        // Instruction séparée : le verrou est relâché à la fin de la ligne, avant le `sleep`
+        // (dans un `while let`, il resterait tenu pendant tout le corps de la boucle).
+        let wait = pacing().reserve(Instant::now());
+        match wait {
+            Some(w) => std::thread::sleep(w),
+            None => return,
         }
-        if let Some(t) = *g {
-            let wait = MIN_REQ_INTERVAL.saturating_sub(t.elapsed());
-            if !wait.is_zero() {
-                std::thread::sleep(wait);
-            }
-        }
-        *g = Some(Instant::now());
     }
 }
 
@@ -99,10 +128,7 @@ pub(crate) fn call_with_retry(
                 // Une pause déjà en cours (autre thread) a déjà été annoncée : un seul message par pause.
                 let mut already_announced = false;
                 if throttle_first {
-                    if let Ok(mut c) = COOLDOWN_UNTIL.get_or_init(|| Mutex::new(None)).lock() {
-                        already_announced = c.is_some_and(|u| u > Instant::now());
-                        *c = Some(Instant::now() + wait);
-                    }
+                    already_announced = pacing().start_cooldown(Instant::now(), wait);
                 }
                 if code == 429 && !already_announced {
                     notify_rate_limit(wait);
@@ -215,11 +241,30 @@ struct TrackInfo {
 }
 
 /// Vrai si l'URL pointe vers bandcamp.com ou un de ses sous-domaines.
-/// Garde-fou : le cookie de session ne doit jamais partir ailleurs.
+/// Garde-fou : le cookie de session ne doit jamais partir ailleurs. Le contrôle est strict (en cas de doute : faux) :
+/// l'autorité doit être `hôte` ou `hôte:port` avec des caractères sûrs, donc ni `utilisateur:mdp@hôte` (où
+/// `https://x.bandcamp.com:a@evil.com/` désignerait en réalité evil.com), ni antislash (traité comme `/` par la crate `url`).
 pub fn is_bandcamp_host(url: &str) -> bool {
     let rest = url.strip_prefix("https://").or_else(|| url.strip_prefix("http://")).unwrap_or("");
-    let host = rest.split(['/', ':', '?', '#']).next().unwrap_or("").to_ascii_lowercase();
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let (host, port) = match authority.split_once(':') {
+        Some((h, p)) => (h, Some(p)),
+        None => (authority, None),
+    };
+    if port.is_some_and(|p| p.is_empty() || !p.bytes().all(|b| b.is_ascii_digit())) {
+        return false;
+    }
+    if !host.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'.') {
+        return false;
+    }
+    let host = host.to_ascii_lowercase();
     host == "bandcamp.com" || host.ends_with(".bandcamp.com")
+}
+
+/// Vrai si le cookie de session peut être envoyé à cette URL : bandcamp.com (ou un sous-domaine) **en https**.
+/// Jamais en clair : le cookie donne accès au compte.
+pub(crate) fn is_cookie_target(url: &str) -> bool {
+    url.starts_with("https://") && is_bandcamp_host(url)
 }
 
 /// Télécharge une page et renvoie ses pistes jouables (sans identification).
@@ -273,7 +318,7 @@ pub fn fetch_page(url: &str, identity: Option<&str>) -> Result<String> {
             || {
                 let mut r = agent.get(&current).set("User-Agent", USER_AGENT);
                 if let Some(id) = identity {
-                    if is_bandcamp_host(&current) {
+                    if is_cookie_target(&current) {
                         r = r.set("Cookie", &format!("identity={id}"));
                     }
                 }
@@ -313,15 +358,32 @@ pub fn post_json(url: &str, body: &str) -> Result<String> {
     Ok(resp.into_string()?)
 }
 
-/// Télécharge un flux audio en mémoire (mp3 128k : quelques Mo).
+/// Taille maximale acceptée pour un flux ou une pochette téléchargés en mémoire (garde-fou : un serveur défaillant
+/// ne doit pas pouvoir remplir la RAM). Large : ≈ 4 h de mp3 en 128 kb/s.
+const MAX_DOWNLOAD_BYTES: u64 = 256 << 20;
+
+/// Lit `r` en entier en refusant plus de `max` octets.
+fn read_capped(r: impl Read, max: u64, capacity_hint: usize) -> Result<Vec<u8>> {
+    let mut buf = Vec::with_capacity(capacity_hint);
+    // `max + 1` : lire un octet de plus suffit à savoir que la limite est dépassée.
+    r.take(max.saturating_add(1)).read_to_end(&mut buf)?;
+    if buf.len() as u64 > max {
+        bail!("fichier distant trop volumineux (plus de {} Mo) : téléchargement abandonné", max >> 20);
+    }
+    Ok(buf)
+}
+
+/// Télécharge un flux audio en mémoire (mp3 128k : quelques Mo), dans la limite de `MAX_DOWNLOAD_BYTES`.
 pub fn download(url: &str) -> Result<Vec<u8>> {
     let resp = call_with_retry(|| agent_stream().get(url).set("User-Agent", USER_AGENT).call(), false)
         .with_context(|| "téléchargement du flux échoué")?;
     // Taille annoncée (bornée à 64 Mo pour la réservation) : évite les réallocations successives du tampon.
-    let hint = resp.header("Content-Length").and_then(|v| v.trim().parse::<usize>().ok()).unwrap_or(0).min(64 << 20);
-    let mut buf = Vec::with_capacity(hint);
-    resp.into_reader().read_to_end(&mut buf)?;
-    Ok(buf)
+    let declared = resp.header("Content-Length").and_then(|v| v.trim().parse::<u64>().ok());
+    if declared.is_some_and(|n| n > MAX_DOWNLOAD_BYTES) {
+        bail!("fichier distant trop volumineux (plus de {} Mo) : téléchargement abandonné", MAX_DOWNLOAD_BYTES >> 20);
+    }
+    let hint = declared.unwrap_or(0).min(64 << 20) as usize;
+    read_capped(resp.into_reader(), MAX_DOWNLOAD_BYTES, hint)
 }
 
 /// Extrait la valeur d'un attribut HTML (entre guillemets doubles) et décode
@@ -566,10 +628,6 @@ pub fn describe_keys(html: &str) -> String {
     )
 }
 
-pub fn parse_tracks(html: &str) -> Result<Vec<Track>> {
-    parse_album(html, "").map(|a| a.tracks)
-}
-
 /// Infos d'album seules (sans exiger de piste écoutable) — utile en lecture de playlist,
 /// où l'album d'une piste peut n'être pas écoutable en streaming.
 pub fn parse_album_info(html: &str, page_url: &str) -> Result<AlbumInfo> {
@@ -686,6 +744,39 @@ mod tests {
     use super::*;
 
     #[test]
+    fn pacing_spaces_requests() {
+        let t0 = Instant::now();
+        let mut p = Pacing::default();
+        assert_eq!(p.reserve(t0), None); // première requête : tout de suite
+        assert_eq!(p.reserve(t0), Some(MIN_REQ_INTERVAL)); // la suivante attend un intervalle
+        assert_eq!(p.reserve(t0 + MIN_REQ_INTERVAL), None); // une fois l'intervalle écoulé, elle part
+    }
+
+    #[test]
+    fn pacing_cooldown_blocks_and_never_shrinks() {
+        let t0 = Instant::now();
+        let mut p = Pacing::default();
+        assert!(!p.start_cooldown(t0, Duration::from_secs(60))); // première pause : à annoncer
+        assert_eq!(p.reserve(t0 + Duration::from_secs(1)), Some(Duration::from_secs(59)));
+        // Une pause plus courte, déclarée pendant la première, ne la raccourcit pas et n'est pas ré-annoncée.
+        assert!(p.start_cooldown(t0 + Duration::from_secs(1), Duration::from_secs(10)));
+        assert_eq!(p.reserve(t0 + Duration::from_secs(2)), Some(Duration::from_secs(58)));
+        assert_eq!(p.reserve(t0 + Duration::from_secs(60)), None); // pause terminée
+    }
+
+    #[test]
+    fn read_capped_enforces_the_limit() {
+        let data = vec![7u8; 100];
+        assert_eq!(read_capped(std::io::Cursor::new(&data), 100, 0).unwrap().len(), 100); // pile à la limite : accepté
+        assert!(read_capped(std::io::Cursor::new(&data), 99, 0).is_err()); // un octet de trop : refusé
+        assert!(read_capped(std::io::Cursor::new(Vec::<u8>::new()), 10, 0).unwrap().is_empty());
+    }
+
+    fn parse_tracks(html: &str) -> Result<Vec<Track>> {
+        parse_album(html, "").map(|a| a.tracks)
+    }
+
+    #[test]
     fn entites_decodees_en_une_passe() {
         assert_eq!(decode_entities("sans entite"), "sans entite");
         assert_eq!(decode_entities("&quot;a&quot; &lt;b&gt; &#39;c&#39; &amp; d"), "\"a\" <b> 'c' & d");
@@ -719,6 +810,25 @@ mod tests {
         assert!(!is_bandcamp_host("https://x.bandcamp.com.evil.com/a"));
         assert!(!is_bandcamp_host("https://bandcamp.com@evil.com/a"));
         assert!(!is_bandcamp_host("ftp://x.bandcamp.com/a"));
+        // Autorité piégée : l'hôte réel serait evil.com (partie « utilisateur » ou antislash).
+        assert!(!is_bandcamp_host("https://x.bandcamp.com:a@evil.com/"));
+        assert!(!is_bandcamp_host("https://evil.com:443@x.bandcamp.com/"));
+        assert!(!is_bandcamp_host("https://x.bandcamp.com\\@evil.com/"));
+        assert!(!is_bandcamp_host("https://x.bandcamp.com:/a"));
+        assert!(!is_bandcamp_host("https://x.bandcamp.com:44x/a"));
+        assert!(!is_bandcamp_host("https://x bandcamp.com/a"));
+        // Cas légitimes.
+        assert!(is_bandcamp_host("https://x.bandcamp.com:443/a?b=c@d"));
+        assert!(is_bandcamp_host("https://X.Bandcamp.com#frag"));
+        assert!(is_bandcamp_host("https://bandcamp.com"));
+    }
+
+    #[test]
+    fn cookie_only_over_https() {
+        assert!(is_cookie_target("https://x.bandcamp.com/album/a"));
+        assert!(!is_cookie_target("http://x.bandcamp.com/album/a")); // en clair : jamais
+        assert!(!is_cookie_target("https://x.bandcamp.com:a@evil.com/"));
+        assert!(!is_cookie_target("https://evil.com/"));
     }
 
     #[test]

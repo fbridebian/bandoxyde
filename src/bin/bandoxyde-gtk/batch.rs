@@ -69,10 +69,7 @@ pub(crate) fn start_batch_download_in(urls: Vec<String>, root: std::path::PathBu
 /// Télécharge les éléments actuellement affichés dans `lv` (toute la liste si aucun filtre), après confirmation
 /// puis choix du dossier de destination (comme le bouton de téléchargement de l'écran de lecture).
 pub(crate) fn download_displayed(ui: &Ui, lv: &ListView) {
-    let urls: Vec<String> = (0..lv.filtered.n_items())
-        .filter_map(|i| lv.filtered.item(i).and_downcast::<glib::BoxedAnyObject>())
-        .filter_map(|o| o.borrow::<Item>().url.clone())
-        .collect();
+    let urls: Vec<String> = list_entries(&lv.filtered).filter_map(|o| o.borrow::<ListEntry>().url.clone()).collect();
     if urls.is_empty() {
         let _ = ui.ev_tx.try_send(Event::Info("Aucun album à télécharger.".into()));
         return;
@@ -145,7 +142,7 @@ fn run_batch(
             let album = bandcamp::fetch_album_auth(url, identity.as_deref())?;
             let label = format!("{} – {}", album.info.artist, album.info.title);
             let _ = ev_tx.send_blocking(Event::BatchProgress { index: i + 1, total, label });
-            offline::download_album(&album, &root, identity.as_deref())?;
+            offline::download_album(&album, &root)?;
             Ok(())
         })();
         match result {

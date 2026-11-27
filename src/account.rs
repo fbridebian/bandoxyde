@@ -85,7 +85,7 @@ struct RawItem {
 
 /// Le cookie ne part que vers bandcamp.com (ou un sous-domaine) en https.
 fn cookie_target_ok(url: &str) -> bool {
-    url.starts_with("https://") && crate::bandcamp::is_bandcamp_host(url)
+    crate::bandcamp::is_cookie_target(url)
 }
 
 /// 307/308 conservent la méthode et le corps ; un GET reste un GET ; toute autre redirection est refusée.

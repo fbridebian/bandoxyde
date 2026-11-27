@@ -21,6 +21,59 @@ pub(crate) struct Group {
     items: Vec<Item>,
 }
 
+/// Élément du store de Collection / Souhaits : l'élément et ce que les filtres en dérivent (son texte de recherche,
+/// `library::search_text`, et la clé de son artiste), calculés une seule fois à l'insertion — le filtre, appelé pour
+/// chaque élément à chaque saisie, ne fait alors plus qu'une recherche de sous-chaînes, sans allocation.
+/// Se déréférence en `Item`.
+pub(crate) struct ListEntry {
+    pub(crate) item: Item,
+    hay: String,
+    /// Clé de l'artiste (`locations::artist_key`) ; `None` si l'élément n'a pas d'adresse exploitable.
+    pub(crate) artist_key: Option<String>,
+}
+
+impl ListEntry {
+    pub(crate) fn new(item: Item) -> Self {
+        let hay = library::search_text(&item);
+        let artist_key = item.url.as_deref().and_then(locations::artist_key);
+        Self { item, hay, artist_key }
+    }
+}
+
+impl std::ops::Deref for ListEntry {
+    type Target = Item;
+    fn deref(&self) -> &Item {
+        &self.item
+    }
+}
+
+/// Délai sans frappe avant d'appliquer un filtre texte (Lieu, Tag) : chaque application refiltre toute la liste.
+pub(crate) const FILTER_DEBOUNCE: Duration = Duration::from_millis(250);
+
+/// Anti-rebond : `call` n'exécute `f` qu'après `delay` sans nouvel appel (un appel plus récent annule le précédent).
+/// Même principe que les autres anti-rebonds de l'interface (compteur de génération), sans garder de `SourceId`.
+#[derive(Clone, Default)]
+pub(crate) struct Debounce(Rc<Cell<u32>>);
+
+impl Debounce {
+    pub(crate) fn call(&self, delay: Duration, f: impl FnOnce() + 'static) {
+        let id = self.0.get().wrapping_add(1);
+        self.0.set(id);
+        let generation = self.0.clone();
+        glib::timeout_add_local_once(delay, move || {
+            if generation.get() == id {
+                f();
+            }
+        });
+    }
+}
+
+/// Parcourt un modèle de Collection / Souhaits (le store, ou la liste filtrée) : ses objets, dans l'ordre. Chacun
+/// contient un `ListEntry` (`obj.borrow::<ListEntry>()`) ; un objet d'un autre type est ignoré.
+pub(crate) fn list_entries<M: glib::prelude::IsA<gtk::gio::ListModel>>(model: &M) -> impl Iterator<Item = glib::BoxedAnyObject> + '_ {
+    (0..model.n_items()).filter_map(move |i| model.item(i).and_downcast::<glib::BoxedAnyObject>())
+}
+
 /// Contenu d'une ligne de l'arbre : GTK appelle `create_func` pour *chaque* ligne (y compris les éléments, pour savoir
 /// s'ils ont des enfants), donc les deux niveaux portent le même type d'objet et on les distingue par ce `match`.
 pub(crate) enum Node {
@@ -59,6 +112,17 @@ fn make_tree(groups: &gtk::gio::ListStore, autoexpand: bool) -> gtk::TreeListMod
 }
 
 /// Demande un regroupement par artiste au prochain tour de la boucle GTK (les demandes multiples sont fusionnées).
+/// Applique les requêtes de filtre (recherche, lieu, tag) déjà mises à jour : refiltre la liste, regroupe par artiste et
+/// remonte les résultats en haut.
+fn apply_filter(lv: &Rc<ListView>) {
+    lv.filter.changed(gtk::FilterChange::Different);
+    schedule_regroup(lv); // même si la liste filtrée ne change pas, les artistes se (dé)plient selon le filtre
+    if lv.filtered.n_items() > 0 {
+        lv.view.scroll_to(0, gtk::ListScrollFlags::NONE, None); // résultats depuis le haut
+    }
+    update_status(lv);
+}
+
 fn schedule_regroup(lv: &Rc<ListView>) {
     if lv.regroup_pending.replace(true) {
         return;
@@ -76,17 +140,31 @@ fn schedule_regroup(lv: &Rc<ListView>) {
 /// et l'état d'avant le filtre est retrouvé quand on l'efface.
 fn regroup(lv: &ListView) {
     let filter_active = !lv.query.borrow().is_empty() || !lv.loc_query.borrow().is_empty() || !lv.tag_query.borrow().is_empty();
+    let entries: Vec<glib::BoxedAnyObject> = list_entries(&lv.filtered).collect();
+
+    // Signature du contenu, calculée par référence (sans cloner les éléments) : les relances sans changement
+    // (lecture des tags/lieux toutes les 700 ms, synchro sans nouveauté) s'arrêtent ici. Même contenu qu'au dernier
+    // passage : on ne touche à rien, ce qui évite de replier les artistes et de remonter la liste.
+    let mut hasher = DefaultHasher::new();
+    filter_active.hash(&mut hasher);
+    lv.sort_az.get().hash(&mut hasher);
+    for obj in &entries {
+        let e = obj.borrow::<ListEntry>();
+        (&e.url, &e.title, &e.artist, &e.art_url).hash(&mut hasher);
+    }
+    let sig = hasher.finish();
+    if sig == lv.last_sig.get() {
+        update_status(lv);
+        return;
+    }
+    lv.last_sig.set(sig);
+
     let mut order: Vec<Group> = Vec::new();
     let mut index: HashMap<String, usize> = HashMap::new();
     // Nom d'artiste tel quel → groupe : `fold` (coûteux) n'est calculé qu'une fois par artiste distinct, pas par élément.
     let mut by_raw: HashMap<String, usize> = HashMap::new();
-    let mut hasher = DefaultHasher::new();
-    filter_active.hash(&mut hasher);
-    lv.sort_az.get().hash(&mut hasher);
-    for i in 0..lv.filtered.n_items() {
-        let Some(obj) = lv.filtered.item(i).and_downcast::<glib::BoxedAnyObject>() else { continue };
-        let it = obj.borrow::<Item>().clone();
-        (&it.url, &it.title, &it.artist, &it.art_url).hash(&mut hasher);
+    for obj in &entries {
+        let it = obj.borrow::<ListEntry>().item.clone();
         let idx = match by_raw.get(&it.artist) {
             Some(&n) => n,
             None => {
@@ -114,14 +192,6 @@ fn regroup(lv: &ListView) {
     if lv.sort_az.get() {
         order.sort_by(|a, b| (a.key.is_empty(), &a.key).cmp(&(b.key.is_empty(), &b.key)));
     }
-    // Même contenu qu'au dernier passage (lecture des tags/lieux, synchro sans nouveauté) : on ne touche à rien,
-    // ce qui évite de replier les artistes et de remonter la liste.
-    let sig = hasher.finish();
-    if sig == lv.last_sig.get() {
-        update_status(lv);
-        return;
-    }
-    lv.last_sig.set(sig);
 
     // Artistes ouverts par l'utilisateur : relevés seulement si l'arbre précédent n'était pas déplié d'office.
     if !lv.tree_autoexpanded.get() {
@@ -167,22 +237,34 @@ fn regroup(lv: &ListView) {
     update_status(lv);
 }
 
-/// Lieux des artistes, partagés par Collection et Souhaits (une seule table, un seul lecteur de fond).
-pub(crate) struct LocFilter {
-    /// Origine de la page de l'artiste → (lieu affiché, lieu normalisé pour la recherche) ; lieu vide = aucun lieu sur sa page.
-    pub(crate) map: RefCell<HashMap<String, (String, String)>>,
-    /// Artistes dont la lecture a échoué pendant cette session (pas de nouvel essai automatique).
+/// État d'un lecteur de fond (lieux d'artistes ou tags d'éléments) : un seul thread à la fois, arrêtable.
+pub(crate) struct BgRead {
+    /// Clés dont la lecture a échoué pendant cette session (pas de nouvel essai automatique).
     pub(crate) failed: RefCell<HashSet<String>>,
     /// Un lecteur de fond est en cours.
     pub(crate) busy: Cell<bool>,
-    /// Demande d'arrêt du lecteur de fond (champs « Lieu » vidés).
+    /// Demande d'arrêt du lecteur de fond (champ vidé, déconnexion).
     pub(crate) stop: Arc<AtomicBool>,
+}
+
+impl BgRead {
+    fn new() -> Self {
+        Self { failed: RefCell::new(HashSet::new()), busy: Cell::new(false), stop: Arc::new(AtomicBool::new(false)) }
+    }
+}
+
+/// Lieux des artistes et tags des éléments, partagés par Collection et Souhaits (une seule table et un seul
+/// lecteur de fond pour chacun).
+pub(crate) struct LocFilter {
+    /// Origine de la page de l'artiste → (lieu affiché, lieu normalisé pour la recherche) ; lieu vide = aucun lieu sur sa page.
+    pub(crate) map: RefCell<HashMap<String, (String, String)>>,
+    /// Lecteur de fond des lieux (une requête par artiste).
+    pub(crate) loc_read: BgRead,
     /// Tags des éléments (clé = URL de la page de l'élément) → tags passés par `fold`, séparés par des espaces ;
     /// chaîne vide = page lue, aucun tag. Même principe que les lieux, mais une requête par élément.
     pub(crate) tags: RefCell<HashMap<String, String>>,
-    pub(crate) tags_failed: RefCell<HashSet<String>>,
-    pub(crate) tags_busy: Cell<bool>,
-    pub(crate) tags_stop: Arc<AtomicBool>,
+    /// Lecteur de fond des tags (une page par élément).
+    pub(crate) tag_read: BgRead,
 }
 
 impl LocFilter {
@@ -196,28 +278,19 @@ impl LocFilter {
             })
             .collect();
         let tags = tags::load().into_iter().map(|(k, v)| (k, fold_tags(&v))).collect();
-        Rc::new(LocFilter {
-            map: RefCell::new(map),
-            failed: RefCell::new(HashSet::new()),
-            busy: Cell::new(false),
-            stop: Arc::new(AtomicBool::new(false)),
-            tags: RefCell::new(tags),
-            tags_failed: RefCell::new(HashSet::new()),
-            tags_busy: Cell::new(false),
-            tags_stop: Arc::new(AtomicBool::new(false)),
-        })
+        Rc::new(LocFilter { map: RefCell::new(map), loc_read: BgRead::new(), tags: RefCell::new(tags), tag_read: BgRead::new() })
     }
 }
 
 /// Vrai si le lieu de l'artiste de `it` contient tous les mots de la requête (déjà passée par `fold`).
 /// Un artiste dont le lieu n'est pas (encore) connu ne correspond pas dès qu'un lieu est demandé.
-fn location_matches(it: &Item, folded_query: &str, locs: &LocFilter) -> bool {
+fn location_matches(e: &ListEntry, folded_query: &str, locs: &LocFilter) -> bool {
     if folded_query.is_empty() {
         return true;
     }
-    let Some(key) = it.url.as_deref().and_then(locations::artist_key) else { return false };
+    let Some(key) = e.artist_key.as_deref() else { return false };
     let map = locs.map.borrow();
-    let Some((_, folded)) = map.get(&key) else { return false };
+    let Some((_, folded)) = map.get(key) else { return false };
     folded_query.split_whitespace().all(|w| folded.contains(w))
 }
 
@@ -241,43 +314,48 @@ fn location_progress(lv: &ListView) -> (usize, usize) {
     let map = lv.locs.map.borrow();
     let mut seen = HashSet::new();
     let mut known = 0;
-    for i in 0..lv.store.n_items() {
-        let Some(obj) = lv.store.item(i).and_downcast::<glib::BoxedAnyObject>() else { continue };
-        let Some(key) = obj.borrow::<Item>().url.as_deref().and_then(locations::artist_key) else { continue };
-        if seen.contains(&key) {
+    for obj in list_entries(&lv.store) {
+        let e = obj.borrow::<ListEntry>();
+        let Some(key) = e.artist_key.as_deref() else { continue };
+        if seen.contains(key) {
             continue;
         }
-        if map.contains_key(&key) {
+        if map.contains_key(key) {
             known += 1;
         }
-        seen.insert(key);
+        seen.insert(key.to_owned()); // une allocation par artiste distinct seulement
     }
     (known, seen.len())
 }
 
-/// Lance (ou arrête) la lecture en arrière-plan des lieux d'artistes, selon les champs « Lieu » remplis.
-/// Rien n'est demandé à Bandcamp tant qu'aucun champ « Lieu » n'est utilisé ; seuls les artistes des
-/// listes filtrées par lieu sont lus (une requête par artiste, ~1 par seconde, résultat gardé sur disque).
-pub(crate) fn sync_locations(col: &ListView, wish: &ListView, ev_tx: &async_channel::Sender<Event>) {
-    let locs = col.locs.clone(); // table partagée par les deux listes
-    let active: Vec<&ListView> = [col, wish].into_iter().filter(|lv| !lv.loc_query.borrow().is_empty()).collect();
+/// Lance (ou arrête) un lecteur de fond selon les champs de filtre remplis (`is_active`) : les clés (`key_of`) des
+/// éléments des listes concernées qui ne sont ni connues (`is_known`) ni déjà en échec sont lues par `spawn`,
+/// dans un thread, sans jamais en lancer deux à la fois. Rien n'est demandé à Bandcamp tant qu'aucun champ n'est utilisé.
+fn sync_bg_read(
+    read: &BgRead,
+    lists: [&ListView; 2],
+    is_active: impl Fn(&ListView) -> bool,
+    key_of: impl Fn(&ListEntry) -> Option<String>,
+    is_known: impl Fn(&str) -> bool,
+    spawn: impl FnOnce(Vec<String>, Arc<AtomicBool>),
+) {
+    let active: Vec<&ListView> = lists.into_iter().filter(|lv| is_active(lv)).collect();
     if active.is_empty() {
-        locs.stop.store(true, Ordering::Relaxed);
+        read.stop.store(true, Ordering::Relaxed);
         return;
     }
-    locs.stop.store(false, Ordering::Relaxed);
-    if locs.busy.get() {
-        return; // le lecteur en cours continue ; `LocationsDone` relancera s'il reste des artistes
+    read.stop.store(false, Ordering::Relaxed);
+    if read.busy.get() {
+        return; // le lecteur en cours continue ; son événement « terminé » relancera s'il reste des clés
     }
     let mut todo: Vec<String> = Vec::new();
     {
-        let (map, failed) = (locs.map.borrow(), locs.failed.borrow());
+        let failed = read.failed.borrow();
         let mut seen: HashSet<String> = HashSet::new();
         for lv in &active {
-            for i in 0..lv.store.n_items() {
-                let Some(obj) = lv.store.item(i).and_downcast::<glib::BoxedAnyObject>() else { continue };
-                let Some(key) = obj.borrow::<Item>().url.as_deref().and_then(locations::artist_key) else { continue };
-                if !map.contains_key(&key) && !failed.contains(&key) && seen.insert(key.clone()) {
+            for obj in list_entries(&lv.store) {
+                let Some(key) = key_of(&obj.borrow::<ListEntry>()) else { continue };
+                if !is_known(&key) && !failed.contains(&key) && seen.insert(key.clone()) {
                     todo.push(key);
                 }
             }
@@ -286,19 +364,35 @@ pub(crate) fn sync_locations(col: &ListView, wish: &ListView, ev_tx: &async_chan
     if todo.is_empty() {
         return;
     }
-    locs.busy.set(true);
-    let (stop, ev_tx) = (locs.stop.clone(), ev_tx.clone());
-    thread::spawn(move || run_location_worker(todo, stop, ev_tx));
+    read.busy.set(true);
+    spawn(todo, read.stop.clone());
+}
+
+/// Lance (ou arrête) la lecture en arrière-plan des lieux d'artistes, selon les champs « Lieu » remplis.
+/// Seuls les artistes des listes filtrées par lieu sont lus (une requête par artiste, ~1 par seconde,
+/// résultat gardé sur disque).
+pub(crate) fn sync_locations(col: &ListView, wish: &ListView, ev_tx: &async_channel::Sender<Event>) {
+    let locs = &col.locs; // table partagée par les deux listes
+    sync_bg_read(
+        &locs.loc_read,
+        [col, wish],
+        |lv| !lv.loc_query.borrow().is_empty(),
+        |e| e.artist_key.clone(),
+        |key| locs.map.borrow().contains_key(key),
+        |todo, stop| {
+            let ev_tx = ev_tx.clone();
+            thread::spawn(move || run_location_worker(todo, stop, ev_tx));
+        },
+    );
 }
 
 /// (tags lus, pages illisibles, éléments avec une adresse) dans la liste : avancement de la lecture des tags.
 /// « Illisible » = page en échec pendant cette session (album retiré, 404…) : elle n'est pas relue en boucle.
 fn tag_progress(lv: &ListView) -> (usize, usize, usize) {
-    let (map, failed) = (lv.locs.tags.borrow(), lv.locs.tags_failed.borrow());
+    let (map, failed) = (lv.locs.tags.borrow(), lv.locs.tag_read.failed.borrow());
     let (mut known, mut unreadable, mut all) = (0, 0, 0);
-    for i in 0..lv.store.n_items() {
-        let Some(obj) = lv.store.item(i).and_downcast::<glib::BoxedAnyObject>() else { continue };
-        let Some(url) = obj.borrow::<Item>().url.clone() else { continue };
+    for obj in list_entries(&lv.store) {
+        let Some(url) = obj.borrow::<ListEntry>().url.clone() else { continue };
         all += 1;
         if map.contains_key(&url) {
             known += 1;
@@ -310,39 +404,21 @@ fn tag_progress(lv: &ListView) -> (usize, usize, usize) {
 }
 
 /// Lance (ou arrête) la lecture en arrière-plan des tags, selon les champs « Tag » remplis.
-/// Rien n'est demandé à Bandcamp tant qu'aucun champ « Tag » n'est utilisé ; seuls les éléments des
-/// listes filtrées par tag sont lus (une page par élément, ~1 par seconde, résultat gardé sur disque).
+/// Seuls les éléments des listes filtrées par tag sont lus (une page par élément, ~1 par seconde,
+/// résultat gardé sur disque).
 pub(crate) fn sync_tags(col: &ListView, wish: &ListView, ev_tx: &async_channel::Sender<Event>) {
-    let locs = col.locs.clone();
-    let active: Vec<&ListView> = [col, wish].into_iter().filter(|lv| !lv.tag_query.borrow().is_empty()).collect();
-    if active.is_empty() {
-        locs.tags_stop.store(true, Ordering::Relaxed);
-        return;
-    }
-    locs.tags_stop.store(false, Ordering::Relaxed);
-    if locs.tags_busy.get() {
-        return; // le lecteur en cours continue ; `TagsDone` relancera s'il reste des éléments
-    }
-    let mut todo: Vec<String> = Vec::new();
-    {
-        let (map, failed) = (locs.tags.borrow(), locs.tags_failed.borrow());
-        let mut seen: HashSet<String> = HashSet::new();
-        for lv in &active {
-            for i in 0..lv.store.n_items() {
-                let Some(obj) = lv.store.item(i).and_downcast::<glib::BoxedAnyObject>() else { continue };
-                let Some(url) = obj.borrow::<Item>().url.clone() else { continue };
-                if !map.contains_key(&url) && !failed.contains(&url) && seen.insert(url.clone()) {
-                    todo.push(url);
-                }
-            }
-        }
-    }
-    if todo.is_empty() {
-        return;
-    }
-    locs.tags_busy.set(true);
-    let (stop, ev_tx) = (locs.tags_stop.clone(), ev_tx.clone());
-    thread::spawn(move || run_tag_worker(todo, stop, ev_tx));
+    let locs = &col.locs;
+    sync_bg_read(
+        &locs.tag_read,
+        [col, wish],
+        |lv| !lv.tag_query.borrow().is_empty(),
+        |e| e.item.url.clone(),
+        |key| locs.tags.borrow().contains_key(key),
+        |todo, stop| {
+            let ev_tx = ev_tx.clone();
+            thread::spawn(move || run_tag_worker(todo, stop, ev_tx));
+        },
+    );
 }
 
 /// Vrai si l'échec est définitif pour cette page (album supprimé ou retiré, page sans données Bandcamp) :
@@ -351,38 +427,54 @@ pub(crate) fn is_permanent_page_error(msg: &str) -> bool {
     ["HTTP 400", "HTTP 401", "HTTP 403", "HTTP 404", "HTTP 410", "data-tralbum"].iter().any(|k| msg.contains(k))
 }
 
-/// Thread de fond : lit les tags de chaque élément, les envoie à l'interface et les garde sur disque.
-/// Il s'arrête sur demande (`stop`) ou après 5 échecs RÉSEAU de suite (réseau coupé, limitation de débit).
-/// Une page définitivement inaccessible (404, album retiré…) est simplement ignorée : elle ne compte pas
-/// comme une panne, sinon quelques albums supprimés suffisaient à interrompre toute la lecture.
-fn run_tag_worker(todo: Vec<String>, stop: Arc<AtomicBool>, ev_tx: async_channel::Sender<Event>) {
-    let mut cache = tags::load();
+/// Boucle commune des lecteurs de fond : lit chaque clé de `todo` (`fetch`), l'ajoute au cache disque `cache`
+/// (`to_cache`, sauvegardé toutes les 25 lectures par `save`) et envoie le résultat à l'interface (`item_event`).
+/// S'arrête sur demande (`stop`) ou après 5 échecs de suite (réseau coupé, limitation de débit) ; un échec pour lequel
+/// `counts_as_failure` est faux (page définitivement inaccessible) n'est pas une panne. Une pause de 700 ms sépare deux
+/// lectures, pour rester discret avec Bandcamp. Renvoie (arrêt sur échecs, dernière erreur comptée).
+///
+/// Arrêt demandé (champ vidé, déconnexion) : pas d'écriture finale, un cache ne doit pas réapparaître après la déconnexion.
+#[allow(clippy::too_many_arguments)]
+fn run_bg_worker<T, V>(
+    todo: Vec<String>,
+    stop: &AtomicBool,
+    mut cache: HashMap<String, V>,
+    ev_tx: &async_channel::Sender<Event>,
+    fetch: impl Fn(&str) -> anyhow::Result<T>,
+    to_cache: impl Fn(&T) -> V,
+    save: impl Fn(&HashMap<String, V>) -> anyhow::Result<()>,
+    item_event: impl Fn(String, Result<T, String>) -> Event,
+    counts_as_failure: impl Fn(&str) -> bool,
+    log_label: Option<&str>,
+) -> (bool, Option<String>) {
     let (mut fails, mut dirty, mut aborted, mut stopped) = (0_u32, 0_u32, false, false);
     let mut last_error: Option<String> = None;
-    for url in todo {
+    for key in todo {
         if stop.load(Ordering::Relaxed) {
             stopped = true;
             break;
         }
-        match tags::fetch(&url) {
+        match fetch(&key) {
             Ok(t) => {
                 fails = 0;
-                cache.insert(url.clone(), t.clone());
+                cache.insert(key.clone(), to_cache(&t));
                 dirty += 1;
                 if dirty >= 25 {
-                    let _ = tags::save(&cache);
+                    let _ = save(&cache);
                     dirty = 0;
                 }
-                let _ = ev_tx.send_blocking(Event::Tags(url, Ok(t)));
+                let _ = ev_tx.send_blocking(item_event(key, Ok(t)));
             }
             Err(e) => {
                 let msg = format!("{e:#}");
-                eprintln!("[tags] {url} : {msg}");
-                if !is_permanent_page_error(&msg) {
+                if let Some(label) = log_label {
+                    eprintln!("[{label}] {key} : {msg}");
+                }
+                if counts_as_failure(&msg) {
                     fails += 1;
                     last_error = Some(msg.clone());
                 }
-                let _ = ev_tx.send_blocking(Event::Tags(url, Err(msg)));
+                let _ = ev_tx.send_blocking(item_event(key, Err(msg)));
                 if fails >= 5 {
                     aborted = true;
                     break;
@@ -391,49 +483,45 @@ fn run_tag_worker(todo: Vec<String>, stop: Arc<AtomicBool>, ev_tx: async_channel
         }
         thread::sleep(Duration::from_millis(700));
     }
-    // Arrêt demandé (champ vidé, déconnexion) : pas d'écriture finale (le cache ne doit pas réapparaître après la déconnexion).
     if dirty > 0 && !stopped {
-        let _ = tags::save(&cache);
+        let _ = save(&cache);
     }
+    (aborted, last_error)
+}
+
+/// Thread de fond : lit les tags de chaque élément, les envoie à l'interface et les garde sur disque.
+/// Une page définitivement inaccessible (404, album retiré…) est simplement ignorée : elle ne compte pas
+/// comme une panne, sinon quelques albums supprimés suffisaient à interrompre toute la lecture.
+fn run_tag_worker(todo: Vec<String>, stop: Arc<AtomicBool>, ev_tx: async_channel::Sender<Event>) {
+    let (aborted, last_error) = run_bg_worker(
+        todo,
+        &stop,
+        tags::load(),
+        &ev_tx,
+        tags::fetch,
+        |t: &Vec<String>| t.clone(),
+        tags::save,
+        Event::Tags,
+        |msg| !is_permanent_page_error(msg),
+        Some("tags"),
+    );
     let _ = ev_tx.send_blocking(Event::TagsDone { aborted, last_error: if aborted { last_error } else { None } });
 }
 
 /// Thread de fond : lit le lieu de chaque artiste, l'envoie à l'interface et le garde sur disque.
-/// Il s'arrête sur demande (`stop`) ou après 5 échecs de suite (réseau coupé, limitation de débit).
 fn run_location_worker(todo: Vec<String>, stop: Arc<AtomicBool>, ev_tx: async_channel::Sender<Event>) {
-    let mut cache = locations::load();
-    let (mut fails, mut dirty, mut aborted, mut stopped) = (0_u32, 0_u32, false, false);
-    for origin in todo {
-        if stop.load(Ordering::Relaxed) {
-            stopped = true;
-            break;
-        }
-        match locations::fetch(&origin) {
-            Ok(loc) => {
-                fails = 0;
-                cache.insert(origin.clone(), loc.clone().unwrap_or_default());
-                dirty += 1;
-                if dirty >= 25 {
-                    let _ = locations::save(&cache);
-                    dirty = 0;
-                }
-                let _ = ev_tx.send_blocking(Event::Location(origin, Ok(loc)));
-            }
-            Err(e) => {
-                fails += 1;
-                let _ = ev_tx.send_blocking(Event::Location(origin, Err(format!("{e:#}"))));
-                if fails >= 5 {
-                    aborted = true;
-                    break;
-                }
-            }
-        }
-        thread::sleep(Duration::from_millis(700)); // discret, comme le pré-téléchargement hors ligne
-    }
-    // Arrêt demandé (champ vidé, déconnexion) : pas d'écriture finale, un cache ne doit pas réapparaître après la déconnexion.
-    if dirty > 0 && !stopped {
-        let _ = locations::save(&cache);
-    }
+    let (aborted, _) = run_bg_worker(
+        todo,
+        &stop,
+        locations::load(),
+        &ev_tx,
+        locations::fetch,
+        |loc: &Option<String>| loc.clone().unwrap_or_default(),
+        locations::save,
+        Event::Location,
+        |_| true,
+        None,
+    );
     let _ = ev_tx.send_blocking(Event::LocationsDone { aborted });
 }
 
@@ -628,8 +716,8 @@ pub(crate) fn build_list_page(kind: ListKind, covers: Rc<CoverCache>, locs: Rc<L
                 return true;
             }
             let Some(o) = obj.downcast_ref::<glib::BoxedAnyObject>() else { return true };
-            let it = o.borrow::<Item>();
-            library::matches(&it, q.as_str()) && location_matches(&it, lq.as_str(), &locs) && tag_matches(&it, tq.as_str(), &locs)
+            let e = o.borrow::<ListEntry>();
+            library::words_match(&e.hay, q.as_str()) && location_matches(&e, lq.as_str(), &locs) && tag_matches(&e.item, tq.as_str(), &locs)
         }
     });
     let filtered = gtk::FilterListModel::new(Some(store.clone()), Some(filter.clone()));
@@ -882,38 +970,26 @@ pub(crate) fn build_list_page(kind: ListKind, covers: Rc<CoverCache>, locs: Rc<L
         let lv = lv.clone();
         move |s| {
             *lv.query.borrow_mut() = library::fold(s.text().trim());
-            lv.filter.changed(gtk::FilterChange::Different);
-            schedule_regroup(&lv); // même si la liste filtrée ne change pas, les artistes se (dé)plient selon le filtre
-            if lv.filtered.n_items() > 0 {
-                lv.view.scroll_to(0, gtk::ListScrollFlags::NONE, None); // résultats depuis le haut
-            }
-            update_status(&lv);
+            apply_filter(&lv);
         }
     });
-    // Filtre par lieu : même principe (la lecture des lieux manquants est lancée par `wire_lists`).
+    // Filtre par lieu : même principe, mais la requête est mise à jour tout de suite et le refiltrage attend la fin de la
+    // frappe (la lecture des lieux manquants est lancée, avec le même anti-rebond, par `wire_lists`).
     lv.loc.connect_changed({
-        let lv = lv.clone();
+        let (lv, debounce) = (lv.clone(), Debounce::default());
         move |e| {
             *lv.loc_query.borrow_mut() = library::fold(e.text().trim());
-            lv.filter.changed(gtk::FilterChange::Different);
-            schedule_regroup(&lv);
-            if lv.filtered.n_items() > 0 {
-                lv.view.scroll_to(0, gtk::ListScrollFlags::NONE, None);
-            }
-            update_status(&lv);
+            let lv = lv.clone();
+            debounce.call(FILTER_DEBOUNCE, move || apply_filter(&lv));
         }
     });
     // Filtre par tag : même principe (la lecture des tags manquants est lancée par `wire_lists`).
     lv.tag.connect_changed({
-        let lv = lv.clone();
+        let (lv, debounce) = (lv.clone(), Debounce::default());
         move |e| {
             *lv.tag_query.borrow_mut() = library::fold(e.text().trim());
-            lv.filter.changed(gtk::FilterChange::Different);
-            schedule_regroup(&lv);
-            if lv.filtered.n_items() > 0 {
-                lv.view.scroll_to(0, gtk::ListScrollFlags::NONE, None);
-            }
-            update_status(&lv);
+            let lv = lv.clone();
+            debounce.call(FILTER_DEBOUNCE, move || apply_filter(&lv));
         }
     });
     lv

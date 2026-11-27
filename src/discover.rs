@@ -221,24 +221,11 @@ pub struct DiscoverParams {
     pub window_days: u32,
     /// discover_web : identifiant de lieu (`geoname_id`) ; 0 = partout. Aucune table de lieux pour l'instant.
     pub geoname_id: u64,
-    /// discover_web : format (`category_id`) ; 0 = tous. Voir `FORMATS`.
-    pub format_id: u32,
-    /// discover_web : fenêtre de temps (`time_facet_id`) ; `None` = depuis toujours.
-    pub time_facet_id: Option<u32>,
 }
 
 impl Default for DiscoverParams {
     fn default() -> Self {
-        Self {
-            genre: "all".into(),
-            sort: "top".into(),
-            page: 0,
-            tag: String::new(),
-            window_days: 0,
-            geoname_id: 0,
-            format_id: 0,
-            time_facet_id: None,
-        }
+        Self { genre: "all".into(), sort: "top".into(), page: 0, tag: String::new(), window_days: 0, geoname_id: 0 }
     }
 }
 
@@ -330,10 +317,6 @@ pub const WEB_PAGE_SIZE: u32 = 48;
 /// (`0` après une page non vide = plus rien à charger.)
 pub const TOTAL_UNKNOWN: u64 = u64::MAX;
 
-/// Formats proposés par la page discover (`category_id`, libellé). Seul « tous » est connu avec certitude :
-/// compléter avec les identifiants relevés dans les requêtes de la page.
-pub const FORMATS: &[(u32, &str)] = &[(0, "Tous formats")];
-
 /// Forme normalisée d'un tag (`tag_norm_names`) : minuscules, espaces -> tirets (« Field Recording » -> `field-recording`).
 pub fn norm_tag(s: &str) -> String {
     let mut out = String::new();
@@ -363,13 +346,15 @@ pub fn web_tags(p: &DiscoverParams) -> Vec<String> {
 }
 
 /// Corps JSON de la requête discover_web. `cursor` : `"*"` pour la première page.
+/// `category_id` (format : 0 = tous) et `time_facet_id` (fenêtre de temps : null = depuis toujours) sont
+/// envoyés à ces valeurs fixes ; la période est filtrée côté client (`window_days`).
 pub fn web_body(p: &DiscoverParams, cursor: &str) -> Value {
     serde_json::json!({
-        "category_id": p.format_id,
+        "category_id": 0,
         "tag_norm_names": web_tags(p),
         "geoname_id": p.geoname_id,
         "slice": p.sort,
-        "time_facet_id": p.time_facet_id,
+        "time_facet_id": null,
         "cursor": cursor,
         "size": WEB_PAGE_SIZE,
         "include_result_types": ["a", "s"],
@@ -682,11 +667,11 @@ mod tests {
 
     #[test]
     fn web_body_fields() {
-        let p = DiscoverParams { genre: "jazz".into(), sort: "new".into(), format_id: 2, geoname_id: 2988507, ..Default::default() };
+        let p = DiscoverParams { genre: "jazz".into(), sort: "new".into(), geoname_id: 2988507, ..Default::default() };
         let b = web_body(&p, "*");
         assert_eq!(b["tag_norm_names"], serde_json::json!(["jazz"]));
         assert_eq!(b["slice"], "new");
-        assert_eq!(b["category_id"], 2);
+        assert_eq!(b["category_id"], 0);
         assert_eq!(b["geoname_id"], 2988507);
         assert_eq!(b["cursor"], "*");
         assert_eq!(b["size"], WEB_PAGE_SIZE);

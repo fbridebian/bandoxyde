@@ -55,9 +55,9 @@ pub(crate) struct ExplorerView {
     pub(crate) page: gtk::ScrolledWindow,
     pub(crate) search: gtk::SearchEntry,
     pub(crate) filters: gtk::Box,
-    pub(crate) genre: adw::ComboRow,
-    pub(crate) sort: adw::ComboRow,
-    pub(crate) time: adw::ComboRow,
+    pub(crate) genre: gtk::DropDown,
+    pub(crate) sort: gtk::DropDown,
+    pub(crate) time: gtk::DropDown,
     pub(crate) tag: gtk::Entry,
     pub(crate) loc: gtk::Entry,
     /// Suggestions de lieux sous le champ « Lieu » (recherche `geoname_search`) et leur liste courante.
@@ -139,9 +139,10 @@ pub(crate) fn fill_places(xv: &ExplorerView, places: Vec<discover::Place>) {
     *xv.loc_places.borrow_mut() = places;
 }
 
-pub(crate) fn combo_of_labels(labels: &[&str]) -> adw::ComboRow {
+/// Liste déroulante compacte (un `GtkDropDown`, pas un `AdwComboRow`) : plusieurs tiennent sur une seule ligne.
+pub(crate) fn combo_of_labels(labels: &[&str]) -> gtk::DropDown {
     let model = gtk::StringList::new(labels);
-    adw::ComboRow::builder().model(&model).build()
+    gtk::DropDown::builder().model(&model).hexpand(true).build()
 }
 
 pub(crate) fn build_explorer_page(covers: Rc<CoverCache>) -> Rc<ExplorerView> {
@@ -154,11 +155,9 @@ pub(crate) fn build_explorer_page(covers: Rc<CoverCache>) -> Rc<ExplorerView> {
     sort.set_selected(1); // best-sellers
     let time = combo_of_labels(&TIME_WINDOWS.iter().map(|(_, l)| *l).collect::<Vec<_>>());
     time.set_tooltip_text(Some("Période"));
-    // Un AdwComboRow est un GtkListBoxRow : il lui faut un ListBox (dans un Box,
-    // le popup ne s'ouvre pas et libadwaita émet un warning).
-    let row1 = gtk::ListBox::new();
-    row1.add_css_class("boxed-list");
-    row1.set_selection_mode(gtk::SelectionMode::None);
+    // Genre / tri / période côte à côte sur une seule ligne, à largeur égale.
+    let row1 = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    row1.set_homogeneous(true);
     row1.append(&genre);
     row1.append(&sort);
     row1.append(&time);

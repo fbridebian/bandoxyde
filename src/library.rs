@@ -60,12 +60,19 @@ pub fn fold(s: &str) -> String {
     s.nfd().filter(|c| !is_combining_mark(*c)).collect::<String>().to_lowercase()
 }
 
+/// Texte dans lequel on cherche un élément : titre + artiste, passés par `fold`. À calculer une fois par
+/// élément (à son insertion dans la liste) et à réutiliser avec `words_match` à chaque saisie.
+pub fn search_text(item: &Item) -> String {
+    fold(&format!("{} {}", item.title, item.artist))
+}
+
 /// Vrai si `item` correspond à la requête (déjà passée par `fold`). Tous les mots doivent être présents.
+/// Recalcule le texte de recherche à chaque appel : pour filtrer une longue liste, précalculer `search_text`.
 pub fn matches(item: &Item, folded_query: &str) -> bool {
     if folded_query.is_empty() {
         return true;
     }
-    words_match(&fold(&format!("{} {}", item.title, item.artist)), folded_query)
+    words_match(&search_text(item), folded_query)
 }
 
 /// Vrai si `folded_hay` contient chacun des mots de `folded_query` (les deux déjà passés par `fold`) ;
@@ -321,6 +328,12 @@ mod tests {
         assert!(matches(&it, "resurrection barlin")); // mots dans le désordre
         assert!(matches(&it, "res song"));
         assert!(!matches(&it, "barlin xyz"));
+        // texte précalculé : même résultat que `matches`
+        let hay = search_text(&it);
+        assert_eq!(hay, "resurrection song barlin");
+        for q in ["", "barlin", "resurrection barlin", "res song", "barlin xyz"] {
+            assert_eq!(words_match(&hay, q), matches(&it, q), "requête {q:?}");
+        }
     }
 
     // Les tests partagent la variable d'environnement XDG_CACHE_HOME : un seul test séquentiel.

@@ -173,7 +173,8 @@ Test MPRIS : `playerctl -p io.github.bandoxyde status` · `playerctl -p io.githu
   - Recherche sur **toute** la liste, sans tenir compte des accents ni de la casse, mots dans n'importe quel ordre.
   - **Filtres dans un popover** : la barre de Collection / Souhaits ne garde que la recherche et ↻ ; **Tag**, **Lieu** et l'**ordre des
     artistes** sont derrière le bouton entonnoir (un point s'affiche dessus tant qu'un tag ou un lieu est actif ; « Effacer tag et lieu »
-    dans le popover, Entrée dans un champ le referme). Les filtres restent combinés avec la recherche.
+    dans le popover, Entrée dans un champ le referme). Les filtres restent combinés avec la recherche. Les champs Tag et Lieu
+    s'appliquent 250 ms après la dernière frappe (un seul refiltrage, et la lecture réseau ne démarre qu'à ce moment-là).
   - **Filtre par lieu** : champ « Lieu… » du popover (texte libre, mêmes règles : accents/casse ignorés, mots dans
     n'importe quel ordre, ex. `france`, `berlin germany`), combiné avec la recherche. Bandcamp ne donne pas le lieu dans les listes :
     il est lu sur la page de chaque artiste (une requête par artiste, ~1 par seconde, en arrière-plan, sans cookie), **seulement
@@ -252,11 +253,14 @@ Test MPRIS : `playerctl -p io.github.bandoxyde status` · `playerctl -p io.githu
 
 ## Compte Bandcamp en ligne de commande
     bandoxyde login            # colle le cookie « identity » (saisie masquée) ; vérifié puis enregistré
+    bandoxyde login --force    # enregistre le cookie même si la vérification échoue
     bandoxyde account          # nom du compte + 10 derniers éléments de la collection et des souhaits
+    bandoxyde account --count N   # idem avec N éléments par liste
     bandoxyde account --debug  # idem, avec un extrait des réponses brutes (pour diagnostic)
     bandoxyde logout           # supprime le cookie
+    bandoxyde --help           # rappel de toutes les commandes
     bandoxyde info <url>       # infos détectées sur une page (diagnostic : affiche les noms de champs, jamais les valeurs privées)
-    bandoxyde playlists        # playlists du compte connecté (privées + publiques)
+    bandoxyde playlists [--count N]   # playlists du compte connecté (privées + publiques), 50 par défaut
     bandoxyde playlist <url>   # lire une playlist (cookie requis si privée ; publique = jouable sans connexion)
     bandoxyde local            # lister les playlists locales
     bandoxyde local new <nom>  # créer une playlist locale
@@ -269,7 +273,7 @@ Test MPRIS : `playerctl -p io.github.bandoxyde status` · `playerctl -p io.githu
     bandoxyde local move-pl <nom> <haut|bas>         # déplacer une playlist dans la liste
     bandoxyde download <url> [dossier]   # télécharger un album en mp3 (hors ligne)
     bandoxyde download-dir [dossier]     # voir / définir le dossier de téléchargement mp3 par défaut
-    bandoxyde offline [--max N]          # pré-télécharger pochettes + infos de la collection (hors ligne)
+    bandoxyde offline [--max N]          # pré-télécharger pochettes + infos de la collection (hors ligne), 100 par défaut
     bandoxyde search <texte> [a|t|b]     # recherche globale Bandcamp (a=albums, t=morceaux, b=artistes)
     bandoxyde location <url>             # lieu lu sur la page de l'artiste + extraits du balisage (diagnostic du filtre « Lieu »)
     bandoxyde artist <url-artiste> [nom] # albums et morceaux d'un artiste (grille de sa page Bandcamp)
@@ -312,10 +316,10 @@ Pendant la lecture, `pw-top` (PipeWire) montre la fréquence réellement utilis�
   faire jouer la piste d'un autre album. Les infos d'album des pistes à venir sont pré-chargées dans le même cache, sans bloquer l'interface.
 - **Lecture gapless** : à moins de 3 s de la fin d'une piste, la suivante (déjà pré-téléchargée) est ajoutée à la suite dans le même sink rodio — aucun blanc entre les pistes quand leur format est identique à la sortie (cas général : mp3 44,1 kHz stéréo). Sinon (fréquence/canaux différents), repli sur le remplacement de sink habituel. Désactivable avec la variable d'environnement `BANDOXYDE_NOGAPLESS=1`.
 - Lecture d'une playlist locale : les pages de ses entrées sont rechargées en parallèle borné (4 threads).
-- Caches disque plafonnés (éviction des plus anciennes) : pochettes ~1500 fichiers, infos d'album ~2000. Textures en mémoire : 60 max (~30 Mo).
+- Caches disque plafonnés : pochettes ~1500 fichiers (éviction des **moins récemment utilisées** : chaque lecture depuis le cache rafraîchit la date du fichier), infos d'album ~2000 (éviction des plus anciennes). Le ménage ne se fait que toutes les 50 écritures (et à la première de chaque lancement) : le plafond peut être dépassé de 49 fichiers au plus entre deux ménages. Textures en mémoire : 60 max (~30 Mo).
 - Écritures de caches atomiques (tmp unique + rename) en 0600 ; les pochettes ne sont mises en cache que si les octets ressemblent à une image (magic JPEG/PNG/GIF/WebP), et une pochette en échec peut être réessayée plus tard.
 - Un cache disque illisible ou édité à la main ne fait jamais planter l'appli (repli propre).
-- Release : `lto`, `strip`, `opt-level = "s"`, `codegen-units = 1`.
+- Release : `lto`, `strip`, `opt-level = 3`, `codegen-units = 1`.
 
 ## Architecture
 - `src/bandcamp.rs` : téléchargement + extraction de `data-tralbum` (testé : `cargo test`)
@@ -335,14 +339,17 @@ Pendant la lecture, `pw-top` (PipeWire) montre la fréquence réellement utilis�
 - `src/tags.rs` : tags des albums (lecture sur la page de l'élément, cache disque) pour le filtre « Tag » de Collection/Souhaits
 - `src/locations.rs` : lieu des artistes (lecture sur la page de l'artiste, cache disque) pour le filtre « Lieu » de Collection/Souhaits
 - `src/account.rs`, `src/library.rs`, `src/covers.rs`, `src/secrets.rs` : compte (cookie), cache + synchronisation des listes, pochettes, trousseau
-- `src/main.rs`    : CLI minimale
+- `src/fsutil.rs`  : utilitaires fichiers internes (dossiers XDG, écriture atomique en 0600, éviction des caches : ménage toutes les 50 écritures)
+- `src/lib.rs`     : crate `bandoxyde`, noyau partagé par le client terminal et l'interface graphique
+- `src/main.rs`    : client terminal (binaire `bandoxyde`)
+- `data/` : fichier `.desktop` et icône SVG · `scripts/smoke-gui.sh` : test de fumée de l'interface
 - `src/bin/bandoxyde-gtk/` : interface GTK4/libadwaita, découpée par rôle :
-  - `main.rs` (orchestration, ~70 lignes) · `ui.rs` (widgets et états partagés `Ui`) · `actions.rs` (chargements en arrière-plan)
+  - `main.rs` (orchestration, ~90 lignes) · `ui.rs` (widgets et états partagés `Ui`) · `actions.rs` (chargements en arrière-plan)
   - `wiring.rs` (une fonction `wire_*` par groupe de widgets) · `handlers.rs` (un gestionnaire par thème d'événement) · `mpris.rs`
   - `audio.rs` (thread audio) · `events.rs` (`Cmd` / `Event`) · `common.rs` · `prelude.rs`
   - `list_menu.rs` : menu contextuel des lignes de Collection / Souhaits / Explorer (clic droit, ⋮) et `toggle_wishlist` (♥) · `Cmd::Enqueue` / `Event::Queue` : ajout à la file
   - `batch.rs` : téléchargement mp3 en lot en tâche de fond (menu des artistes, bouton ⤓ de la Collection) · `Event::BatchProgress` / `Event::BatchDone`
-  - une page par module : `collection.rs`, `playlists_page.rs`, `local_page.rs`, `explorer.rs`, `info_header.rs`, `dialogs.rs`, `cover_cache.rs`
+  - une page par module : `collection.rs` (listes, filtres, lecteurs de fond des lieux et des tags), `playlists_page.rs`, `local_page.rs`, `explorer.rs`, `info_header.rs`, `dialogs.rs`, `cover_cache.rs`
 
 ## Suite prévue
 - Glisser-déposer pour réordonner (au lieu des boutons haut/bas)

@@ -10,9 +10,11 @@ use crate::bandcamp::{self, Album, Track};
 use crate::fsutil::now_secs as now;
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::time::SystemTime;
 
 /// Répertoire de téléchargement par défaut dédié à l'application.
 pub fn data_root() -> Result<PathBuf> {
@@ -135,19 +137,53 @@ fn save_index(root: &Path, idx: &Index) -> Result<()> {
     fs::create_dir_all(root)?;
     // écriture atomique 0600 (tmp unique : téléchargements concurrents possibles)
     crate::fsutil::write_atomic_private(&index_path(root), &serde_json::to_vec_pretty(idx)?)?;
+    index_cache().remove(root); // la copie en mémoire est périmée
     Ok(())
+}
+
+/// Empreinte du fichier d'index (date de modification + taille) : change dès qu'il est réécrit, par ce processus ou un autre.
+type IndexStamp = (SystemTime, u64);
+type CachedIndex = (IndexStamp, Arc<Index>);
+static INDEX_CACHE: OnceLock<Mutex<HashMap<PathBuf, CachedIndex>>> = OnceLock::new();
+
+fn index_cache() -> MutexGuard<'static, HashMap<PathBuf, CachedIndex>> {
+    INDEX_CACHE.get_or_init(Default::default).lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn index_stamp(root: &Path) -> Option<IndexStamp> {
+    let m = fs::metadata(index_path(root)).ok()?;
+    Some((m.modified().ok()?, m.len()))
+}
+
+/// Index en lecture seule, gardé en mémoire et relu seulement si le fichier a changé. La lecture d'une piste, le
+/// préchargement et la boucle des téléchargements par lots le consultent très souvent : sans cela, chaque appel
+/// relit et reparse tout `index.json`. Pour modifier l'index, utiliser `load_index` (copie à soi) sous `store_lock`.
+pub fn shared_index(root: &Path) -> Arc<Index> {
+    let Some(stamp) = index_stamp(root) else {
+        index_cache().remove(root); // fichier absent : index vide, rien à garder
+        return Arc::new(Index::default());
+    };
+    if let Some((cached_stamp, idx)) = index_cache().get(root) {
+        if *cached_stamp == stamp {
+            return idx.clone();
+        }
+    }
+    // Lecture hors verrou. L'empreinte a été prise avant : si le fichier change entre-temps, elle sera
+    // différente au prochain appel et l'index sera relu (jamais l'inverse).
+    let idx = Arc::new(load_index(root));
+    index_cache().insert(root.to_path_buf(), (stamp, idx.clone()));
+    idx
 }
 
 /// Vrai si cette URL de page a déjà été téléchargée dans `root`.
 pub fn is_downloaded(page_url: &str, root: &Path) -> bool {
-    load_index(root).albums.contains_key(page_url)
+    shared_index(root).albums.contains_key(page_url)
 }
 
 /// Télécharge un album en mp3 dans `<root>/<Artiste>/<Album>/` et met à jour l'index.
 /// Renvoie le dossier créé. Les pistes en échec sont signalées mais n'empêchent pas
 /// le téléchargement des autres.
-pub fn download_album(album: &Album, root: &Path, identity: Option<&str>) -> Result<PathBuf> {
-    let _ = identity; // les URL de flux de l'album sont déjà signées
+pub fn download_album(album: &Album, root: &Path) -> Result<PathBuf> {
     let dir = album_dir_for(&album.info, root);
     // Tout est écrit dans un dossier temporaire voisin, puis mis en place d'un coup : une interruption
     // (disque plein, coupure) ne laisse jamais un album tronqué, et un album déjà téléchargé n'est
@@ -213,6 +249,8 @@ pub fn download_album(album: &Album, root: &Path, identity: Option<&str>) -> Res
     swap_into_place(&staging, &dir)?;
 
     // Index : page de l'album + page de chaque morceau pointent vers ce dossier.
+    // (verrou tenu pendant tout le cycle : un autre téléchargement terminé en même temps ne doit pas écraser cette mise à jour)
+    let _guard = crate::fsutil::store_lock();
     let mut idx = load_index(root);
     let entry = IndexEntry { dir: dir.clone(), title: album.info.title.clone(), artist: album.info.artist.clone(), at: now(), tracks: ok };
     idx.albums.insert(album.info.url.clone(), entry.clone());
@@ -274,7 +312,7 @@ pub fn album_from_dir(dir: &Path) -> Result<Album> {
 
 /// Si `page_url` a déjà été téléchargé dans `root`, renvoie l'album relu depuis le disque.
 pub fn try_load_album(page_url: &str, root: &Path) -> Option<Album> {
-    let entry = load_index(root).albums.get(page_url)?.clone();
+    let entry = shared_index(root).albums.get(page_url)?.clone();
     album_from_dir(&entry.dir).ok()
 }
 
@@ -290,20 +328,48 @@ pub struct LocalAlbum {
     pub cover_url: Option<String>,
 }
 
+/// Rang d'une page d'index pour choisir celle qui représente un album : la page de l'album d'abord (pas celle d'un
+/// morceau), puis l'ordre alphabétique pour que le choix soit stable d'un appel à l'autre.
+fn page_rank(url: &str) -> (bool, &str) {
+    (crate::local::page_kind(url) != Some(crate::local::EntryKind::Album), url)
+}
+
 /// Albums téléchargés dans les `roots` (index de chaque racine), triés par artiste puis par titre.
 /// Les entrées dont le dossier a disparu ou n'a plus d'album.json sont ignorées ; un même dossier
-/// n'apparaît qu'une fois (album téléchargé via la page de l'album et via celle d'un morceau).
+/// n'apparaît qu'une fois (album téléchargé via la page de l'album et via celle d'un morceau), avec pour
+/// `page_url` la page de l'album si l'index la connaît.
 pub fn list_albums(roots: &[PathBuf]) -> Vec<LocalAlbum> {
-    let mut seen = std::collections::HashSet::new();
+    let mut seen = HashSet::new();
     let mut out = vec![];
     for root in roots {
-        for (url, e) in load_index(root).albums {
-            if !e.dir.join("album.json").is_file() || !seen.insert(e.dir.clone()) {
+        let idx = shared_index(root);
+        // L'index a une entrée par page (album + chaque morceau) : on les regroupe par dossier. Garder « la première
+        // vue » dépendrait de l'ordre de la table, qui change d'une lecture à l'autre.
+        let mut by_dir: HashMap<&Path, (&String, &IndexEntry)> = HashMap::new();
+        for (url, e) in &idx.albums {
+            by_dir
+                .entry(e.dir.as_path())
+                .and_modify(|cur| {
+                    if page_rank(url) < page_rank(cur.0) {
+                        *cur = (url, e);
+                    }
+                })
+                .or_insert((url, e));
+        }
+        for (url, e) in by_dir.into_values() {
+            if !seen.insert(e.dir.clone()) || !e.dir.join("album.json").is_file() {
                 continue;
             }
             let cover = e.dir.join("cover.jpg");
             let cover_url = cover.is_file().then(|| format!("file://{}", cover.display()));
-            out.push(LocalAlbum { page_url: url, dir: e.dir, title: e.title, artist: e.artist, tracks: e.tracks, cover_url });
+            out.push(LocalAlbum {
+                page_url: url.clone(),
+                dir: e.dir.clone(),
+                title: e.title.clone(),
+                artist: e.artist.clone(),
+                tracks: e.tracks,
+                cover_url,
+            });
         }
     }
     out.sort_by_key(|a| (a.artist.to_lowercase(), a.title.to_lowercase(), a.dir.clone()));
@@ -325,6 +391,7 @@ pub fn delete_album(dir: &Path, roots: &[PathBuf]) -> Result<()> {
         }
         fs::remove_dir_all(&canon).with_context(|| format!("suppression de {} impossible", dir.display()))?;
     }
+    let _guard = crate::fsutil::store_lock();
     for root in roots {
         let mut idx = load_index(root);
         let before = idx.albums.len();
@@ -403,15 +470,26 @@ pub fn combine_albums(title: &str, albums: Vec<Album>) -> Option<Album> {
 pub fn find_local_track(t: &Track, roots: &[PathBuf]) -> Option<PathBuf> {
     let norm = |s: &str| s.trim().to_lowercase();
     let pages: Vec<&str> = [t.url.as_deref(), t.album_url.as_deref()].into_iter().flatten().collect();
+    let (want_album, want_title) = (norm(&t.album), norm(&t.title));
     for root in roots {
-        let idx = load_index(root);
+        let idx = shared_index(root);
+        // L'index a une entrée par page (album + chaque morceau) : un même dossier y figure plusieurs fois.
+        // Chaque dossier n'est examiné, et son album.json lu, qu'une seule fois. Il l'est de nouveau seulement si une clé
+        // qui est une page de la piste apporte le repli par numéro que les clés « par titre » n'ont pas.
+        let mut albums: HashMap<&Path, Option<Album>> = HashMap::new();
+        let mut with_number: HashMap<&Path, bool> = HashMap::new();
         for (key, entry) in &idx.albums {
             let by_url = pages.contains(&key.as_str());
-            if !by_url && (t.album.trim().is_empty() || norm(&entry.title) != norm(&t.album)) {
+            if !by_url && (want_album.is_empty() || norm(&entry.title) != want_album) {
                 continue;
             }
-            let Ok(album) = album_from_dir(&entry.dir) else { continue };
-            let found = album.tracks.iter().find(|x| norm(&x.title) == norm(&t.title)).or_else(|| {
+            let dir = entry.dir.as_path();
+            if with_number.get(dir).is_some_and(|&n| n || !by_url) {
+                continue;
+            }
+            with_number.insert(dir, by_url);
+            let Some(album) = albums.entry(dir).or_insert_with(|| album_from_dir(dir).ok()).as_ref() else { continue };
+            let found = album.tracks.iter().find(|x| norm(&x.title) == want_title).or_else(|| {
                 if by_url {
                     album.tracks.iter().find(|x| x.number == t.number)
                 } else {
@@ -555,7 +633,7 @@ mod tests {
         let root = temp_root();
         let url = "https://noah390.bandcamp.com/track/lacunae";
         let album = bandcamp::fetch_album_auth(url, None).unwrap();
-        let dir = download_album(&album, &root, None).unwrap();
+        let dir = download_album(&album, &root).unwrap();
         assert!(dir.join("album.json").exists());
         assert!(is_downloaded(url, &root));
         assert!(is_downloaded("https://noah390.bandcamp.com/album/lacunae", &root)); // page de l'album aussi indexée
@@ -589,6 +667,87 @@ mod tests {
         a.tracks[0].local_file = Some(PathBuf::from("01 - x.mp3"));
         fs::write(dir.join("01 - x.mp3"), b"ID3").unwrap();
         fs::write(dir.join("album.json"), serde_json::to_vec_pretty(&a).unwrap()).unwrap();
+    }
+
+    #[test]
+    fn shared_index_follows_the_file() {
+        let root = tmp("shared-index");
+        assert!(shared_index(&root).albums.is_empty()); // pas de fichier : index vide
+        let entry = IndexEntry { dir: root.join("a"), title: "T".into(), artist: "A".into(), at: 1, tracks: 1 };
+        let mut idx = Index::default();
+        idx.albums.insert("u1".into(), entry.clone());
+        save_index(&root, &idx).unwrap();
+        assert!(shared_index(&root).albums.contains_key("u1")); // écriture vue tout de suite
+        assert!(Arc::ptr_eq(&shared_index(&root), &shared_index(&root)), "pas de relecture tant que le fichier ne change pas");
+        idx.albums.insert("u2".into(), entry);
+        save_index(&root, &idx).unwrap();
+        assert!(shared_index(&root).albums.contains_key("u2"));
+        fs::remove_file(root.join("index.json")).unwrap();
+        assert!(shared_index(&root).albums.is_empty());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn find_local_track_with_several_index_keys_per_album() {
+        let root = tmp("several-keys");
+        let dir = root.join("Noah").join("Lacunae");
+        fake_downloaded(&dir, "https://noah390.bandcamp.com/album/lacunae", "Noah", "Lacunae");
+        let entry = IndexEntry { dir: dir.clone(), title: "Lacunae".into(), artist: "Noah".into(), at: 1, tracks: 1 };
+        let mut idx = Index::default();
+        // Le même dossier sous plusieurs clés : page de l'album et pages de morceaux.
+        for key in [
+            "https://noah390.bandcamp.com/album/lacunae",
+            "https://noah390.bandcamp.com/track/lacunae",
+            "https://noah390.bandcamp.com/track/autre",
+        ] {
+            idx.albums.insert(key.into(), entry.clone());
+        }
+        let roots = vec![root.clone()];
+        // Titre inconnu : la piste est retrouvée par son numéro grâce à l'adresse de SA page, quel que soit l'ordre
+        // dans lequel la table d'index est parcourue (clé « par titre » vue avant ou après la clé « par adresse »).
+        let mut net = sample_album("https://noah390.bandcamp.com/album/lacunae").tracks[0].clone();
+        net.title = "Titre inconnu".into();
+        net.url = Some("https://noah390.bandcamp.com/track/lacunae".into());
+        for _ in 0..20 {
+            // Chaque relecture de l'index construit une table à l'ordre d'itération différent.
+            save_index(&root, &idx).unwrap();
+            assert!(find_local_track(&net, &roots).is_some());
+        }
+        // Ni titre, ni page, ni album connus : rien.
+        net.url = None;
+        net.album = "Ailleurs".into();
+        assert!(find_local_track(&net, &roots).is_none());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn list_albums_prefers_the_album_page() {
+        let root = tmp("list-page-url");
+        let dir = root.join("Noah").join("Lacunae");
+        fake_downloaded(&dir, "https://noah390.bandcamp.com/album/lacunae", "Noah", "Lacunae");
+        let entry = IndexEntry { dir: dir.clone(), title: "Lacunae".into(), artist: "Noah".into(), at: 1, tracks: 1 };
+        let mut idx = Index::default();
+        for key in [
+            "https://noah390.bandcamp.com/track/zzz",
+            "https://noah390.bandcamp.com/album/lacunae",
+            "https://noah390.bandcamp.com/track/aaa",
+        ] {
+            idx.albums.insert(key.into(), entry.clone());
+        }
+        for _ in 0..20 {
+            // Chaque relecture construit une table à l'ordre d'itération différent.
+            save_index(&root, &idx).unwrap();
+            let listed = list_albums(std::slice::from_ref(&root));
+            assert_eq!(listed.len(), 1);
+            assert_eq!(listed[0].page_url, "https://noah390.bandcamp.com/album/lacunae");
+        }
+        // Sans page d'album connue : la première par ordre alphabétique, toujours la même.
+        idx.albums.remove("https://noah390.bandcamp.com/album/lacunae");
+        for _ in 0..20 {
+            save_index(&root, &idx).unwrap();
+            assert_eq!(list_albums(std::slice::from_ref(&root))[0].page_url, "https://noah390.bandcamp.com/track/aaa");
+        }
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]

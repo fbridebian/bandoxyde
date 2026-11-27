@@ -4,7 +4,7 @@
 //! est servie tout de suite et rafraîchie en arrière-plan.
 
 use crate::bandcamp::{self, AlbumInfo};
-use crate::fsutil::{evict_oldest, now_secs as now, stable_hash, write_atomic_private};
+use crate::fsutil::{evict_oldest, now_secs as now, stable_hash, write_atomic_private, EvictCounter, EVICT_EVERY};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
@@ -15,6 +15,8 @@ use std::sync::{Mutex, OnceLock};
 const FRESH_SECS: u64 = 7 * 86_400;
 /// Nombre maximal d'entrées gardées sur disque (au-delà, les plus anciennes partent).
 const MAX_ENTRIES: usize = 2000;
+/// Ménage du dossier : une fois toutes les `EVICT_EVERY` écritures seulement (il liste tout le dossier).
+static EVICT: EvictCounter = EvictCounter::new(EVICT_EVERY);
 
 #[derive(Serialize, Deserialize)]
 struct Entry {
@@ -47,8 +49,8 @@ fn write_in(base: &std::path::Path, url: &str, info: &AlbumInfo) -> Result<()> {
     let entry = Entry { at: now(), info: info.clone() };
     // écriture atomique 0600 (tmp unique : deux threads de rafraîchissement peuvent viser la même URL)
     write_atomic_private(&p, &serde_json::to_vec(&entry)?)?;
-    if let Some(dir) = p.parent() {
-        evict_oldest(dir, MAX_ENTRIES); // plafond du cache disque
+    if let Some(dir) = p.parent().filter(|_| EVICT.tick()) {
+        evict_oldest(dir, MAX_ENTRIES); // plafond du cache disque (dépassé d'au plus EVICT_EVERY − 1 entrées)
     }
     Ok(())
 }

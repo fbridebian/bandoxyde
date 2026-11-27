@@ -318,7 +318,6 @@ impl Actions {
                     tag: xv.tag.text().trim().to_string(),
                     window_days: TIME_WINDOWS.get(ti).map(|(d, _)| *d).unwrap_or(0),
                     geoname_id: place,
-                    ..Default::default()
                 };
                 let loc = if place != 0 { String::new() } else { xv.loc.text().trim().to_string() };
                 let days = p.window_days;

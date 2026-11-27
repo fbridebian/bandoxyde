@@ -60,8 +60,7 @@ pub(crate) fn set_wish_state(btn: &gtk::Button, wished: bool) {
 
 /// Vrai si un élément de `lv` a l'adresse `url`.
 pub(crate) fn list_has_url(lv: &ListView, url: &str) -> bool {
-    (0..lv.store.n_items())
-        .any(|i| lv.store.item(i).and_downcast::<glib::BoxedAnyObject>().is_some_and(|o| o.borrow::<Item>().url.as_deref() == Some(url)))
+    list_entries(&lv.store).any(|o| o.borrow::<ListEntry>().url.as_deref() == Some(url))
 }
 
 /// Remet le ♥ de l'en-tête en phase avec les souhaits (album affiché, liste chargée).
