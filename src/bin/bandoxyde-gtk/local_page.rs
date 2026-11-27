@@ -27,6 +27,7 @@ struct AlbumGroup {
     albums: Vec<(adw::ActionRow, String, usize)>,
 }
 
+/// Construit l'onglet Local : création de playlist, albums téléchargés et playlists locales.
 pub(crate) fn build_local_page() -> LocalView {
     let new_entry = gtk::Entry::builder().placeholder_text("Nom de la nouvelle playlist…").hexpand(true).build();
     let create_btn = gtk::Button::with_label("Créer");
@@ -247,9 +248,9 @@ fn confirm_delete_artist(btn: &gtk::Button, ev_tx: &async_channel::Sender<Event>
     dialog.present();
 }
 
-/// Remplit « Albums locaux » : une ligne dépliable par artiste (▶ = lire tous ses albums, dossier, corbeille = tout supprimer), ses albums dessous
-/// (un clic charge l'album depuis le disque et le lit). La pochette de l'artiste est celle de son premier album ;
-/// celles des albums ne sont chargées qu'au premier dépliage de l'artiste (mémoire et disque ménagés).
+/// Remplit « Albums locaux » : une ligne dépliable par artiste (▶ = lire tous ses albums, dossier, corbeille = tout
+/// supprimer), ses albums dessous (un clic charge l'album depuis le disque et le lit). La pochette de l'artiste est celle
+/// de son premier album ; celles des albums ne sont chargées qu'au premier dépliage de l'artiste (mémoire et disque ménagés).
 pub(crate) fn fill_local_albums(
     lv: &LocalView,
     albums: &[offline::LocalAlbum],

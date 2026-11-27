@@ -39,6 +39,7 @@ pub(crate) struct PlaylistRow {
 }
 
 impl PlaylistRow {
+    /// Résumé de playlist avec son texte de recherche normalisé.
     pub(crate) fn new(summary: PlaylistSummary) -> Self {
         let hay = library::fold(&summary.title);
         Self { summary, hay }
@@ -113,6 +114,7 @@ impl PlaylistView {
     }
 }
 
+/// Met à jour la ligne d'état (« N playlists » ou « n sur N », plus « chargement… » pendant une synchro).
 pub(crate) fn update_playlist_status(pv: &PlaylistView) {
     let total = pv.store.n_items();
     let shown = pv.filtered.n_items();
@@ -123,6 +125,7 @@ pub(crate) fn update_playlist_status(pv: &PlaylistView) {
 /// Enfants (pistes) des playlists dépliées, par adresse de playlist.
 type PlChildren = Rc<RefCell<HashMap<String, gtk::gio::ListStore>>>;
 
+/// Construit l'onglet Playlists : recherche, liste dépliable (pistes lues au premier dépliage) et page de connexion.
 pub(crate) fn build_playlist_page(covers: Rc<CoverCache>, on_login: impl Fn() + 'static) -> Rc<PlaylistView> {
     let login_page = build_login_page(on_login);
 
@@ -163,17 +166,14 @@ pub(crate) fn build_playlist_page(covers: Rc<CoverCache>, on_login: impl Fn() + 
         requested: RefCell::new(HashSet::new()),
         load_tracks,
     });
-    pv.search.connect_search_changed({
-        let pv = pv.clone();
-        move |s| {
-            *pv.query.borrow_mut() = library::fold(s.text().trim());
-            pv.filter.changed(gtk::FilterChange::Different);
-            if pv.filtered.n_items() > 0 {
-                pv.view.scroll_to(0, gtk::ListScrollFlags::NONE, None);
-            }
-            update_playlist_status(&pv);
+    pv.search.connect_search_changed(glib::clone!(@strong pv => move |s| {
+        *pv.query.borrow_mut() = library::fold(s.text().trim());
+        pv.filter.changed(gtk::FilterChange::Different);
+        if pv.filtered.n_items() > 0 {
+            pv.view.scroll_to(0, gtk::ListScrollFlags::NONE, None);
         }
-    });
+        update_playlist_status(&pv);
+    }));
     pv
 }
 
@@ -205,8 +205,9 @@ fn build_filter(query: &Rc<RefCell<String>>) -> gtk::CustomFilter {
     })
 }
 
-/// Arbre playlists → pistes. Un dépliage crée (une fois) les lignes filles de la playlist : d'abord « Chargement… », dont l'affichage
-/// lance la lecture de ses pistes. `create_func` sert aussi à savoir si une ligne a des enfants : elle ne doit donc rien lancer elle-même.
+/// Arbre playlists → pistes. Un dépliage crée (une fois) les lignes filles de la playlist : d'abord « Chargement… »,
+/// dont l'affichage lance la lecture de ses pistes. `create_func` sert aussi à savoir si une ligne a des enfants :
+/// elle ne doit donc rien lancer elle-même.
 fn build_tree_model(filtered: &gtk::FilterListModel, children: &PlChildren) -> gtk::TreeListModel {
     let children = children.clone();
     gtk::TreeListModel::new(filtered.clone(), false, false, move |obj| {
@@ -322,25 +323,22 @@ fn build_node_factory(covers: Rc<CoverCache>, load_tracks: TrackLoader) -> gtk::
         let Some(item) = item.downcast_ref::<gtk::ListItem>() else { return };
         item.set_child(Some(&build_row_widget()));
     });
-    factory.connect_bind({
-        let covers = covers.clone();
-        move |_, item| {
-            let Some(item) = item.downcast_ref::<gtk::ListItem>() else { return };
-            let Some(tree_row) = item.item().and_downcast::<gtk::TreeListRow>() else { return };
-            let Some(expander) = item.child().and_downcast::<gtk::TreeExpander>() else { return };
-            expander.set_list_row(Some(&tree_row));
-            let Some(obj) = tree_row.item().and_downcast::<glib::BoxedAnyObject>() else { return };
-            let Some(parts) = RowParts::from_expander(&expander) else { return };
-            let to_load = parts.show(&obj.borrow::<PlNode>(), &covers);
-            // La ligne « Chargement… » n'existe que sous une playlist dépliée : son affichage déclenche la lecture des pistes.
-            if let Some(url) = to_load {
-                let load = load_tracks.borrow().clone();
-                if let Some(load) = load {
-                    load(url);
-                }
+    factory.connect_bind(glib::clone!(@strong covers => move |_, item| {
+        let Some(item) = item.downcast_ref::<gtk::ListItem>() else { return };
+        let Some(tree_row) = item.item().and_downcast::<gtk::TreeListRow>() else { return };
+        let Some(expander) = item.child().and_downcast::<gtk::TreeExpander>() else { return };
+        expander.set_list_row(Some(&tree_row));
+        let Some(obj) = tree_row.item().and_downcast::<glib::BoxedAnyObject>() else { return };
+        let Some(parts) = RowParts::from_expander(&expander) else { return };
+        let to_load = parts.show(&obj.borrow::<PlNode>(), &covers);
+        // La ligne « Chargement… » n'existe que sous une playlist dépliée : son affichage déclenche la lecture des pistes.
+        if let Some(url) = to_load {
+            let load = load_tracks.borrow().clone();
+            if let Some(load) = load {
+                load(url);
             }
         }
-    });
+    }));
     factory.connect_unbind(move |_, item| {
         let Some(item) = item.downcast_ref::<gtk::ListItem>() else { return };
         let Some(expander) = item.child().and_downcast::<gtk::TreeExpander>() else { return };

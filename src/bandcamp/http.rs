@@ -208,6 +208,8 @@ pub fn origin_of(url: &str) -> String {
     join_location(url, "/")
 }
 
+/// Résout `loc` (en-tête `Location`) par rapport à `current` : une adresse absolue est gardée telle quelle,
+/// sinon elle est relative à l'hôte courant.
 pub(crate) fn join_location(current: &str, loc: &str) -> String {
     if loc.starts_with("http://") || loc.starts_with("https://") {
         return loc.to_string();
@@ -222,6 +224,8 @@ pub(crate) fn join_location(current: &str, loc: &str) -> String {
     }
 }
 
+/// Télécharge une page HTML. Le cookie `identity` n'est joint que pour les domaines bandcamp.com (`is_cookie_target`) ;
+/// les redirections sont suivies à la main (6 au plus).
 pub fn fetch_page(url: &str, identity: Option<&str>) -> Result<String> {
     let agent = agent_noredir();
     let mut current = url.to_string();

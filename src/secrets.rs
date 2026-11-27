@@ -29,6 +29,8 @@ pub fn clean(raw: &str) -> String {
     s.trim().trim_end_matches(';').trim_matches('"').to_string()
 }
 
+/// Enregistre le cookie dans le trousseau du système, sinon dans un fichier 0600 (`Stored` dit où) ;
+/// un ancien fichier de repli est supprimé quand le trousseau convient.
 pub fn save(identity: &str) -> Result<Stored> {
     let kr = keyring::Entry::new(SERVICE, USER).and_then(|e| e.set_password(identity));
     if kr.is_ok() {
@@ -44,6 +46,7 @@ pub fn save(identity: &str) -> Result<Stored> {
     Ok(Stored::File(path))
 }
 
+/// Cookie enregistré (trousseau d'abord, puis fichier de repli) ; `None` s'il n'y en a pas.
 pub fn load() -> Option<String> {
     if let Ok(pw) = keyring::Entry::new(SERVICE, USER).and_then(|e| e.get_password()) {
         if !pw.is_empty() {

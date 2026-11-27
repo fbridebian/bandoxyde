@@ -93,14 +93,18 @@ fn redirect_keeps_semantics(status: u16, method: &str) -> bool {
 }
 
 impl Account {
+    /// Client pour le cookie `identity` donné (aucune requête n'est faite ici).
     pub fn new(identity: &str) -> Self {
         Self { identity: identity.to_string() }
     }
 
+    /// Cookie `identity` de ce compte.
     pub(crate) fn identity(&self) -> &str {
         &self.identity
     }
 
+    /// Requête authentifiée (`method`, `url`, corps JSON facultatif) vers bandcamp.com ; renvoie le corps de la réponse.
+    /// Les redirections sont suivies à la main (4 au plus) et le cookie ne part que vers bandcamp.com en https.
     pub(crate) fn request(&self, method: &str, url: &str, body: Option<String>) -> Result<String> {
         use crate::bandcamp::{agent_noredir, call_with_retry, join_location};
         let mut current = url.to_string();
@@ -174,6 +178,7 @@ impl Account {
     }
 }
 
+/// Extrait l'identifiant, le nom et l'adresse du fan de la réponse JSON de `collection_summary`.
 pub fn parse_fan(raw: &str) -> Result<Fan> {
     let s: RawSummary = serde_json::from_str(raw).context("réponse collection_summary illisible")?;
     let inner = s.collection_summary;
@@ -188,6 +193,7 @@ pub fn parse_fan(raw: &str) -> Result<Fan> {
     })
 }
 
+/// Analyse une page de liste (collection ou souhaits) : éléments, jeton de pagination et indicateur « encore des éléments ».
 pub fn parse_page(raw: &str) -> Result<Page> {
     let p: RawPage = serde_json::from_str(raw).context("réponse de liste illisible")?;
     let items = p

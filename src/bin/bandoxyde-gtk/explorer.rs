@@ -279,7 +279,8 @@ fn build_result_factory(covers: &Rc<CoverCache>, row_menu: &RowMenu, play_row: &
             }
         }));
         row.append(&play_btn);
-        // ⋮ : menu contextuel (lire, ajouter à la file, playlist locale, télécharger, ouvrir sur Bandcamp ; pour un artiste, tous ses albums).
+        // ⋮ : menu contextuel (lire, ajouter à la file, playlist locale, télécharger, ouvrir sur Bandcamp ;
+        // pour un artiste, tous ses albums).
         let more_btn = gtk::Button::from_icon_name("view-more-symbolic");
         more_btn.add_css_class("flat");
         more_btn.set_valign(gtk::Align::Center);
@@ -345,6 +346,7 @@ fn build_result_factory(covers: &Rc<CoverCache>, row_menu: &RowMenu, play_row: &
     factory
 }
 
+/// Construit l'onglet Explorer : recherche globale, filtres du discover (genre, tri, tag, lieu, période), liste des résultats et statut.
 pub(crate) fn build_explorer_page(covers: Rc<CoverCache>) -> Rc<ExplorerView> {
     let search = gtk::SearchEntry::builder().placeholder_text("Rechercher sur Bandcamp…").hexpand(true).build();
 

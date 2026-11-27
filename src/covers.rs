@@ -64,6 +64,8 @@ pub fn is_cached(url: &str) -> bool {
     cache_path(url).is_some_and(|p| p.exists())
 }
 
+/// Octets de la pochette `url` : fichier local (`file://`) ou adresse https (toute autre adresse est refusée), avec cache disque ;
+/// une pochette absente ou corrompue du cache est retéléchargée.
 pub fn fetch(url: &str) -> Result<Vec<u8>> {
     // Pochette d'un album téléchargé hors ligne : fichier local.
     if let Some(p) = url.strip_prefix("file://") {

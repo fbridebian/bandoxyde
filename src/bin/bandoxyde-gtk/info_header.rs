@@ -121,6 +121,7 @@ pub(crate) fn sync_header_buttons(ui: &Ui) {
     refresh_download_btn(h, &url);
 }
 
+/// Étiquette de texte d'info (alignée à gauche, retour à la ligne) avec les classes CSS `classes`.
 pub(crate) fn info_label(classes: &[&str]) -> gtk::Label {
     let l = gtk::Label::builder().xalign(0.0).wrap(true).wrap_mode(gtk::pango::WrapMode::WordChar).build();
     for c in classes {
@@ -129,6 +130,7 @@ pub(crate) fn info_label(classes: &[&str]) -> gtk::Label {
     l
 }
 
+/// Construit l'en-tête d'album : pochette, titre, artiste, date, tags, « À propos », crédits et boutons.
 pub(crate) fn build_album_header() -> AlbumHeader {
     let cover = gtk::Image::from_icon_name(PLACEHOLDER_ICON);
     cover.set_pixel_size(COVER_SIZE);
@@ -220,6 +222,7 @@ pub(crate) fn build_album_header() -> AlbumHeader {
     AlbumHeader { root, cover, title, artist, meta, tags, link, about_list, about_row, about_text, add_btn, wish_btn, owned_icon, dl_btn }
 }
 
+/// Remplit l'en-tête avec `info` et l'affiche ; les champs absents sont masqués.
 pub(crate) fn set_album(h: &AlbumHeader, info: &AlbumInfo, covers: &CoverCache) {
     h.root.set_visible(true);
     let show = |l: &gtk::Label, text: &str| {

@@ -106,6 +106,7 @@ pub struct SearchHit {
     pub art_url: Option<String>,
 }
 
+/// Libellé français d'un genre de résultat (`a` album, `t` morceau, `b` artiste).
 pub fn kind_label(kind: char) -> &'static str {
     match kind {
         'a' => "album",

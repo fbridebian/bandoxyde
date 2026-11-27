@@ -188,12 +188,15 @@ pub struct Player {
 }
 
 impl Player {
+    /// Crée un lecteur sur la sortie audio par défaut, avec `queue` pour file ; échoue si aucune sortie n'est disponible.
     pub fn new(queue: Vec<Track>) -> Result<Self> {
         let device = cpal::default_host().default_output_device().context("aucune sortie audio disponible")?;
         let cfg = device.default_output_config().context("configuration audio illisible")?;
         let stream_rate = cfg.sample_rate().0;
         let stream_channels = cfg.channels();
         let (_stream, handle) = OutputStream::try_from_device(&device).context("ouverture de la sortie audio impossible")?;
+        // Graine de l'ordre aléatoire : nanosecondes (`now_secs()` est trop grossier : deux lancements dans la même seconde
+        // donneraient le même ordre).
         let seed = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_nanos() as u64)
@@ -243,6 +246,7 @@ impl Player {
         self.identity = identity;
     }
 
+    /// Arrête la lecture et abandonne la piste chaînée en gapless ; la file est conservée.
     pub fn stop(&mut self) {
         self.appended = None;
         if let Some(s) = self.sink.take() {
@@ -263,14 +267,17 @@ impl Player {
         }
     }
 
+    /// File d'attente complète.
     pub fn queue(&self) -> &[Track] {
         &self.queue
     }
 
+    /// Indice de la piste courante dans la file.
     pub fn current_index(&self) -> usize {
         self.current
     }
 
+    /// Piste courante ; `None` si l'indice ne désigne aucune piste (file vide).
     pub fn current_track(&self) -> Option<&Track> {
         self.queue.get(self.current)
     }
@@ -407,33 +414,40 @@ impl Player {
         self.sink.as_ref().map_or(0.0, |s| (self.base + s.get_pos()).as_secs_f64())
     }
 
+    /// Vrai si une piste est chargée et en pause.
     pub fn is_paused(&self) -> bool {
         self.sink.as_ref().is_some_and(|s| s.is_paused())
     }
 
+    /// Lecture aléatoire activée ?
     pub fn shuffle(&self) -> bool {
         self.seq.shuffle()
     }
 
+    /// Active ou désactive l'aléatoire ; la prochaine piste est repréparée.
     pub fn set_shuffle(&mut self, on: bool) {
         self.seq.set_shuffle(on);
         self.prefetch_next();
     }
 
+    /// Inverse l'aléatoire et renvoie le nouvel état.
     pub fn toggle_shuffle(&mut self) -> bool {
         self.set_shuffle(!self.seq.shuffle());
         self.seq.shuffle()
     }
 
+    /// Mode de répétition courant.
     pub fn repeat(&self) -> RepeatMode {
         self.seq.repeat()
     }
 
+    /// Change le mode de répétition ; la prochaine piste est repréparée (le bouclage de fin de file change).
     pub fn set_repeat(&mut self, r: RepeatMode) {
         self.seq.set_repeat(r);
         self.prefetch_next(); // le bouclage de fin de file change la « prochaine » piste
     }
 
+    /// Passe au mode de répétition suivant (voir `RepeatMode::cycle`) et le renvoie.
     pub fn cycle_repeat(&mut self) -> RepeatMode {
         let r = self.seq.repeat().cycle();
         self.set_repeat(r);
@@ -481,6 +495,7 @@ impl Player {
         }
     }
 
+    /// Bascule pause / lecture ; renvoie vrai si le lecteur est en pause après l'appel.
     pub fn toggle_pause(&mut self) -> bool {
         match &self.sink {
             Some(s) if s.is_paused() => {
@@ -495,6 +510,7 @@ impl Player {
         }
     }
 
+    /// Ajoute `delta` au volume (borné à 0,0–1,5) et renvoie le nouveau volume.
     pub fn change_volume(&mut self, delta: f32) -> f32 {
         self.volume = (self.volume + delta).clamp(0.0, 1.5);
         if let Some(s) = &self.sink {

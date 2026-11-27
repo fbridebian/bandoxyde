@@ -1,6 +1,8 @@
 //! Écriture d'un album sur disque : pistes mp3, pochette, `album.json`, mise en place atomique et mise à jour de l'index.
 
-use super::*;
+use super::albums::album_from_dir;
+use super::index::{load_index, save_index, IndexEntry};
+use super::paths::{album_dir_for, sanitize};
 use crate::bandcamp::{self, Album, Track};
 use crate::fsutil::now_secs as now;
 use anyhow::{bail, Context, Result};

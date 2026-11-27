@@ -25,6 +25,7 @@ pub(crate) struct Actions {
 }
 
 impl Actions {
+    /// Assemble toutes les actions (une fonction `make_*` chacune) à partir des widgets de `ui`.
     pub(crate) fn new(ui: &Ui) -> Actions {
         let play_local = make_play_local(ui);
         Actions {

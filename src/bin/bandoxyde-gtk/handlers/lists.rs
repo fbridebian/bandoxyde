@@ -103,7 +103,7 @@ pub(super) fn on_lists(ui: &Ui, ev: Event) {
                     // Cache hors ligne : après une synchro réussie, pré-télécharge en
                     // arrière-plan les infos d'album + pochettes (une fois par session).
                     if !offline_prefetched.replace(true) {
-                        if let (Some(id), Some(fan)) = (state.identity.borrow().clone(), state.fan.borrow().clone()) {
+                        if let (Some(id), Some(fan)) = (identity(state), state.fan.borrow().clone()) {
                             thread::spawn(move || {
                                 let _ = library::prefetch_offline(Some(&id), fan.id, 100);
                             });

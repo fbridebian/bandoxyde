@@ -15,6 +15,7 @@ pub enum RepeatMode {
 }
 
 impl RepeatMode {
+    /// Mode suivant : Off → All → One → Off.
     pub fn cycle(self) -> Self {
         match self {
             Self::Off => Self::All,
@@ -22,6 +23,7 @@ impl RepeatMode {
             Self::One => Self::Off,
         }
     }
+    /// Libellé français du mode.
     pub fn label(self) -> &'static str {
         match self {
             Self::Off => "répétition désactivée",
@@ -46,6 +48,7 @@ pub struct Sequencer {
 }
 
 impl Sequencer {
+    /// Séquenceur vide ; `seed` initialise le générateur pseudo-aléatoire de l'ordre « en sac ».
     pub fn new(seed: u64) -> Self {
         Self { n: 0, current: None, shuffle: false, repeat: RepeatMode::Off, upcoming: vec![], history: vec![], rng: seed | 1 }
     }
@@ -80,18 +83,22 @@ impl Sequencer {
         self.upcoming = if self.shuffle { self.shuffled_except(None) } else { vec![] };
     }
 
+    /// Indice de la piste en cours ; `None` tant qu'aucune n'a été choisie.
     pub fn current(&self) -> Option<usize> {
         self.current
     }
 
+    /// Lecture aléatoire activée ?
     pub fn shuffle(&self) -> bool {
         self.shuffle
     }
 
+    /// Mode de répétition courant.
     pub fn repeat(&self) -> RepeatMode {
         self.repeat
     }
 
+    /// Active ou désactive l'aléatoire : l'historique est vidé et, à l'activation, un cycle est tiré (sans la piste courante).
     pub fn set_shuffle(&mut self, on: bool) {
         if on == self.shuffle {
             return;
@@ -101,6 +108,7 @@ impl Sequencer {
         self.upcoming = if on { self.shuffled_except(self.current) } else { vec![] };
     }
 
+    /// Change le mode de répétition ; un nouveau cycle aléatoire est tiré si le précédent est épuisé et que la file se répète.
     pub fn set_repeat(&mut self, r: RepeatMode) {
         self.repeat = r;
         self.refill_if_needed();

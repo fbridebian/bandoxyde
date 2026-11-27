@@ -7,15 +7,18 @@ pub(crate) const APP_ID: &str = "io.github.bandoxyde";
 /// Nom officiel de l'application, affiché à l'utilisateur (fenêtre, MPRIS, lanceur).
 pub(crate) const APP_NAME: &str = "Bandoxyde";
 
+/// Durée en secondes → « m:ss » (une valeur négative est ramenée à 0).
 pub(crate) fn fmt_duration(secs: f64) -> String {
     let s = secs.max(0.0) as u64;
     format!("{}:{:02}", s / 60, s % 60)
 }
 
+/// Secondes → `Time` MPRIS (microsecondes).
 pub(crate) fn micros(secs: f64) -> Time {
     Time::from_micros((secs * 1_000_000.0) as i64)
 }
 
+/// Bouton rond, sans cadre, portant l'icône `icon`.
 pub(crate) fn icon_button(icon: &str) -> gtk::Button {
     let b = gtk::Button::from_icon_name(icon);
     b.add_css_class("flat");
@@ -52,6 +55,7 @@ pub(crate) fn collection_tab_icon() -> &'static str {
     first_available_icon(&["folder-music-symbolic", "emblem-music-symbolic", "audio-x-generic-symbolic"], "folder-symbolic")
 }
 
+/// Nom de l'icône de volume (muet, bas, moyen, haut) pour un volume `v` compris entre 0 et 1.
 pub(crate) fn volume_icon(v: f64) -> &'static str {
     if v <= 0.001 {
         "audio-volume-muted-symbolic"
@@ -64,6 +68,7 @@ pub(crate) fn volume_icon(v: f64) -> &'static str {
     }
 }
 
+/// Étiquette de temps (écoulé / total) : discrète, chiffres de largeur fixe, 5 caractères de large.
 pub(crate) fn time_label(text: &str) -> gtk::Label {
     let l = gtk::Label::new(Some(text));
     l.add_css_class("dim-label");
@@ -101,6 +106,7 @@ pub(crate) fn spawn_event(ev_tx: &async_channel::Sender<Event>, work: impl FnOnc
     });
 }
 
+/// Libellé d'un type d'élément de liste (`"t"` → « morceau », sinon « album »).
 pub(crate) fn kind_label(k: &str) -> &'static str {
     match k {
         "t" => "morceau",

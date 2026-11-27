@@ -137,15 +137,12 @@ pub(crate) fn wire_account(ui: &Ui) {
         }));
         d.present();
     }));
-    thread::spawn(move || {
-        let ev = match secrets::load() {
-            None => Event::NoAccount,
-            Some(id) => match Account::new(&id).fan() {
-                Ok((fan, _)) => Event::Account(Ok((fan, id, true))),
-                Err(e) => Event::Account(Err(format!("Session Bandcamp refusée ({e:#}). Reconnecte-toi."))),
-            },
-        };
-        let _ = ev_tx.send_blocking(ev);
+    spawn_event(&ev_tx, || match secrets::load() {
+        None => Event::NoAccount,
+        Some(id) => match Account::new(&id).fan() {
+            Ok((fan, _)) => Event::Account(Ok((fan, id, true))),
+            Err(e) => Event::Account(Err(format!("Session Bandcamp refusée ({e:#}). Reconnecte-toi."))),
+        },
     });
 }
 

@@ -1,6 +1,10 @@
 //! Tests de `offline` (sans réseau, hors `live_*`) : noms sûrs, index partagé, relecture depuis le disque, liste des albums,
 //! remplacement atomique et suppression.
 
+use super::albums::is_safe_relative;
+use super::download::swap_into_place;
+use super::index::save_index;
+use super::paths::MAX_NAME_BYTES;
 use super::*;
 use crate::bandcamp::{self, Album, AlbumInfo, Release, Track};
 use std::fs;

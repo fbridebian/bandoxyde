@@ -44,6 +44,7 @@ pub struct Cached {
     pub items: Vec<Item>,
 }
 
+/// Clé d'unicité d'un élément : son adresse, à défaut « artiste|titre ».
 pub fn key(it: &Item) -> String {
     match &it.url {
         Some(u) => u.clone(),
@@ -129,11 +130,13 @@ pub fn prefetch_offline(identity: Option<&str>, fan_id: i64, max: usize) -> Resu
     Ok(n)
 }
 
+/// Lit le cache disque de la liste `kind` du fan `fan_id` ; `None` s'il est absent ou illisible.
 pub fn load(kind: ListKind, fan_id: i64) -> Option<Cached> {
     let raw = fs::read(path(kind, fan_id)?).ok()?;
     serde_json::from_slice(&raw).ok() // fichier illisible ou ancien format : on repart de zéro
 }
 
+/// Écrit le cache disque de la liste (écriture atomique, droits 0600).
 pub fn save(kind: ListKind, fan_id: i64, cached: &Cached) -> Result<()> {
     let p = path(kind, fan_id).context("dossier de cache introuvable")?;
     // Données personnelles (ta collection) : dossier et fichier réservés à ton utilisateur.

@@ -16,6 +16,7 @@ pub(crate) struct ListEntry {
 }
 
 impl ListEntry {
+    /// Enveloppe un élément avec son texte de recherche normalisé et la clé de son artiste, calculés une seule fois.
     pub(crate) fn new(item: Item) -> Self {
         let hay = library::search_text(&item);
         let artist_key = item.url.as_deref().and_then(locations::artist_key);
@@ -39,6 +40,7 @@ pub(crate) const FILTER_DEBOUNCE: Duration = Duration::from_millis(250);
 pub(crate) struct Debounce(Rc<Cell<u32>>);
 
 impl Debounce {
+    /// Exécute `f` après `delay`, sauf si `call` est rappelé entre-temps : seul le dernier appel compte.
     pub(crate) fn call(&self, delay: Duration, f: impl FnOnce() + 'static) {
         let id = self.0.get().wrapping_add(1);
         self.0.set(id);
@@ -182,14 +184,9 @@ pub(super) fn build_filter_button(tag: &gtk::Entry, loc: &gtk::Entry, sort_dd: &
         btn.set_tooltip_text(Some(if active { "Filtres actifs (tag ou lieu)" } else { "Filtres : tag, lieu, ordre des artistes" }));
     }));
     for e in [tag, loc] {
-        e.connect_changed({
-            let refresh = refresh.clone();
-            move |_| refresh()
-        });
-        e.connect_activate({
-            let pop = pop.clone();
-            move |_| pop.popdown() // Entrée : referme le popover, le filtre est déjà appliqué
-        });
+        e.connect_changed(glib::clone!(@strong refresh => move |_| refresh()));
+        // Entrée : referme le popover, le filtre est déjà appliqué.
+        e.connect_activate(glib::clone!(@strong pop => move |_| pop.popdown()));
     }
     clear_btn.connect_clicked(glib::clone!(@strong tag, @strong loc => move |_| {
         tag.set_text("");

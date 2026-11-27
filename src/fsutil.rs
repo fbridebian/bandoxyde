@@ -47,6 +47,8 @@ fn lock_file() -> Option<fs::File> {
     }
 }
 
+/// Prend le verrou d'écriture des fichiers de données (verrou du processus, puis `flock`). À garder pendant tout un cycle
+/// lire → modifier → réécrire.
 pub(crate) fn store_lock() -> StoreGuard {
     // Un thread qui a paniqué ne doit pas bloquer à jamais les écritures suivantes : le fichier,
     // lui, est toujours cohérent (écriture atomique).

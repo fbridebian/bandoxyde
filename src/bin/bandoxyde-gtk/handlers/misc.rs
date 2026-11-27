@@ -102,10 +102,9 @@ pub(super) fn on_misc(ui: &Ui, act: &Actions, ev: Event) {
 
 /// Résultats de l'Explorer (recherche, discover, vue d'un artiste) : filtres visibles, lignes du store, statut.
 fn on_explorer(ui: &Ui, mode: XMode, page: u32, result: Result<(Vec<XRow>, u64), String>, append: bool, artist: bool) {
-    let Ui { toasts, xv, x_state, .. } = ui;
     // Mise à jour différée à l'idle : évite de modifier la vue pendant la
     // présentation d'une frame (warning Gdk « discarded frame » au changement d'onglet).
-    let (xv, x_state, toasts) = (xv.clone(), x_state.clone(), toasts.clone());
+    let Ui { toasts, xv, x_state, .. } = ui.clone();
     glib::idle_add_local_once(move || {
         xv.filters.set_visible(mode == XMode::Discover);
         // Filtre Tout / Artistes / Albums / Morceaux : pour toute recherche. La vue d'un artiste n'a pas de

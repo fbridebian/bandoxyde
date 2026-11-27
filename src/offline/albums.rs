@@ -1,7 +1,7 @@
 //! Albums déjà téléchargés : relecture depuis le disque, liste de l'onglet Local, suppression, file réunie
 //! de plusieurs albums et recherche du fichier local d'une piste.
 
-use super::*;
+use super::index::{load_index, save_index, shared_index, IndexEntry};
 use crate::bandcamp::{Album, Track};
 use anyhow::{bail, Context, Result};
 use std::collections::{HashMap, HashSet};

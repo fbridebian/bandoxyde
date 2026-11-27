@@ -55,6 +55,7 @@ pub(crate) struct CoverCache {
 }
 
 impl CoverCache {
+    /// Cache de pochettes ; `tx` reçoit les adresses à télécharger (lues par les threads de `start_workers`).
     pub(crate) fn new(tx: Sender<String>) -> Rc<Self> {
         Rc::new(Self {
             tx,
@@ -66,6 +67,8 @@ impl CoverCache {
         })
     }
 
+    /// Affiche la pochette `url` dans `img` : texture en cache, sinon icône provisoire puis téléchargement (une requête par adresse ;
+    /// un échec récent n'est pas réessayé tout de suite). `None` : remet l'icône et désinscrit la ligne recyclée.
     pub(crate) fn show(&self, img: &gtk::Image, url: Option<&str>) {
         let Some(url) = url else {
             // Ligne recyclée : on ne recevra plus la pochette attendue, on se désinscrit.
@@ -108,6 +111,8 @@ impl CoverCache {
         self.failed_at.borrow_mut().record(url, Instant::now());
     }
 
+    /// Pochette téléchargée : décodée en texture, gardée en cache et affichée dans les images qui l'attendaient ;
+    /// des octets illisibles comptent comme un échec (`failed`).
     pub(crate) fn arrived(&self, url: String, bytes: Vec<u8>) {
         let Ok(tex) = gtk::gdk::Texture::from_bytes(&glib::Bytes::from_owned(bytes)) else {
             self.failed(&url);

@@ -19,6 +19,7 @@ pub fn load() -> HashMap<String, Vec<String>> {
     path().and_then(|p| std::fs::read(p).ok()).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
 }
 
+/// Écrit le cache disque des tags d'albums (écriture atomique, droits 0600).
 pub fn save(map: &HashMap<String, Vec<String>>) -> Result<()> {
     let p = path().context("dossier de cache introuvable")?;
     fsutil::save_private(&p, &serde_json::to_vec(map)?)?;

@@ -106,6 +106,7 @@ fn wrap_entries(items: Vec<Item>) -> Vec<glib::BoxedAnyObject> {
     items.into_iter().map(|it| glib::BoxedAnyObject::new(ListEntry::new(it))).collect()
 }
 
+/// Met à jour la ligne d'état de la liste (éléments affichés sur le total, artistes, filtres actifs).
 pub(crate) fn update_status(lv: &ListView) {
     let total = lv.store.n_items();
     let shown = lv.filtered.n_items();
@@ -152,6 +153,8 @@ fn build_login_page(on_login: impl Fn() + 'static) -> adw::StatusPage {
         .build()
 }
 
+/// Construit la page d'une liste (Collection ou Souhaits selon `kind`) : barre, filtres, liste virtualisée et page de connexion
+/// (`on_login` est appelé par son bouton).
 pub(crate) fn build_list_page(kind: ListKind, covers: Rc<CoverCache>, locs: Rc<LocFilter>, on_login: impl Fn() + 'static) -> Rc<ListView> {
     let login_page = build_login_page(on_login);
 

@@ -20,18 +20,18 @@ pub(crate) use std::sync::{Arc, Mutex};
 pub(crate) use std::thread;
 pub(crate) use std::time::Duration;
 
-pub(crate) use crate::actions::*;
-pub(crate) use crate::audio::*;
-pub(crate) use crate::collection::*;
-pub(crate) use crate::common::*;
-pub(crate) use crate::cover_cache::*;
-pub(crate) use crate::dialogs::*;
-pub(crate) use crate::downloads::*;
-pub(crate) use crate::events::*;
-pub(crate) use crate::explorer::*;
-pub(crate) use crate::guard::*;
-pub(crate) use crate::info_header::*;
-pub(crate) use crate::list_menu::*;
-pub(crate) use crate::local_page::*;
-pub(crate) use crate::playlists_page::*;
-pub(crate) use crate::ui::*;
+pub(crate) use crate::actions::*; // Actions (chargements en arrière-plan, `make_*`)
+pub(crate) use crate::audio::*; // audio_thread
+pub(crate) use crate::collection::*; // ListView, ListEntry, LocFilter, Debounce, build_list_page… (détail : `collection/mod.rs`)
+pub(crate) use crate::common::*; // State, identity, err_text, spawn_event, toast, icon_button, fmt_duration…
+pub(crate) use crate::cover_cache::*; // CoverCache
+pub(crate) use crate::dialogs::*; // show_login
+pub(crate) use crate::downloads::*; // start_single_download, start_batch_download, download_displayed, choose_download_dir
+pub(crate) use crate::events::*; // Cmd, Event
+pub(crate) use crate::explorer::*; // ExplorerView, build_explorer_page
+pub(crate) use crate::guard::*; // DoneGuard
+pub(crate) use crate::info_header::*; // AlbumHeader, sync_header_buttons, set_album, build_album_header
+pub(crate) use crate::list_menu::*; // RowMenu, make_row_menu, toggle_wishlist
+pub(crate) use crate::local_page::*; // LocalView, build_local_page, run_local, add_local_popover
+pub(crate) use crate::playlists_page::*; // PlaylistView, build_playlist_page
+pub(crate) use crate::ui::*; // Ui

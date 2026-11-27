@@ -2,12 +2,24 @@
 //!
 //! Bandcamp n'a pas d'API publique : les infos de lecture sont dans l'attribut
 //! `data-tralbum` d'une balise <script>, au format JSON.
+//!
+//! Contenu (les noms publics sont ré-exportés explicitement ci-dessous : une nouvelle fonction ou un nouveau type public de
+//! `http.rs` ou `parse.rs` doit être ajouté à la liste `pub use` correspondante, sinon il reste invisible hors du module) :
+//! - `http.rs` : agents `ureq`, cadence des requêtes et nouvelles tentatives 429/503 (`call_with_retry`, `set_rate_limit_hook`),
+//!   garde-fous sur l'hôte du cookie (`is_bandcamp_host`, `is_cookie_target`), `fetch_page`, `get_json`, `post_json`, `download` ;
+//! - `parse.rs` : extraction du balisage (`extract_attr`, `extract_attr_after`), types `Track` / `Album` / `AlbumInfo` / `Release`,
+//!   `parse_album`, `parse_album_info`, `parse_release`, `page_album_url`, `describe_keys` ;
+//! - ici : `fetch_tracks`, `fetch_tracks_auth`, `fetch_album_auth`, `fetch_album_info_auth`, `inspect` (réseau + analyse).
 
 mod http;
 mod parse;
 
-pub use http::*;
-pub use parse::*;
+pub use http::{agent, download, fetch_page, get_json, is_bandcamp_host, origin_of, post_json, set_rate_limit_hook};
+pub(crate) use http::{agent_noredir, call_with_retry, is_cookie_target, join_location, USER_AGENT};
+pub use parse::{
+    describe_keys, extract_attr, extract_attr_after, page_album_url, parse_album, parse_album_info, parse_release, Album, AlbumInfo,
+    Release, Track,
+};
 
 use anyhow::Result;
 

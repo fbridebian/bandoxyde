@@ -2,6 +2,7 @@
 
 use crate::prelude::*;
 
+/// Boîte de connexion par cookie `identity` (saisie masquée, option de session éphémère) ; le résultat revient par un `Event`.
 pub(crate) fn show_login(window: &adw::ApplicationWindow, ev_tx: async_channel::Sender<Event>) {
     // Identification par cookie uniquement : Bandcamp bloque le login par formulaire hors
     // navigateur (reCAPTCHA Enterprise sur /login_cb), donc on ne le propose pas.

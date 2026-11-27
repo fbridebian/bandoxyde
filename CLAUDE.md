@@ -1,13 +1,15 @@
 # Bandoxyde : consignes pour les agents de code
 
 Lecteur Bandcamp pour Linux : client terminal `bandoxyde` et interface GTK4/libadwaita `bandoxyde-gtk`. Le noyau (crate `bandoxyde`,
-`src/`) ne dépend pas de l'interface ; l'interface vit dans `src/bin/bandoxyde-gtk/`. La liste des modules est dans le README, section
-« Architecture » : mets-la à jour si tu ajoutes, renommes ou supprimes un module.
+`src/`) ne dépend pas de l'interface ; l'interface vit dans `src/bin/bandoxyde-gtk/`. La liste des modules est dans `ARCHITECTURE.md` :
+mets-la à jour si tu ajoutes, renommes ou supprimes un module.
 
 ## Vérifier avant de rendre
     cargo fmt --check                            # style (rustfmt.toml : 140 colonnes) ; `cargo fmt` pour corriger
     cargo clippy --all-targets -- -D warnings    # aucun avertissement toléré : supprime le code mort, ne le masque pas (voir exceptions)
     cargo test                                   # sans réseau ; les tests `live_*` (`#[ignore]`) interrogent Bandcamp
+    cargo test sequence                          # un seul module : le filtre porte sur le chemin du test (`sequence::tests::…`)
+    cargo test --lib offline                     # noyau seul (crate `bandoxyde`) ; interface : `cargo test --bin bandoxyde-gtk filters`
     xvfb-run -a dbus-run-session -- bash scripts/smoke-gui.sh   # test de fumée de l'interface
 
 - Prérequis : Rust ≥ 1.88, en-têtes ALSA, GTK ≥ 4.12, libadwaita ≥ 1.4, libdbus, `pkg-config`. Sans l'interface :
@@ -20,10 +22,16 @@ Lecteur Bandcamp pour Linux : client terminal `bandoxyde` et interface GTK4/liba
 
 ## Conventions
 - Tout est en français : commentaires, doc comments, messages de l'interface (tutoiement), README. Typographie française (« », …).
+- Ré-exports : `bandcamp/mod.rs` et `offline/mod.rs` listent **explicitement** leurs noms publics (`pub use http::{…};`). Nouvelle fonction ou
+  nouveau type public dans `bandcamp/{http,parse}.rs` ou `offline/*.rs` : ajoute-le à cette liste (et au bloc `//!` du `mod.rs`), sinon il reste
+  invisible hors du module. Un élément `pub(super)` s'importe par son chemin (`use super::index::save_index;`), sans `use super::*;`.
+- Où est défini un nom de l'interface ? `prelude.rs` indique, à côté de chaque module, ses noms principaux ; sinon
+  `grep -rn "fn nom\b" src/bin/bandoxyde-gtk` (les modules de `collection/` sont décrits dans `collection/mod.rs`).
 - Dans le binaire GTK : `pub(crate)`, et `use crate::prelude::*;` (`prelude.rs` est la liste unique des imports communs). Un nouveau
   module = `mod x;` dans `main.rs` + `pub(crate) use crate::x::*;` dans `prelude.rs`, dans l'ordre alphabétique (rustfmt les trie).
-- Identité du compte (cookie) : `identity(&state)` (`common.rs`) plutôt que `state.identity.borrow().clone()` écrit à la main (reste à convertir : `lists.rs`, `list_menu.rs`). Heure Unix : `now_secs()`
-  (noyau, `fsutil.rs`), pas de `SystemTime::now().duration_since(UNIX_EPOCH)` écrit à la main.
+- Identité du compte (cookie) : `identity(&state)` (`common.rs`) plutôt que `state.identity.borrow().clone()` écrit à la main. Heure Unix : `now_secs()`
+  (noyau, `fsutil.rs`), pas de `SystemTime::now().duration_since(UNIX_EPOCH)` écrit à la main (seule exception : la graine aléatoire de
+  `Player::new`, qui veut des nanosecondes).
 - Erreurs : `anyhow`, affichées à l'utilisateur avec `err_text` (`common.rs`, = `format!("{e:#}")`) : `.map_err(err_text)`.
 - Travail de fond qui n'envoie qu'un événement à la fin : `spawn_event(&ev_tx, move || -> Event { … })` (`common.rs`), pas de
   `thread::spawn` + `send_blocking` écrits à la main. Si le thread doit relâcher un verrou même en cas de panique : `DoneGuard`.
@@ -33,6 +41,24 @@ Lecteur Bandcamp pour Linux : client terminal `bandoxyde` et interface GTK4/liba
   `let Ui { a, b, .. } = ui.clone();`, puis `clone!` ou `move`. `clone!` ne prend que des variables possédées : pas de champ
   (`xv.loc` : lie-le d'abord à une variable) ni de référence (`ui: &Ui` : fais d'abord `let ui = ui.clone();`).
 - `BANDOXYDE_DEBUG=1` active des traces de diagnostic (lecteur).
+
+## Carte rapide : besoin → fichier
+| Besoin | Où |
+|---|---|
+| Boutons de l'en-tête du lecteur (♥, +, téléchargement) | `info_header.rs` : `sync_header_buttons` |
+| Widgets d'une page ou de la fenêtre | `ui.rs` (`Ui::build`, `build_*`), un module par page (`collection/`, `explorer.rs`, `local_page.rs`, `playlists_page.rs`) |
+| Câblage des signaux, raccourcis clavier, onglets Ctrl+1…6 | `wiring.rs` (`wire_*`, `TABS`, `tab_fields`) ; appels dans `main.rs` |
+| Chargement en arrière-plan déclenché par l'interface | `actions.rs` (`make_*`, `Actions::new`) |
+| Messages du thread audio ou des tâches de fond | `events.rs` (`Cmd` / `Event`) ; `handlers/` (`handle_event` aiguille) |
+| Téléchargements mp3 (album, lot, dossier) | `downloads.rs` |
+| Menu contextuel des lignes (clic droit, ⋮), ♥ | `list_menu.rs` |
+| Filtres texte / lieu / tag ; lecture des lieux et tags en fond | `collection/filters.rs` ; `collection/workers.rs` |
+| Regroupement par artiste | `collection/tree.rs` |
+| Pochettes (textures, échecs, cache disque) | `cover_cache.rs` ; noyau : `covers.rs` |
+| Lecture, file, ordre aléatoire / répétition | `player.rs`, `sequence.rs` (noyau) ; thread audio : `audio.rs` ; MPRIS : `mpris.rs` |
+| Réseau Bandcamp : requêtes / analyse des pages | `bandcamp/http.rs` / `bandcamp/parse.rs` |
+| Albums téléchargés (disque, index) | `offline/` |
+| Sous-commandes du client terminal | `main.rs` (racine de `src/`) |
 
 ## Interface GTK : où toucher, et les pièges
 - `ui.rs` : widgets et état partagé `Ui` (construction seulement, aucun câblage). `wiring.rs` : une fonction `wire_*` par groupe
@@ -56,6 +82,18 @@ Lecteur Bandcamp pour Linux : client terminal `bandoxyde` et interface GTK4/liba
   `sync_header_buttons(ui)` dans `info_header.rs`. Rappelle-la après tout changement d'album affiché, de liste (souhaits,
   collection) ou de disque (téléchargement, suppression, autre dossier). Ne règle pas ces boutons à la main (`set_sensitive`,
   `set_wish_state`, `set_download_state` sont des détails internes de `info_header.rs`).
+
+## Recettes
+- **Nouvel événement** : variante dans `events.rs`, ligne dans le `match` de `handlers::handle_event`, traitement dans le fichier de `handlers/` du
+  thème ; côté émetteur, `spawn_event`, `DoneGuard` (verrou à relâcher) ou `try_send` (depuis le fil GTK).
+- **Nouvelle sous-commande du client terminal** : fonction `xxx_cmd` dans `src/main.rs`, branche dans le `match` de `main()`, ligne dans `USAGE`,
+  et la liste de commandes du README (section « Compte Bandcamp en ligne de commande »). La logique réutilisable va dans le noyau, pas dans `main.rs`.
+- **Nouvel onglet** : module de page (`build_xxx_page`) avec `mod x;` dans `main.rs` et sa ligne dans `prelude.rs` ; champ dans `Ui` et
+  `view_stack.add_titled_with_icon` dans `Ui::build` ; entrée dans `TABS` et `tab_fields` (`wiring.rs`) ; fonction `wire_xxx` appelée depuis `main.rs`.
+  Les raccourcis Ctrl+1…6 de `wire_shortcuts` ont leurs bornes écrites en dur (codes de touches 10 à 15, chiffres 1 à 6) : à étendre, et le
+  tableau des raccourcis du README aussi.
+- **Nouvelle fonction ou type public du noyau** : un `///` (une phrase sur le contrat) ; dans `bandcamp/` ou `offline/`, ajoute-le aussi à la liste
+  `pub use` du `mod.rs`.
 
 ## Réseau et données
 - Limitation de débit côté client (300 ms minimum entre deux requêtes vers bandcamp.com, attente après un 429) et 1 s entre deux

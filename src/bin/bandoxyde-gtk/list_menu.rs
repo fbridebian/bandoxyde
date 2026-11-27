@@ -1,5 +1,6 @@
 //! Menu contextuel des lignes de Collection et Souhaits (clic droit ou bouton ⋮) : lire, ajouter à la file,
-//! ajouter à une playlist locale, ajouter aux / retirer des souhaits, télécharger (un album, ou tous ceux d'un artiste : voir `downloads`),
+//! ajouter à une playlist locale, ajouter aux / retirer des souhaits, télécharger (un album, ou tous ceux d'un artiste :
+//! voir `downloads`),
 //! ouvrir sur Bandcamp — sans passer par le lecteur. Dans l'Explorer, le menu d'une ligne d'artiste fait de même,
 //! mais ses albums sont d'abord cherchés sur Bandcamp (en arrière-plan) au moment de l'action choisie.
 
@@ -63,7 +64,7 @@ pub(crate) fn toggle_wishlist(ui: &Ui, url: String, title: String) -> bool {
         return false;
     }
     let ev_tx = ui.ev_tx.clone();
-    let (Some(identity), Some(fan)) = (ui.state.identity.borrow().clone(), ui.state.fan.borrow().clone()) else {
+    let (Some(identity), Some(fan)) = (identity(&ui.state), ui.state.fan.borrow().clone()) else {
         let _ = ev_tx.try_send(Event::Info("Connecte-toi à Bandcamp pour gérer tes souhaits.".into()));
         return false;
     };

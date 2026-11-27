@@ -21,6 +21,7 @@ pub enum EntryKind {
 }
 
 impl EntryKind {
+    /// Libellé français du type d'entrée (« morceau » ou « album »).
     pub fn label(&self) -> &'static str {
         match self {
             EntryKind::Track => "morceau",
@@ -106,6 +107,7 @@ fn save_in(base: &Path, db: &LocalDb) -> Result<()> {
     Ok(())
 }
 
+/// Enregistre la base des playlists locales (écriture atomique, droits 0600).
 pub fn save(db: &LocalDb) -> Result<()> {
     save_in(&config_base()?, db)
 }

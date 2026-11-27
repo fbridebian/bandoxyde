@@ -30,6 +30,7 @@ fn index_path(root: &Path) -> PathBuf {
     root.join("index.json")
 }
 
+/// Lit `<root>/index.json` ; absent ou illisible : index vide.
 pub fn load_index(root: &Path) -> Index {
     // Absent ou illisible : index vide (un prochain téléchargement le réécrira).
     fs::read(index_path(root)).ok().and_then(|raw| serde_json::from_slice(&raw).ok()).unwrap_or_default()

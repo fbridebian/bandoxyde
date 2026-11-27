@@ -5,6 +5,15 @@
 //! Un index `<root>/index.json` associe les URL de page (album **et** chaque morceau)
 //! au dossier téléchargé : quand on sélectionne une telle URL, les pistes sont lues
 //! depuis le disque (`Track::local_file`), sans réseau.
+//!
+//! Contenu (les noms publics sont ré-exportés explicitement ci-dessous : une nouvelle fonction ou un nouveau type public doit
+//! être ajouté à la liste `pub use` de son module ; les éléments `pub(super)` s'importent par leur chemin :
+//! `super::index::save_index`) :
+//! - `paths.rs` : dossiers (`data_root`, `offline_roots`), noms sûrs (`sanitize`), dossier d'un album (`album_dir_for`) ;
+//! - `index.rs` : `index.json` (`Index`, `IndexEntry`, `load_index`, `shared_index`, `is_downloaded`, `downloaded_dir`) ;
+//! - `download.rs` : écriture d'un album (`download_album`) ;
+//! - `albums.rs` : relecture (`album_from_dir`, `try_load_album`), liste de l'onglet Local (`LocalAlbum`, `list_albums`), suppression
+//!   (`delete_album`, `delete_albums`), file réunie (`combine_albums`), fichier local d'une piste (`find_local_track`).
 
 mod albums;
 mod download;
@@ -13,7 +22,7 @@ mod paths;
 #[cfg(test)]
 mod tests;
 
-pub use albums::*;
-pub use download::*;
-pub use index::*;
-pub use paths::*;
+pub use albums::{album_from_dir, combine_albums, delete_album, delete_albums, find_local_track, list_albums, try_load_album, LocalAlbum};
+pub use download::download_album;
+pub use index::{downloaded_dir, is_downloaded, load_index, shared_index, Index, IndexEntry};
+pub use paths::{album_dir_for, data_root, offline_roots, sanitize};
