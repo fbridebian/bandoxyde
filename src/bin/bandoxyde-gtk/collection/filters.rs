@@ -65,18 +65,15 @@ pub(super) fn build_filter(
     tag_query: &Rc<RefCell<String>>,
     locs: &Rc<LocFilter>,
 ) -> gtk::CustomFilter {
-    gtk::CustomFilter::new({
-        let (query, loc_query, tag_query, locs) = (query.clone(), loc_query.clone(), tag_query.clone(), locs.clone());
-        move |obj| {
-            let (q, lq, tq) = (query.borrow(), loc_query.borrow(), tag_query.borrow());
-            if q.is_empty() && lq.is_empty() && tq.is_empty() {
-                return true;
-            }
-            let Some(o) = obj.downcast_ref::<glib::BoxedAnyObject>() else { return true };
-            let e = o.borrow::<ListEntry>();
-            library::words_match(&e.hay, q.as_str()) && location_matches(&e, lq.as_str(), &locs) && tag_matches(&e.item, tq.as_str(), &locs)
+    gtk::CustomFilter::new(glib::clone!(@strong query, @strong loc_query, @strong tag_query, @strong locs => move |obj| {
+        let (q, lq, tq) = (query.borrow(), loc_query.borrow(), tag_query.borrow());
+        if q.is_empty() && lq.is_empty() && tq.is_empty() {
+            return true;
         }
-    })
+        let Some(o) = obj.downcast_ref::<glib::BoxedAnyObject>() else { return true };
+        let e = o.borrow::<ListEntry>();
+        library::words_match(&e.hay, q.as_str()) && location_matches(&e, lq.as_str(), &locs) && tag_matches(&e.item, tq.as_str(), &locs)
+    }))
 }
 
 /// Vrai si le lieu de l'artiste de `it` contient tous les mots de la requête (déjà passée par `fold`).
@@ -174,15 +171,12 @@ pub(super) fn build_filter_button(tag: &gtk::Entry, loc: &gtk::Entry, sort_dd: &
     overlay.set_child(Some(&btn));
     overlay.add_overlay(&dot);
 
-    let refresh: Rc<dyn Fn()> = Rc::new({
-        let (tag, loc, dot, clear_btn, btn) = (tag.clone(), loc.clone(), dot.clone(), clear_btn.clone(), btn.clone());
-        move || {
-            let active = !tag.text().trim().is_empty() || !loc.text().trim().is_empty();
-            dot.set_visible(active);
-            clear_btn.set_sensitive(active);
-            btn.set_tooltip_text(Some(if active { "Filtres actifs (tag ou lieu)" } else { "Filtres : tag, lieu, ordre des artistes" }));
-        }
-    });
+    let refresh: Rc<dyn Fn()> = Rc::new(glib::clone!(@strong tag, @strong loc, @strong dot, @strong clear_btn, @strong btn => move || {
+        let active = !tag.text().trim().is_empty() || !loc.text().trim().is_empty();
+        dot.set_visible(active);
+        clear_btn.set_sensitive(active);
+        btn.set_tooltip_text(Some(if active { "Filtres actifs (tag ou lieu)" } else { "Filtres : tag, lieu, ordre des artistes" }));
+    }));
     for e in [tag, loc] {
         e.connect_changed({
             let refresh = refresh.clone();
@@ -193,12 +187,9 @@ pub(super) fn build_filter_button(tag: &gtk::Entry, loc: &gtk::Entry, sort_dd: &
             move |_| pop.popdown() // Entrée : referme le popover, le filtre est déjà appliqué
         });
     }
-    clear_btn.connect_clicked({
-        let (tag, loc) = (tag.clone(), loc.clone());
-        move |_| {
-            tag.set_text("");
-            loc.set_text("");
-        }
-    });
+    clear_btn.connect_clicked(glib::clone!(@strong tag, @strong loc => move |_| {
+        tag.set_text("");
+        loc.set_text("");
+    }));
     overlay
 }

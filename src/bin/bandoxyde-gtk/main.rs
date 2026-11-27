@@ -71,15 +71,12 @@ fn build_ui(app: &adw::Application) {
     wiring::wire_downloads(&ui);
 
     // Boucle d'événements : MPRIS (facultatif) puis tout ce que renvoient le thread audio et les tâches de fond.
-    glib::spawn_future_local({
-        let (ui, act) = (ui.clone(), act.clone());
-        async move {
-            let mpris = mpris::setup(&ui).await;
-            while let Ok(ev) = ev_rx.recv().await {
-                handlers::handle_event(&ui, &act, &mpris, ev).await;
-            }
+    glib::spawn_future_local(glib::clone!(@strong ui, @strong act => async move {
+        let mpris = mpris::setup(&ui).await;
+        while let Ok(ev) = ev_rx.recv().await {
+            handlers::handle_event(&ui, &act, &mpris, ev).await;
         }
-    });
+    }));
 
     ui.window.present();
 }

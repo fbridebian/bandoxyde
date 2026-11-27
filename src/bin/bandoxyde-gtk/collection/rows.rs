@@ -22,91 +22,82 @@ fn target_of(item: &gtk::ListItem) -> Option<RowTarget> {
 /// élément, nombre d'éléments), niveau 1 = élément (titre, type) ; un clic sur un élément le charge.
 pub(super) fn build_row_factory(covers: &Rc<CoverCache>, play_artist: &PlayArtist, row_menu: &RowMenu) -> gtk::SignalListItemFactory {
     let factory = gtk::SignalListItemFactory::new();
-    factory.connect_setup({
-        let (play_artist, row_menu) = (play_artist.clone(), row_menu.clone());
-        move |_, item| {
-            let Some(item) = item.downcast_ref::<gtk::ListItem>() else { return };
-            let img = gtk::Image::from_icon_name(PLACEHOLDER_ICON);
-            img.set_pixel_size(48);
-            let title = gtk::Label::builder().xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).build();
-            let sub = gtk::Label::builder().xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).build();
-            sub.add_css_class("dim-label");
-            sub.add_css_class("caption");
-            let txt = gtk::Box::new(gtk::Orientation::Vertical, 2);
-            txt.set_hexpand(true);
-            txt.set_valign(gtk::Align::Center);
-            txt.append(&title);
-            txt.append(&sub);
-            let play = gtk::Image::from_icon_name("media-playback-start-symbolic");
-            play.add_css_class("dim-label");
-            // ▶ des lignes d'artiste : lit tous ses albums. La ligne est relue au clic (la ligne GTK est recyclée).
-            let play_btn = gtk::Button::from_icon_name("media-playback-start-symbolic");
-            play_btn.add_css_class("flat");
-            play_btn.set_valign(gtk::Align::Center);
-            play_btn.set_tooltip_text(Some("Lire tous les albums de cet artiste"));
-            play_btn.connect_clicked({
-                let (weak, play_artist) = (item.downgrade(), play_artist.clone());
-                move |_| {
-                    let Some(item) = weak.upgrade() else { return };
-                    let Some(tree_row) = item.item().and_downcast::<gtk::TreeListRow>() else { return };
-                    let Some(obj) = tree_row.item().and_downcast::<glib::BoxedAnyObject>() else { return };
-                    let (name, urls) = match &*obj.borrow::<Node>() {
-                        Node::Group(g) => (g.artist.clone(), g.items.iter().filter_map(|i| i.url.clone()).collect::<Vec<_>>()),
-                        Node::Item(_) => return,
-                    };
-                    let action = play_artist.borrow().clone();
-                    if let (Some(f), false) = (action, urls.is_empty()) {
-                        f(name, urls);
-                    }
-                }
-            });
-            // ⋮ : menu contextuel (lire, ajouter à la file, playlist locale, télécharger, ouvrir sur Bandcamp).
-            let more_btn = gtk::Button::from_icon_name("view-more-symbolic");
-            more_btn.add_css_class("flat");
-            more_btn.set_valign(gtk::Align::Center);
-            more_btn.set_tooltip_text(Some("Actions (ou clic droit sur la ligne)"));
-            more_btn.connect_clicked({
-                let (weak, row_menu) = (item.downgrade(), row_menu.clone());
-                move |b| {
-                    let Some(item) = weak.upgrade() else { return };
-                    let Some(target) = target_of(&item) else { return };
-                    let menu = row_menu.borrow().clone();
-                    if let Some(f) = menu {
-                        f(b.upcast_ref::<gtk::Widget>(), None, b, target);
-                    }
-                }
-            });
-            let row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
-            row.set_margin_top(6);
-            row.set_margin_bottom(6);
-            row.set_margin_start(4);
-            row.set_margin_end(4);
-            row.append(&img);
-            row.append(&txt);
-            row.append(&play);
-            row.append(&play_btn);
-            row.append(&more_btn);
-            let expander = gtk::TreeExpander::new();
-            expander.set_child(Some(&row));
-            // Clic droit n'importe où sur la ligne : même menu, ouvert au point cliqué.
-            let right_click = gtk::GestureClick::builder().button(3).build();
-            right_click.connect_pressed({
-                let (weak, row_menu, more_btn) = (item.downgrade(), row_menu.clone(), more_btn.clone());
-                move |g, _, x, y| {
-                    let Some(item) = weak.upgrade() else { return };
-                    let Some(target) = target_of(&item) else { return };
-                    let widget = g.widget();
-                    let menu = row_menu.borrow().clone();
-                    if let Some(f) = menu {
-                        g.set_state(gtk::EventSequenceState::Claimed);
-                        f(&widget, Some((x as i32, y as i32)), &more_btn, target);
-                    }
-                }
-            });
-            expander.add_controller(right_click);
-            item.set_child(Some(&expander));
-        }
-    });
+    factory.connect_setup(glib::clone!(@strong play_artist, @strong row_menu => move |_, item| {
+        let Some(item) = item.downcast_ref::<gtk::ListItem>() else { return };
+        let img = gtk::Image::from_icon_name(PLACEHOLDER_ICON);
+        img.set_pixel_size(48);
+        let title = gtk::Label::builder().xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).build();
+        let sub = gtk::Label::builder().xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).build();
+        sub.add_css_class("dim-label");
+        sub.add_css_class("caption");
+        let txt = gtk::Box::new(gtk::Orientation::Vertical, 2);
+        txt.set_hexpand(true);
+        txt.set_valign(gtk::Align::Center);
+        txt.append(&title);
+        txt.append(&sub);
+        let play = gtk::Image::from_icon_name("media-playback-start-symbolic");
+        play.add_css_class("dim-label");
+        // ▶ des lignes d'artiste : lit tous ses albums. La ligne est relue au clic (la ligne GTK est recyclée).
+        let play_btn = gtk::Button::from_icon_name("media-playback-start-symbolic");
+        play_btn.add_css_class("flat");
+        play_btn.set_valign(gtk::Align::Center);
+        play_btn.set_tooltip_text(Some("Lire tous les albums de cet artiste"));
+        let weak = item.downgrade();
+        play_btn.connect_clicked(glib::clone!(@strong play_artist => move |_| {
+            let Some(item) = weak.upgrade() else { return };
+            let Some(tree_row) = item.item().and_downcast::<gtk::TreeListRow>() else { return };
+            let Some(obj) = tree_row.item().and_downcast::<glib::BoxedAnyObject>() else { return };
+            let (name, urls) = match &*obj.borrow::<Node>() {
+                Node::Group(g) => (g.artist.clone(), g.items.iter().filter_map(|i| i.url.clone()).collect::<Vec<_>>()),
+                Node::Item(_) => return,
+            };
+            let action = play_artist.borrow().clone();
+            if let (Some(f), false) = (action, urls.is_empty()) {
+                f(name, urls);
+            }
+        }));
+        // ⋮ : menu contextuel (lire, ajouter à la file, playlist locale, télécharger, ouvrir sur Bandcamp).
+        let more_btn = gtk::Button::from_icon_name("view-more-symbolic");
+        more_btn.add_css_class("flat");
+        more_btn.set_valign(gtk::Align::Center);
+        more_btn.set_tooltip_text(Some("Actions (ou clic droit sur la ligne)"));
+        let weak = item.downgrade();
+        more_btn.connect_clicked(glib::clone!(@strong row_menu => move |b| {
+            let Some(item) = weak.upgrade() else { return };
+            let Some(target) = target_of(&item) else { return };
+            let menu = row_menu.borrow().clone();
+            if let Some(f) = menu {
+                f(b.upcast_ref::<gtk::Widget>(), None, b, target);
+            }
+        }));
+        let row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+        row.set_margin_top(6);
+        row.set_margin_bottom(6);
+        row.set_margin_start(4);
+        row.set_margin_end(4);
+        row.append(&img);
+        row.append(&txt);
+        row.append(&play);
+        row.append(&play_btn);
+        row.append(&more_btn);
+        let expander = gtk::TreeExpander::new();
+        expander.set_child(Some(&row));
+        // Clic droit n'importe où sur la ligne : même menu, ouvert au point cliqué.
+        let right_click = gtk::GestureClick::builder().button(3).build();
+        let weak = item.downgrade();
+        right_click.connect_pressed(glib::clone!(@strong row_menu, @strong more_btn => move |g, _, x, y| {
+            let Some(item) = weak.upgrade() else { return };
+            let Some(target) = target_of(&item) else { return };
+            let widget = g.widget();
+            let menu = row_menu.borrow().clone();
+            if let Some(f) = menu {
+                g.set_state(gtk::EventSequenceState::Claimed);
+                f(&widget, Some((x as i32, y as i32)), &more_btn, target);
+            }
+        }));
+        expander.add_controller(right_click);
+        item.set_child(Some(&expander));
+    }));
     factory.connect_bind({
         let covers = covers.clone();
         move |_, item| {

@@ -142,12 +142,11 @@ pub(crate) fn start_workers(ev_tx: &async_channel::Sender<Event>) -> Rc<CoverCac
     let (cover_tx, cover_rx) = mpsc::channel::<String>();
     let cover_rx = Arc::new(Mutex::new(cover_rx));
     for _ in 0..3 {
-        let (rx, ev_tx) = (cover_rx.clone(), ev_tx.clone());
-        thread::spawn(move || loop {
+        thread::spawn(glib::clone!(@strong cover_rx, @strong ev_tx => move || loop {
             // Le verrou n'est tenu que le temps d'attendre une URL : s'il restait pris pendant `covers::fetch`,
             // les 3 threads se relaieraient et un seul téléchargerait à la fois.
             let url = {
-                let Ok(guard) = rx.lock() else { break };
+                let Ok(guard) = cover_rx.lock() else { break };
                 let Ok(url) = guard.recv() else { break };
                 url
             };
@@ -159,7 +158,7 @@ pub(crate) fn start_workers(ev_tx: &async_channel::Sender<Event>) -> Rc<CoverCac
                     let _ = ev_tx.send_blocking(Event::CoverFailed(url));
                 }
             }
-        });
+        }));
     }
 
     CoverCache::new(cover_tx)

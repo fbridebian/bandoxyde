@@ -67,10 +67,9 @@ pub(crate) fn build_local_page() -> LocalView {
     albums_placeholder.set_margin_bottom(32);
     albums_box.set_placeholder(Some(&albums_placeholder));
     let groups: Rc<RefCell<Vec<AlbumGroup>>> = Rc::new(RefCell::new(vec![]));
-    albums_search.connect_search_changed({
-        let (search, groups, status) = (albums_search.clone(), groups.clone(), albums_status.clone());
-        move |_| apply_album_filter(&search, &groups, &status)
-    });
+    albums_search.connect_search_changed(glib::clone!(@strong albums_search, @strong groups, @strong albums_status => move |_| {
+        apply_album_filter(&albums_search, &groups, &albums_status)
+    }));
 
     let col = gtk::Box::new(gtk::Orientation::Vertical, 8);
     col.append(&heading("Playlists locales"));
@@ -171,19 +170,18 @@ fn confirm_delete_album(btn: &gtk::Button, ev_tx: &async_channel::Sender<Event>,
     dialog.set_response_appearance("delete", adw::ResponseAppearance::Destructive);
     dialog.set_default_response(Some("cancel"));
     dialog.set_close_response("cancel");
-    let (ev_tx, title, dir) = (ev_tx.clone(), title.to_string(), dir.to_path_buf());
-    dialog.connect_response(None, move |_, resp| {
+    let (title, dir) = (title.to_string(), dir.to_path_buf());
+    dialog.connect_response(None, glib::clone!(@strong ev_tx => move |_, resp| {
         if resp != "delete" {
             return;
         }
-        let (ev_tx, title, dir) = (ev_tx.clone(), title.clone(), dir.clone());
-        thread::spawn(move || {
+        thread::spawn(glib::clone!(@strong ev_tx, @strong title, @strong dir => move || {
             let r = offline::delete_album(&dir, &offline::offline_roots())
                 .map(|()| format!("« {title} » supprimé du disque."))
                 .map_err(|e| format!("{e:#}"));
             let _ = ev_tx.send_blocking(Event::LocalAlbumsChanged(r));
-        });
-    });
+        }));
+    }));
     dialog.present();
 }
 
@@ -226,13 +224,12 @@ fn confirm_delete_artist(btn: &gtk::Button, ev_tx: &async_channel::Sender<Event>
     dialog.set_response_appearance("delete", adw::ResponseAppearance::Destructive);
     dialog.set_default_response(Some("cancel"));
     dialog.set_close_response("cancel");
-    let (ev_tx, artist, dirs) = (ev_tx.clone(), artist.to_string(), dirs.to_vec());
-    dialog.connect_response(None, move |_, resp| {
+    let (artist, dirs) = (artist.to_string(), dirs.to_vec());
+    dialog.connect_response(None, glib::clone!(@strong ev_tx => move |_, resp| {
         if resp != "delete" {
             return;
         }
-        let (ev_tx, artist, dirs) = (ev_tx.clone(), artist.clone(), dirs.clone());
-        thread::spawn(move || {
+        thread::spawn(glib::clone!(@strong ev_tx, @strong artist, @strong dirs => move || {
             let (deleted, errors) = offline::delete_albums(&dirs, &offline::offline_roots());
             let r = if errors.is_empty() {
                 Ok(format!("{deleted} album(s) de « {artist} » supprimé(s) du disque."))
@@ -241,8 +238,8 @@ fn confirm_delete_artist(btn: &gtk::Button, ev_tx: &async_channel::Sender<Event>
                 Err(format!("{deleted} album(s) de « {artist} » supprimé(s), {failed} en échec : {}", errors.join(" ; ")))
             };
             let _ = ev_tx.send_blocking(Event::LocalAlbumsChanged(r));
-        });
-    });
+        }));
+    }));
     dialog.present();
 }
 
@@ -281,11 +278,10 @@ pub(crate) fn fill_local_albums(
         play_all.add_css_class("flat");
         play_all.set_valign(gtk::Align::Center);
         play_all.set_tooltip_text(Some("Lire tous les albums téléchargés de cet artiste"));
-        play_all.connect_clicked({
-            let (ev_tx, name) = (ev_tx.clone(), artist_name.clone());
-            let dirs: Vec<_> = items.iter().map(|a| a.dir.clone()).collect();
-            move |_| play_dirs(&ev_tx, name.clone(), dirs.clone())
-        });
+        let dirs: Vec<_> = items.iter().map(|a| a.dir.clone()).collect();
+        play_all.connect_clicked(glib::clone!(@strong ev_tx, @strong artist_name => move |_| {
+            play_dirs(&ev_tx, artist_name.clone(), dirs.clone())
+        }));
         row.add_suffix(&play_all);
         // Dossier de l'artiste (le parent de ses albums ; le premier si les albums sont répartis dans plusieurs dossiers).
         if let Some(parent) = items[0].dir.parent() {
@@ -296,11 +292,10 @@ pub(crate) fn fill_local_albums(
         del_all.add_css_class("flat");
         del_all.set_valign(gtk::Align::Center);
         del_all.set_tooltip_text(Some("Supprimer du disque tous les albums de cet artiste"));
-        del_all.connect_clicked({
-            let (ev_tx, name) = (ev_tx.clone(), artist_name.clone());
-            let dirs: Vec<_> = items.iter().map(|a| a.dir.clone()).collect();
-            move |b| confirm_delete_artist(b, &ev_tx, &name, &dirs)
-        });
+        let dirs: Vec<_> = items.iter().map(|a| a.dir.clone()).collect();
+        del_all.connect_clicked(glib::clone!(@strong ev_tx, @strong artist_name => move |b| {
+            confirm_delete_artist(b, &ev_tx, &artist_name, &dirs)
+        }));
         row.add_suffix(&del_all);
         let mut rows = vec![];
         let mut pending: Vec<(gtk::Image, String)> = vec![];
@@ -324,29 +319,23 @@ pub(crate) fn fill_local_albums(
             del.add_css_class("flat");
             del.set_valign(gtk::Align::Center);
             del.set_tooltip_text(Some("Supprimer cet album du disque"));
-            del.connect_clicked({
-                let (ev_tx, title, dir) = (ev_tx.clone(), a.title.clone(), a.dir.clone());
-                move |b| confirm_delete_album(b, &ev_tx, &title, &dir)
-            });
+            let (title, dir) = (a.title.clone(), a.dir.clone());
+            del.connect_clicked(glib::clone!(@strong ev_tx => move |b| confirm_delete_album(b, &ev_tx, &title, &dir)));
             arow.add_suffix(&del);
-            arow.connect_activated({
-                let (ev_tx, name, dir) = (ev_tx.clone(), a.title.clone(), a.dir.clone());
-                move |_| play_dirs(&ev_tx, name.clone(), vec![dir.clone()])
-            });
+            let (name, dir) = (a.title.clone(), a.dir.clone());
+            arow.connect_activated(glib::clone!(@strong ev_tx => move |_| play_dirs(&ev_tx, name.clone(), vec![dir.clone()])));
             row.add_row(&arow);
             rows.push((arow, library::fold(&format!("{} {}", a.title, a.artist)), a.tracks));
         }
         // Pochettes des albums : chargées au premier dépliage seulement.
-        row.connect_expanded_notify({
-            let (covers, pending) = (covers.clone(), RefCell::new(pending));
-            move |r| {
-                if r.is_expanded() {
-                    for (img, url) in pending.take() {
-                        covers.show(&img, Some(&url));
-                    }
+        let pending = RefCell::new(pending);
+        row.connect_expanded_notify(glib::clone!(@strong covers => move |r| {
+            if r.is_expanded() {
+                for (img, url) in pending.take() {
+                    covers.show(&img, Some(&url));
                 }
             }
-        });
+        }));
         let folded_artist = library::fold(&artist_name);
         row.set_expanded(open.contains(&folded_artist));
         lv.albums_box.append(&row);
@@ -400,57 +389,45 @@ fn playlist_entry_row(
     covers.show(&img, e.art_url.as_deref());
     erow.add_prefix(&img);
     let (name, url) = (playlist.to_string(), e.url.clone());
-    erow.add_suffix(&flat_button("go-up-symbolic", "Monter cette entrée", {
-        let (ev_tx, name, url) = (ev_tx.clone(), name.clone(), url.clone());
-        move || {
-            let (n, u) = (name.clone(), url.clone());
-            run_local(
-                &ev_tx,
-                move || local::move_entry(&n, &u, local::MoveDir::Up),
-                |pos| {
-                    if pos.is_some() {
-                        "Entrée montée".to_string()
-                    } else {
-                        "Entrée introuvable : liste actualisée".to_string()
-                    }
-                },
-            );
-        }
-    }));
-    erow.add_suffix(&flat_button("go-down-symbolic", "Descendre cette entrée", {
-        let (ev_tx, name, url) = (ev_tx.clone(), name.clone(), url.clone());
-        move || {
-            let (n, u) = (name.clone(), url.clone());
-            run_local(
-                &ev_tx,
-                move || local::move_entry(&n, &u, local::MoveDir::Down),
-                |pos| {
-                    if pos.is_some() {
-                        "Entrée descendue".to_string()
-                    } else {
-                        "Entrée introuvable : liste actualisée".to_string()
-                    }
-                },
-            );
-        }
-    }));
-    erow.add_suffix(&flat_button("user-trash-symbolic", "Retirer de la playlist", {
-        let (ev_tx, name, url) = (ev_tx.clone(), name.clone(), url.clone());
-        move || {
-            let (n, u, shown) = (name.clone(), url.clone(), name.clone());
-            run_local(
-                &ev_tx,
-                move || local::remove_entry(&n, &u),
-                move |removed| {
-                    if removed {
-                        format!("Retiré de « {shown} »")
-                    } else {
-                        "Entrée introuvable : liste actualisée".to_string()
-                    }
-                },
-            );
-        }
-    }));
+    erow.add_suffix(&flat_button("go-up-symbolic", "Monter cette entrée", glib::clone!(@strong ev_tx, @strong name, @strong url => move || {
+        run_local(
+            &ev_tx,
+            glib::clone!(@strong name, @strong url => move || local::move_entry(&name, &url, local::MoveDir::Up)),
+            |pos| {
+                if pos.is_some() {
+                    "Entrée montée".to_string()
+                } else {
+                    "Entrée introuvable : liste actualisée".to_string()
+                }
+            },
+        );
+    })));
+    erow.add_suffix(&flat_button("go-down-symbolic", "Descendre cette entrée", glib::clone!(@strong ev_tx, @strong name, @strong url => move || {
+        run_local(
+            &ev_tx,
+            glib::clone!(@strong name, @strong url => move || local::move_entry(&name, &url, local::MoveDir::Down)),
+            |pos| {
+                if pos.is_some() {
+                    "Entrée descendue".to_string()
+                } else {
+                    "Entrée introuvable : liste actualisée".to_string()
+                }
+            },
+        );
+    })));
+    erow.add_suffix(&flat_button("user-trash-symbolic", "Retirer de la playlist", glib::clone!(@strong ev_tx, @strong name, @strong url => move || {
+        run_local(
+            &ev_tx,
+            glib::clone!(@strong name, @strong url => move || local::remove_entry(&name, &url)),
+            glib::clone!(@strong name => move |removed| {
+                if removed {
+                    format!("Retiré de « {name} »")
+                } else {
+                    "Entrée introuvable : liste actualisée".to_string()
+                }
+            }),
+        );
+    })));
     erow
 }
 
@@ -462,8 +439,8 @@ fn rename_playlist_dialog(window: &adw::ApplicationWindow, ev_tx: &async_channel
     d.set_response_appearance("ok", adw::ResponseAppearance::Suggested);
     d.set_default_response(Some("ok"));
     d.set_close_response("cancel");
-    let (ev_tx, old) = (ev_tx.clone(), old.to_string());
-    d.connect_response(None, move |_, r| {
+    let old = old.to_string();
+    d.connect_response(None, glib::clone!(@strong ev_tx => move |_, r| {
         if r != "ok" {
             return;
         }
@@ -471,9 +448,12 @@ fn rename_playlist_dialog(window: &adw::ApplicationWindow, ev_tx: &async_channel
         if new.is_empty() {
             return;
         }
-        let (o, n) = (old.clone(), new.clone());
-        run_local(&ev_tx, move || local::rename(&o, &n), move |()| format!("Playlist renommée en « {new} »"));
-    });
+        run_local(
+            &ev_tx,
+            glib::clone!(@strong old, @strong new => move || local::rename(&old, &new)),
+            move |()| format!("Playlist renommée en « {new} »"),
+        );
+    }));
     d.present();
 }
 
@@ -501,77 +481,61 @@ pub(crate) fn fill_local_playlists(
             .subtitle(format!("{} entrée(s)", pl.entries.len()))
             .build();
         let name = pl.name.clone();
-        row.add_suffix(&flat_button("media-playback-start-symbolic", "Lire cette playlist", {
-            let (play_local, name) = (play_local.clone(), name.clone());
-            move || play_local(name.clone())
-        }));
-        row.add_suffix(&flat_button("user-trash-symbolic", "Supprimer cette playlist", {
-            let (ev_tx, name) = (ev_tx.clone(), name.clone());
-            move || {
-                let (n, shown) = (name.clone(), name.clone());
-                run_local(
-                    &ev_tx,
-                    move || local::remove_playlist(&n),
-                    move |removed| {
-                        if removed {
-                            format!("Playlist « {shown} » supprimée")
-                        } else {
-                            format!("Playlist « {shown} » introuvable : liste actualisée")
-                        }
-                    },
-                );
-            }
-        }));
-        row.add_suffix(&flat_button("document-edit-symbolic", "Renommer cette playlist", {
-            let (ev_tx, window, name) = (ev_tx.clone(), window.clone(), name.clone());
-            move || rename_playlist_dialog(&window, &ev_tx, &name)
-        }));
-        row.add_suffix(&flat_button("go-up-symbolic", "Monter cette playlist", {
-            let (ev_tx, name) = (ev_tx.clone(), name.clone());
-            move || {
-                let (n, shown) = (name.clone(), name.clone());
-                run_local(
-                    &ev_tx,
-                    move || local::move_playlist(&n, local::MoveDir::Up),
-                    move |pos| {
-                        if pos.is_some() {
-                            format!("« {shown} » montée")
-                        } else {
-                            format!("Playlist « {shown} » introuvable : liste actualisée")
-                        }
-                    },
-                );
-            }
-        }));
-        row.add_suffix(&flat_button("go-down-symbolic", "Descendre cette playlist", {
-            let (ev_tx, name) = (ev_tx.clone(), name.clone());
-            move || {
-                let (n, shown) = (name.clone(), name.clone());
-                run_local(
-                    &ev_tx,
-                    move || local::move_playlist(&n, local::MoveDir::Down),
-                    move |pos| {
-                        if pos.is_some() {
-                            format!("« {shown} » descendue")
-                        } else {
-                            format!("Playlist « {shown} » introuvable : liste actualisée")
-                        }
-                    },
-                );
-            }
-        }));
+        row.add_suffix(&flat_button("media-playback-start-symbolic", "Lire cette playlist", glib::clone!(@strong play_local, @strong name => move || {
+            play_local(name.clone())
+        })));
+        row.add_suffix(&flat_button("user-trash-symbolic", "Supprimer cette playlist", glib::clone!(@strong ev_tx, @strong name => move || {
+            run_local(
+                &ev_tx,
+                glib::clone!(@strong name => move || local::remove_playlist(&name)),
+                glib::clone!(@strong name => move |removed| {
+                    if removed {
+                        format!("Playlist « {name} » supprimée")
+                    } else {
+                        format!("Playlist « {name} » introuvable : liste actualisée")
+                    }
+                }),
+            );
+        })));
+        row.add_suffix(&flat_button("document-edit-symbolic", "Renommer cette playlist", glib::clone!(@strong ev_tx, @strong window, @strong name => move || {
+            rename_playlist_dialog(&window, &ev_tx, &name)
+        })));
+        row.add_suffix(&flat_button("go-up-symbolic", "Monter cette playlist", glib::clone!(@strong ev_tx, @strong name => move || {
+            run_local(
+                &ev_tx,
+                glib::clone!(@strong name => move || local::move_playlist(&name, local::MoveDir::Up)),
+                glib::clone!(@strong name => move |pos| {
+                    if pos.is_some() {
+                        format!("« {name} » montée")
+                    } else {
+                        format!("Playlist « {name} » introuvable : liste actualisée")
+                    }
+                }),
+            );
+        })));
+        row.add_suffix(&flat_button("go-down-symbolic", "Descendre cette playlist", glib::clone!(@strong ev_tx, @strong name => move || {
+            run_local(
+                &ev_tx,
+                glib::clone!(@strong name => move || local::move_playlist(&name, local::MoveDir::Down)),
+                glib::clone!(@strong name => move |pos| {
+                    if pos.is_some() {
+                        format!("« {name} » descendue")
+                    } else {
+                        format!("Playlist « {name} » introuvable : liste actualisée")
+                    }
+                }),
+            );
+        })));
         // Entrées : construites au premier dépliage seulement.
         let built = Cell::new(false);
-        row.connect_expanded_notify({
-            let (entries, name, ev_tx, covers) = (pl.entries.clone(), name.clone(), ev_tx.clone(), covers.clone());
-            move |r| {
-                if r.is_expanded() && !built.replace(true) {
-                    for e in &entries {
-                        r.add_row(&playlist_entry_row(&name, e, &ev_tx, &covers));
-                    }
+        let entries = pl.entries.clone();
+        row.connect_expanded_notify(glib::clone!(@strong name, @strong ev_tx, @strong covers => move |r| {
+            if r.is_expanded() && !built.replace(true) {
+                for e in &entries {
+                    r.add_row(&playlist_entry_row(&name, e, &ev_tx, &covers));
                 }
             }
-        });
+        }));
         lv.list_box.append(&row);
         row.set_expanded(open.contains(&name)); // déclenche la construction des entrées si elle était ouverte
         built_rows.push((name, row));
@@ -616,15 +580,14 @@ pub(crate) fn add_local_popover_multi(
             let names: Vec<String> = local::load().map(|db| db.playlists.into_iter().map(|p| p.name).collect()).unwrap_or_default();
             let _ = tx.send_blocking(names);
         });
-        let (model, combo) = (model.clone(), combo.clone());
-        glib::spawn_future_local(async move {
+        glib::spawn_future_local(glib::clone!(@strong model, @strong combo => async move {
             let Ok(names) = rx.recv().await else { return };
             let strs: Vec<&str> = names.iter().map(String::as_str).collect();
             model.splice(0, 0, &strs);
             if !names.is_empty() {
                 combo.set_selected(0);
             }
-        });
+        }));
     }
     let new_entry = gtk::Entry::builder().placeholder_text("…ou nouveau nom").width_request(170).build();
     let new_row = adw::ActionRow::builder().title("Nouvelle playlist").build();
@@ -653,29 +616,26 @@ pub(crate) fn add_local_popover_multi(
     content.append(&btn_row);
     pop.set_child(Some(&content));
 
-    add_btn.connect_clicked({
-        let (pop, new_entry, combo, model, ev_tx, state, urls) = (pop.clone(), new_entry, combo, model, ev_tx, state, urls);
-        move |_| {
-            pop.popdown();
-            let typed = new_entry.text().trim().to_string();
-            let name = if !typed.is_empty() {
-                typed
-            } else {
-                let Some(selected) = model.string(combo.selected()) else {
-                    let _ = ev_tx.try_send(Event::Local(Err("Choisis une playlist ou un nouveau nom.".to_string())));
-                    return;
-                };
-                selected.to_string()
+    add_btn.connect_clicked(glib::clone!(@strong pop => move |_| {
+        pop.popdown();
+        let typed = new_entry.text().trim().to_string();
+        let name = if !typed.is_empty() {
+            typed
+        } else {
+            let Some(selected) = model.string(combo.selected()) else {
+                let _ = ev_tx.try_send(Event::Local(Err("Choisis une playlist ou un nouveau nom.".to_string())));
+                return;
             };
-            let identity = state.identity.borrow().clone();
-            let ev_tx2 = ev_tx.clone();
-            let urls2 = urls.clone();
-            thread::spawn(move || {
-                let r = add_urls(&name, &urls2, identity.as_deref());
-                let _ = ev_tx2.send_blocking(Event::Local(r.map_err(|e| format!("{e:#}"))));
-            });
-        }
-    });
+            selected.to_string()
+        };
+        let identity = state.identity.borrow().clone();
+        let ev_tx2 = ev_tx.clone();
+        let urls2 = urls.clone();
+        thread::spawn(move || {
+            let r = add_urls(&name, &urls2, identity.as_deref());
+            let _ = ev_tx2.send_blocking(Event::Local(r.map_err(|e| format!("{e:#}"))));
+        });
+    }));
     pop
 }
 

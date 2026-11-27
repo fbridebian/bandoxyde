@@ -24,22 +24,16 @@ pub(crate) async fn setup(ui: &Ui) -> Option<MprisPlayer> {
                     let _ = tx.send(Cmd::Toggle);
                 }
             });
-            p.connect_play({
-                let (tx, playing) = (tx.clone(), playing.clone());
-                move |_| {
-                    if !playing.get() {
-                        let _ = tx.send(Cmd::Toggle);
-                    }
+            p.connect_play(glib::clone!(@strong tx, @strong playing => move |_| {
+                if !playing.get() {
+                    let _ = tx.send(Cmd::Toggle);
                 }
-            });
-            p.connect_pause({
-                let (tx, playing) = (tx.clone(), playing.clone());
-                move |_| {
-                    if playing.get() {
-                        let _ = tx.send(Cmd::Toggle);
-                    }
+            }));
+            p.connect_pause(glib::clone!(@strong tx, @strong playing => move |_| {
+                if playing.get() {
+                    let _ = tx.send(Cmd::Toggle);
                 }
-            });
+            }));
             p.connect_stop({
                 let tx = tx.clone();
                 move |_| {
@@ -58,13 +52,10 @@ pub(crate) async fn setup(ui: &Ui) -> Option<MprisPlayer> {
                     let _ = tx.send(Cmd::Prev);
                 }
             });
-            p.connect_seek({
-                let (tx, cur_pos) = (tx.clone(), cur_pos.clone());
-                move |_, offset| {
-                    let target = cur_pos.get() + offset.as_micros() as f64 / 1_000_000.0;
-                    let _ = tx.send(Cmd::Seek(target.max(0.0)));
-                }
-            });
+            p.connect_seek(glib::clone!(@strong tx, @strong cur_pos => move |_, offset| {
+                let target = cur_pos.get() + offset.as_micros() as f64 / 1_000_000.0;
+                let _ = tx.send(Cmd::Seek(target.max(0.0)));
+            }));
             p.connect_set_position({
                 let tx = tx.clone();
                 move |_, _id, pos| {
