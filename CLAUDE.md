@@ -29,6 +29,9 @@ Lecteur Bandcamp pour Linux : client terminal `bandoxyde` et interface GTK4/liba
   d'événement. `actions.rs` : chargements en arrière-plan. Une page par module (`collection.rs`, `local_page.rs`, `explorer.rs`…).
 - **Ne jamais bloquer le fil GTK** (réseau, disque, trousseau D-Bus) : `thread::spawn`, puis le résultat revient par
   `ev_tx.send_blocking(Event::…)` (depuis un thread) ou `try_send` (depuis le fil GTK), et se traite dans `handlers.rs`.
+- **Thread de fond qui relâche un verrou** (`downloading`, `syncing`, `busy`) : l'événement de fin doit partir même en cas de panique, sinon
+  l'interface reste bloquée jusqu'au redémarrage. Crée dans le thread une `DoneGuard` (`guard.rs`) avec l'état d'échec, remplace-le par
+  le résultat (`*garde = résultat`) et ne renvoie pas toi-même l'événement de fin : la garde l'envoie à sa destruction.
 - Nouvel événement : variante dans `events.rs` **et** ligne dans le `match` exhaustif de `handlers::handle_event`, sinon ça ne compile pas.
 - Le `Player` (rodio) n'est pas `Send` : il vit dans le thread audio (`audio.rs`) ; l'interface lui parle par `Cmd` / `Event`.
 - **Téléchargements** : tout est dans `downloads.rs` (album seul, lot, choix du dossier). `Ui::downloading` est le verrou
@@ -41,5 +44,7 @@ Lecteur Bandcamp pour Linux : client terminal `bandoxyde` et interface GTK4/liba
 ## Réseau et données
 - Limitation de débit côté client (300 ms minimum entre deux requêtes vers bandcamp.com, attente après un 429) et 1 s entre deux
   albums d'un lot : ne les contourne pas.
+- Pochettes en échec : cache négatif de 5 minutes dans `cover_cache.rs` (`FAILED_RETRY_DELAY`), pour ne pas les retélécharger à chaque
+  défilement. Ne le contourne pas en vidant `requested` ailleurs que dans `CoverCache`.
 - Le cookie de compte n'est envoyé qu'aux domaines bandcamp.com. Les fichiers de configuration et de cache s'écrivent par
   `fsutil` (écriture atomique, droits 0600).

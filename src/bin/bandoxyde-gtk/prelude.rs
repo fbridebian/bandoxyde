@@ -29,6 +29,7 @@ pub(crate) use crate::dialogs::*;
 pub(crate) use crate::downloads::*;
 pub(crate) use crate::events::*;
 pub(crate) use crate::explorer::*;
+pub(crate) use crate::guard::*;
 pub(crate) use crate::info_header::*;
 pub(crate) use crate::list_menu::*;
 pub(crate) use crate::local_page::*;

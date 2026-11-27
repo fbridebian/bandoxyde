@@ -1,9 +1,45 @@
 //! Cache de pochettes : téléchargement en arrière-plan, décodage à la demande, mémoire plafonnée.
 
 use crate::prelude::*;
+use std::time::Instant;
 
 /// Textures de pochettes gardées en mémoire (les autres restent sur disque).
 pub(crate) const MAX_TEXTURES: usize = 60; // ~30 Mo de textures au pire (150 ≈ 73 Mo)
+
+/// Délai avant de retenter une pochette en échec (404, image illisible…) : sans lui, chaque rebind de ligne
+/// (défilement) la retéléchargerait.
+const FAILED_RETRY_DELAY: Duration = Duration::from_secs(5 * 60);
+/// Au-delà, les échecs expirés sont purgés à l'insertion suivante (la table ne grossit pas indéfiniment).
+const FAILED_PRUNE_AT: usize = 512;
+
+/// Cache négatif : URL de pochette en échec et instant de l'échec. L'horloge est passée en paramètre (tests).
+#[derive(Default)]
+struct FailedCache(HashMap<String, Instant>);
+
+impl FailedCache {
+    /// Vrai si `url` a échoué il y a moins de `FAILED_RETRY_DELAY` : inutile de la redemander. Une entrée expirée est retirée.
+    fn is_blocked(&mut self, url: &str, now: Instant) -> bool {
+        match self.0.get(url) {
+            Some(&at) if now.duration_since(at) < FAILED_RETRY_DELAY => true,
+            Some(_) => {
+                self.0.remove(url);
+                false
+            }
+            None => false,
+        }
+    }
+
+    fn record(&mut self, url: &str, now: Instant) {
+        if self.0.len() >= FAILED_PRUNE_AT {
+            self.0.retain(|_, &mut at| now.duration_since(at) < FAILED_RETRY_DELAY);
+        }
+        self.0.insert(url.to_string(), now);
+    }
+
+    fn forget(&mut self, url: &str) {
+        self.0.remove(url);
+    }
+}
 
 /// Pochettes : téléchargées en arrière-plan, décodées à la demande, mémoire plafonnée.
 /// Les lignes du `ListView` sont recyclées : on identifie la pochette attendue par l'URL
@@ -14,6 +50,8 @@ pub(crate) struct CoverCache {
     pub(crate) order: RefCell<VecDeque<String>>,
     pub(crate) waiting: RefCell<HashMap<String, Vec<glib::WeakRef<gtk::Image>>>>,
     pub(crate) requested: RefCell<HashSet<String>>,
+    /// Cache négatif : pochettes en échec, non redemandées pendant `FAILED_RETRY_DELAY`.
+    failed_at: RefCell<FailedCache>,
 }
 
 impl CoverCache {
@@ -24,6 +62,7 @@ impl CoverCache {
             order: RefCell::new(VecDeque::new()),
             waiting: RefCell::new(HashMap::new()),
             requested: RefCell::new(HashSet::new()),
+            failed_at: RefCell::new(FailedCache::default()),
         })
     }
 
@@ -53,16 +92,20 @@ impl CoverCache {
             return;
         }
         img.set_icon_name(Some(PLACEHOLDER_ICON));
+        if self.failed_at.borrow_mut().is_blocked(url, Instant::now()) {
+            return; // échec récent : on garde l'icône, sans attente ni nouvelle requête
+        }
         self.waiting.borrow_mut().entry(url.to_string()).or_default().push(img.downgrade());
         if self.requested.borrow_mut().insert(url.to_string()) {
             let _ = self.tx.send(url.to_string());
         }
     }
 
-    /// Pochette reçue mais illisible : on abandonne cette URL (nouvel essai possible plus tard).
+    /// Pochette en échec (téléchargement ou décodage) : on abandonne cette URL, nouvel essai après `FAILED_RETRY_DELAY`.
     pub(crate) fn failed(&self, url: &str) {
         self.waiting.borrow_mut().remove(url);
         self.requested.borrow_mut().remove(url);
+        self.failed_at.borrow_mut().record(url, Instant::now());
     }
 
     pub(crate) fn arrived(&self, url: String, bytes: Vec<u8>) {
@@ -70,6 +113,7 @@ impl CoverCache {
             self.failed(&url);
             return;
         };
+        self.failed_at.borrow_mut().forget(&url);
         if let Some(waiting) = self.waiting.borrow_mut().remove(&url) {
             for w in waiting {
                 if let Some(img) = w.upgrade() {
@@ -119,4 +163,39 @@ pub(crate) fn start_workers(ev_tx: &async_channel::Sender<Event>) -> Rc<CoverCac
     }
 
     CoverCache::new(cover_tx)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn failed_url_is_blocked_until_the_delay_expires() {
+        let (mut c, t0) = (FailedCache::default(), Instant::now());
+        assert!(!c.is_blocked("a", t0));
+        c.record("a", t0);
+        assert!(c.is_blocked("a", t0 + FAILED_RETRY_DELAY - Duration::from_secs(1)));
+        assert!(!c.is_blocked("b", t0));
+        // Expirée : on peut réessayer, et l'entrée est retirée.
+        assert!(!c.is_blocked("a", t0 + FAILED_RETRY_DELAY));
+        assert!(c.0.is_empty());
+    }
+
+    #[test]
+    fn forget_unblocks() {
+        let (mut c, t0) = (FailedCache::default(), Instant::now());
+        c.record("a", t0);
+        c.forget("a");
+        assert!(!c.is_blocked("a", t0));
+    }
+
+    #[test]
+    fn expired_entries_are_pruned_when_the_table_is_full() {
+        let (mut c, t0) = (FailedCache::default(), Instant::now());
+        for i in 0..FAILED_PRUNE_AT {
+            c.record(&format!("u{i}"), t0);
+        }
+        c.record("fresh", t0 + FAILED_RETRY_DELAY + Duration::from_secs(1));
+        assert_eq!(c.0.len(), 1);
+    }
 }

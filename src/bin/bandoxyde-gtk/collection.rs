@@ -493,6 +493,9 @@ fn run_bg_worker<T, V>(
 /// Une page définitivement inaccessible (404, album retiré…) est simplement ignorée : elle ne compte pas
 /// comme une panne, sinon quelques albums supprimés suffisaient à interrompre toute la lecture.
 fn run_tag_worker(todo: Vec<String>, stop: Arc<AtomicBool>, ev_tx: async_channel::Sender<Event>) {
+    // Relâche `tag_read.busy` même si le thread panique (voir `guard`) : arrêt « sur échecs », avec la cause interne.
+    let mut done =
+        DoneGuard::new(&ev_tx, (true, Some(INTERNAL_ERROR.to_string())), |(aborted, last_error)| Event::TagsDone { aborted, last_error });
     let (aborted, last_error) = run_bg_worker(
         todo,
         &stop,
@@ -505,11 +508,13 @@ fn run_tag_worker(todo: Vec<String>, stop: Arc<AtomicBool>, ev_tx: async_channel
         |msg| !is_permanent_page_error(msg),
         Some("tags"),
     );
-    let _ = ev_tx.send_blocking(Event::TagsDone { aborted, last_error: if aborted { last_error } else { None } });
+    *done = (aborted, if aborted { last_error } else { None });
 }
 
 /// Thread de fond : lit le lieu de chaque artiste, l'envoie à l'interface et le garde sur disque.
 fn run_location_worker(todo: Vec<String>, stop: Arc<AtomicBool>, ev_tx: async_channel::Sender<Event>) {
+    // Relâche `loc_read.busy` même si le thread panique (voir `guard`).
+    let mut done = DoneGuard::new(&ev_tx, true, |aborted| Event::LocationsDone { aborted });
     let (aborted, _) = run_bg_worker(
         todo,
         &stop,
@@ -522,7 +527,7 @@ fn run_location_worker(todo: Vec<String>, stop: Arc<AtomicBool>, ev_tx: async_ch
         |_| true,
         None,
     );
-    let _ = ev_tx.send_blocking(Event::LocationsDone { aborted });
+    *done = aborted;
 }
 
 /// Une liste distante (collection ou souhaits) : modèle complet en mémoire, mais seules

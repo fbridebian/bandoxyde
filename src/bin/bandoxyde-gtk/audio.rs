@@ -3,6 +3,10 @@
 use crate::prelude::*;
 
 pub(crate) fn audio_thread(cmd_rx: mpsc::Receiver<Cmd>, ev_tx: async_channel::Sender<Event>) {
+    // Une panique ici couperait la lecture sans rien dire : on prévient l'utilisateur (le thread ne redémarre pas).
+    let _panic_guard = DoneGuard::on_panic(&ev_tx, || {
+        Event::Error(format!("Le lecteur audio s'est arrêté ({INTERNAL_ERROR}). Redémarre l'application pour retrouver la lecture."))
+    });
     let send = |e: Event| {
         let _ = ev_tx.send_blocking(e);
     };

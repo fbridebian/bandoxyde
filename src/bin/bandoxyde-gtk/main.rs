@@ -14,6 +14,7 @@ mod dialogs;
 mod downloads;
 mod events;
 mod explorer;
+mod guard;
 mod handlers;
 mod info_header;
 mod list_menu;

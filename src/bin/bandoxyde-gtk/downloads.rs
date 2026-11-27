@@ -21,7 +21,7 @@ pub(crate) struct BatchSummary {
     /// Albums en échec (détails dans le terminal, ligne `[batch]`).
     pub(crate) failed: usize,
     pub(crate) cancelled: bool,
-    /// Cause de l'arrêt après des échecs répétés (réseau coupé, limitation de débit…).
+    /// Cause de l'arrêt après des échecs répétés (réseau coupé, limitation de débit…) ou d'une erreur interne (panique).
     pub(crate) aborted: Option<String>,
 }
 
@@ -31,7 +31,7 @@ impl BatchSummary {
         let head = if self.cancelled {
             "Téléchargement annulé".to_string()
         } else if let Some(cause) = &self.aborted {
-            format!("Téléchargement interrompu après des échecs répétés ({cause})")
+            format!("Téléchargement interrompu ({cause})")
         } else {
             "Téléchargement terminé".to_string()
         };
@@ -77,6 +77,8 @@ pub(crate) fn start_single_download(url: String, ui: &Ui, skip_if_present: bool)
     let identity = ui.state.identity.borrow().clone();
     let ev_tx = ui.ev_tx.clone();
     thread::spawn(move || {
+        // Relâche le verrou `downloading` même si le thread panique (voir `guard`).
+        let mut done = DoneGuard::new(&ev_tx, Err(INTERNAL_ERROR.to_string()), Event::DownloadDone);
         let r = (|| -> anyhow::Result<String> {
             let root = bandoxyde::config::download_dir();
             if skip_if_present && offline::is_downloaded(&url, &root) {
@@ -85,7 +87,7 @@ pub(crate) fn start_single_download(url: String, ui: &Ui, skip_if_present: bool)
             let (album, dir) = download_one(&url, identity.as_deref(), &root, |_| {})?;
             Ok(format!("« {} » téléchargé : {} ({} piste(s) mp3)", album.info.title, dir.display(), album.tracks.len()))
         })();
-        let _ = ev_tx.send_blocking(Event::DownloadDone(r.map_err(|e| format!("{e:#}"))));
+        *done = r.map_err(|e| format!("{e:#}"));
     });
 }
 
@@ -166,7 +168,11 @@ pub(crate) fn download_displayed(ui: &Ui, lv: &ListView) {
 /// comme une panne.
 fn run_batch(urls: Vec<String>, identity: Option<String>, root: PathBuf, stop: Arc<AtomicBool>, ev_tx: async_channel::Sender<Event>) {
     let total = urls.len();
-    let mut summary = BatchSummary { downloaded: 0, skipped: 0, failed: 0, cancelled: false, aborted: None };
+    // Le bilan part à la destruction de la garde, même après une panique (cause « erreur interne » tant que la boucle
+    // n'est pas allée au bout) : le bandeau et le verrou `downloading` sont toujours relâchés par `BatchDone`.
+    let pessimistic = BatchSummary { downloaded: 0, skipped: 0, failed: 0, cancelled: false, aborted: Some(INTERNAL_ERROR.into()) };
+    let mut summary = DoneGuard::new(&ev_tx, pessimistic, Event::BatchDone);
+    let mut aborted: Option<String> = None;
     let (mut fails, mut last_error) = (0_u32, None::<String>);
     for (i, url) in urls.iter().enumerate() {
         if stop.load(Ordering::Relaxed) {
@@ -199,14 +205,14 @@ fn run_batch(urls: Vec<String>, identity: Option<String>, root: PathBuf, stop: A
                     last_error = Some(msg);
                 }
                 if fails >= 5 {
-                    summary.aborted = last_error.take();
+                    aborted = last_error.take();
                     break;
                 }
             }
         }
         thread::sleep(Duration::from_millis(1000)); // discret : Bandcamp limite le volume de requêtes
     }
-    let _ = ev_tx.send_blocking(Event::BatchDone(summary));
+    summary.aborted = aborted; // fin normale : le bilan est envoyé à la destruction de `summary`
 }
 
 #[cfg(test)]

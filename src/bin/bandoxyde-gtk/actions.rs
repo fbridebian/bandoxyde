@@ -151,13 +151,15 @@ impl Actions {
                 update_status(lv);
                 let ev_tx = ev_tx.clone();
                 thread::spawn(move || {
+                    // Relâche `syncing` et le bouton d'actualisation même si le thread panique (voir `guard`).
+                    let mut done = DoneGuard::new(&ev_tx, Err(INTERNAL_ERROR.to_string()), move |result| Event::SyncDone { kind, result });
                     let now = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
                     let acc = Account::new(&id);
                     let ev2 = ev_tx.clone();
                     let result = library::sync(&acc, kind, fan.id, full, now, Duration::from_millis(150), &mut |msg| {
                         let _ = ev2.send_blocking(Event::ListMsg { kind, msg });
                     });
-                    let _ = ev_tx.send_blocking(Event::SyncDone { kind, result: result.map_err(|e| format!("{e:#}")) });
+                    *done = result.map_err(|e| format!("{e:#}"));
                 });
             })
         };
@@ -177,9 +179,9 @@ impl Actions {
                 update_playlist_status(&pv);
                 let ev_tx = ev_tx.clone();
                 thread::spawn(move || {
+                    let mut done = DoneGuard::new(&ev_tx, Err(INTERNAL_ERROR.to_string()), move |page| Event::Playlists { page, append });
                     let acc = Account::new(&id);
-                    let r = acc.playlists(fan.id, cursor.as_deref(), 50).map(|(p, _)| p).map_err(|e| format!("{e:#}"));
-                    let _ = ev_tx.send_blocking(Event::Playlists { page: r, append });
+                    *done = acc.playlists(fan.id, cursor.as_deref(), 50).map(|(p, _)| p).map_err(|e| format!("{e:#}"));
                 });
             })
         };
