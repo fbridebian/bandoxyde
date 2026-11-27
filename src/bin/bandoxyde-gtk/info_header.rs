@@ -93,19 +93,14 @@ pub(crate) fn refresh_download_btn(h: &AlbumHeader, current_page_url: &str) {
     set_download_state(&h.dl_btn, dir.as_deref());
 }
 
-/// Vrai si un élément de `lv` a l'adresse `url`.
-pub(crate) fn list_has_url(lv: &ListView, url: &str) -> bool {
-    list_entries(&lv.store).any(|o| o.borrow::<ListEntry>().url.as_deref() == Some(url))
-}
-
 /// Remet le ♥ de l'en-tête en phase avec les souhaits et la collection (album affiché, listes chargées) :
 /// - dans les souhaits : ♥ plein (un clic l'en retire) ;
 /// - déjà dans la collection (et pas dans les souhaits) : plus de ♥, l'icône « possédé » à sa place ;
 /// - sinon : ♥ contour grisé (un clic l'ajoute aux souhaits).
 pub(crate) fn refresh_wish_btn(h: &AlbumHeader, current_page_url: &str, wish: &ListView, col: &ListView) {
     let known = !current_page_url.is_empty();
-    let wished = known && list_has_url(wish, current_page_url);
-    let owned = known && !wished && list_has_url(col, current_page_url);
+    let wished = known && wish.has_url(current_page_url);
+    let owned = known && !wished && col.has_url(current_page_url);
     set_wish_state(&h.wish_btn, wished);
     h.wish_btn.set_visible(!owned);
     h.owned_icon.set_visible(owned);

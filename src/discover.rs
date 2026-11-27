@@ -15,6 +15,7 @@
 //! elles sont filtrées côté client sur `location_text` et `publish_date` de chaque item.
 
 use crate::bandcamp::{self, Release};
+use crate::lock::lock_or_recover;
 use crate::playlists::art_url_from_id;
 use anyhow::{anyhow, Context, Result};
 use serde_json::Value;
@@ -484,25 +485,22 @@ pub fn discover_auto(p: &DiscoverParams) -> Result<DiscoverPage> {
     let cursor = if p.page == 0 {
         Some("*".to_string())
     } else {
-        CURSORS.lock().ok().and_then(|g| g.as_ref().filter(|t| t.0 == fp).and_then(|t| t.1.get(&p.page).cloned()))
+        lock_or_recover(&CURSORS).as_ref().filter(|t| t.0 == fp).and_then(|t| t.1.get(&p.page).cloned())
     };
     let Some(cursor) = cursor else { return discover(p) };
     match discover_web(p, &cursor) {
         Ok((page, next)) => {
-            if let Ok(mut g) = CURSORS.lock() {
-                if p.page == 0 || g.as_ref().map(|t| t.0 != fp).unwrap_or(true) {
-                    *g = Some((fp, HashMap::new()));
-                }
-                if let (Some(t), Some(n)) = (g.as_mut(), next) {
-                    t.1.insert(p.page + 1, n);
-                }
+            let mut g = lock_or_recover(&CURSORS);
+            if p.page == 0 || g.as_ref().map(|t| t.0 != fp).unwrap_or(true) {
+                *g = Some((fp, HashMap::new()));
+            }
+            if let (Some(t), Some(n)) = (g.as_mut(), next) {
+                t.1.insert(p.page + 1, n);
             }
             Ok(page)
         }
         Err(e) if p.page == 0 => {
-            if let Ok(mut g) = CURSORS.lock() {
-                *g = None;
-            }
+            *lock_or_recover(&CURSORS) = None;
             if p.geoname_id != 0 {
                 // L'ancienne API ne sait pas filtrer par lieu : mieux vaut une erreur que des résultats hors sujet.
                 return Err(e.context("discover_web indisponible : le filtre de lieu n'existe pas avec l'ancienne API"));

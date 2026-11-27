@@ -1,10 +1,11 @@
 //! Utilitaires partagés par les modules de persistance : dossiers XDG de l'appli, écriture atomique
 //! privée (0600), plafonnement d'un dossier de cache et horloge en secondes Unix.
 
+use crate::lock::lock_or_recover;
 use std::fs;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Verrou global des fichiers JSON de l'appli (playlists locales, index des téléchargements).
@@ -49,7 +50,7 @@ fn lock_file() -> Option<fs::File> {
 pub(crate) fn store_lock() -> StoreGuard {
     // Un thread qui a paniqué ne doit pas bloquer à jamais les écritures suivantes : le fichier,
     // lui, est toujours cohérent (écriture atomique).
-    let process = STORE_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+    let process = lock_or_recover(&STORE_LOCK);
     StoreGuard { _process: process, _file: lock_file() }
 }
 

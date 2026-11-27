@@ -3,12 +3,13 @@
 //! Bandcamp n'a pas d'API publique : les infos de lecture sont dans l'attribut
 //! `data-tralbum` d'une balise <script>, au format JSON.
 
+use crate::lock::lock_or_recover;
 use anyhow::{anyhow, bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::io::Read;
 use std::path::PathBuf;
-use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
+use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
 pub(crate) const USER_AGENT: &str = "Mozilla/5.0 (X11; Linux x86_64; rv:128.0) Gecko/20100101 Firefox/128.0";
@@ -57,7 +58,7 @@ static PACING: Mutex<Pacing> = Mutex::new(Pacing { next_free: None, cooldown_unt
 
 fn pacing() -> MutexGuard<'static, Pacing> {
     // Un thread qui a paniqué ne doit pas désactiver la limitation de cadence.
-    PACING.lock().unwrap_or_else(PoisonError::into_inner)
+    lock_or_recover(&PACING)
 }
 
 /// Attend si la dernière requête est trop récente, ou si un 429 récent impose une pause.
@@ -86,16 +87,13 @@ static RATE_LIMIT_HOOK: Mutex<Option<RateLimitHook>> = Mutex::new(None);
 
 /// Enregistre (ou remplace) le rappel de notification des pauses 429 ; sans lui, seul stderr est informé.
 pub fn set_rate_limit_hook(f: impl Fn(Duration) + Send + Sync + 'static) {
-    if let Ok(mut h) = RATE_LIMIT_HOOK.lock() {
-        *h = Some(Box::new(f));
-    }
+    *lock_or_recover(&RATE_LIMIT_HOOK) = Some(Box::new(f));
 }
 
 fn notify_rate_limit(wait: Duration) {
-    if let Ok(h) = RATE_LIMIT_HOOK.lock() {
-        if let Some(f) = h.as_ref() {
-            f(wait);
-        }
+    let hook = lock_or_recover(&RATE_LIMIT_HOOK);
+    if let Some(f) = hook.as_ref() {
+        f(wait);
     }
 }
 

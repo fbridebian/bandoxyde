@@ -2,6 +2,7 @@
 //! la future UI GTK (et MPRIS) pourra l'utiliser telle quelle.
 
 use crate::bandcamp::{self, Track};
+use crate::lock::lock_or_recover;
 use crate::sequence::Sequencer;
 use anyhow::{anyhow, Context, Result};
 use rodio::cpal::traits::{DeviceTrait, HostTrait};
@@ -67,13 +68,11 @@ struct Prefetch {
 
 impl Prefetch {
     fn put(&self, key: String, bytes: Arc<[u8]>) {
-        if let Ok(mut g) = self.slot.lock() {
-            *g = Some((key, bytes));
-        }
+        *lock_or_recover(&self.slot) = Some((key, bytes));
     }
     /// Prend les octets si, et seulement si, ils sont ceux de `key` (sinon le tampon reste intact).
     fn take_for(&self, key: &str) -> Option<Arc<[u8]>> {
-        let mut g = self.slot.lock().ok()?;
+        let mut g = lock_or_recover(&self.slot);
         if g.as_ref().is_some_and(|(k, _)| k == key) {
             g.take().map(|(_, b)| b)
         } else {
@@ -81,38 +80,30 @@ impl Prefetch {
         }
     }
     fn peek_for(&self, key: &str) -> Option<Arc<[u8]>> {
-        let g = self.slot.lock().ok()?;
+        let g = lock_or_recover(&self.slot);
         g.as_ref().filter(|(k, _)| k == key).map(|(_, b)| b.clone())
     }
     fn has(&self, key: &str) -> bool {
-        self.slot.lock().map(|g| g.as_ref().is_some_and(|(k, _)| k == key)).unwrap_or(false)
+        lock_or_recover(&self.slot).as_ref().is_some_and(|(k, _)| k == key)
     }
     fn clear_slot(&self) {
-        if let Ok(mut g) = self.slot.lock() {
-            *g = None;
-        }
+        *lock_or_recover(&self.slot) = None;
     }
     fn tries(&self, key: &str) -> u32 {
-        self.fails.lock().ok().and_then(|m| m.get(key).copied()).unwrap_or(0)
+        lock_or_recover(&self.fails).get(key).copied().unwrap_or(0)
     }
     fn bump(&self, key: &str) {
-        if let Ok(mut m) = self.fails.lock() {
-            *m.entry(key.to_string()).or_insert(0) += 1;
-        }
+        *lock_or_recover(&self.fails).entry(key.to_string()).or_insert(0) += 1;
     }
     fn clear_fails(&self) {
-        if let Ok(mut m) = self.fails.lock() {
-            m.clear();
-        }
+        lock_or_recover(&self.fails).clear();
     }
     /// Réserve le téléchargement de `key` ; `false` s'il est déjà en cours (pas de doublon).
     fn begin(&self, key: &str) -> bool {
-        self.inflight.lock().map(|mut s| s.insert(key.to_string())).unwrap_or(false)
+        lock_or_recover(&self.inflight).insert(key.to_string())
     }
     fn end(&self, key: &str) {
-        if let Ok(mut s) = self.inflight.lock() {
-            s.remove(key);
-        }
+        lock_or_recover(&self.inflight).remove(key);
     }
 }
 

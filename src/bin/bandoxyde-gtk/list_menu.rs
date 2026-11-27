@@ -67,7 +67,7 @@ pub(crate) fn toggle_wishlist(ui: &Ui, url: String, title: String) -> bool {
         let _ = ev_tx.try_send(Event::Info("Connecte-toi à Bandcamp pour gérer tes souhaits.".into()));
         return false;
     };
-    if list_has_url(&ui.wish_view, &url) {
+    if ui.wish_view.has_url(&url) {
         // Déjà dans les souhaits : on l'en retire.
         thread::spawn(move || {
             let r = bandoxyde::collect::remove_from_wishlist(&url, &identity, fan.id).map(|()| {
@@ -80,7 +80,7 @@ pub(crate) fn toggle_wishlist(ui: &Ui, url: String, title: String) -> bool {
         return true;
     }
     // Déjà connu côté appli : inutile de demander à Bandcamp.
-    if list_has_url(&ui.col_view, &url) {
+    if ui.col_view.has_url(&url) {
         let _ = ev_tx.try_send(Event::Info("Cet album est déjà dans ta collection.".into()));
         return false;
     }
@@ -169,8 +169,8 @@ pub(crate) fn make_row_menu(ui: &Ui, act: &Actions) -> MenuFn {
                 });
                 if local::page_kind(&url).is_some() {
                     // ♥ : ajoute aux souhaits Bandcamp, ou retire s'il y est déjà. Grisé pour un album déjà possédé.
-                    let wished = list_has_url(&ui.wish_view, &url);
-                    let owned = !wished && list_has_url(&ui.col_view, &url);
+                    let wished = ui.wish_view.has_url(&url);
+                    let owned = !wished && ui.col_view.has_url(&url);
                     let b = menu_item(&pop, &col, if wished { "Retirer des souhaits" } else { "Ajouter aux souhaits" }, {
                         let (ui, url, title) = (ui.clone(), url.clone(), title.clone());
                         move || {

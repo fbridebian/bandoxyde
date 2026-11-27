@@ -536,6 +536,9 @@ pub(crate) struct ListView {
     pub(crate) kind: ListKind,
     pub(crate) root: gtk::Stack, // "login" | "content"
     pub(crate) store: gtk::gio::ListStore,
+    /// Adresses des éléments de `store`, tenues à jour par `replace_items` / `insert_items` / `remove_url` / `clear`
+    /// (seuls points d'écriture du store) : `has_url` répond en O(1) au lieu de parcourir toute la liste.
+    urls: RefCell<HashSet<String>>,
     pub(crate) filter: gtk::CustomFilter,
     pub(crate) filtered: gtk::FilterListModel,
     /// Sélection (aucune) posée sur l'arbre artistes → éléments ; son modèle est remplacé à chaque regroupement.
@@ -575,6 +578,56 @@ pub(crate) struct ListView {
     pub(crate) tag_query: Rc<RefCell<String>>,
     pub(crate) locs: Rc<LocFilter>,
     pub(crate) syncing: Cell<bool>,
+}
+
+impl ListView {
+    /// Vrai si un élément de la liste a l'adresse `url` (recherche O(1)).
+    pub(crate) fn has_url(&self, url: &str) -> bool {
+        self.urls.borrow().contains(url)
+    }
+
+    /// Remplace tout le contenu de la liste.
+    pub(crate) fn replace_items(&self, items: Vec<Item>) {
+        *self.urls.borrow_mut() = items.iter().filter_map(|it| it.url.clone()).collect();
+        self.store.splice(0, self.store.n_items(), &wrap_entries(items));
+    }
+
+    /// Insère `items` à la position `at` (ramenée à la fin de la liste si elle la dépasse).
+    pub(crate) fn insert_items(&self, at: usize, items: Vec<Item>) {
+        self.urls.borrow_mut().extend(items.iter().filter_map(|it| it.url.clone()));
+        let at = (at as u32).min(self.store.n_items());
+        self.store.splice(at, 0, &wrap_entries(items));
+    }
+
+    /// Retire de la liste tous les éléments d'adresse `url`.
+    pub(crate) fn remove_url(&self, url: &str) {
+        if !self.urls.borrow_mut().remove(url) {
+            return;
+        }
+        let mut i = 0;
+        while i < self.store.n_items() {
+            let hit = self
+                .store
+                .item(i)
+                .and_downcast::<glib::BoxedAnyObject>()
+                .is_some_and(|o| o.borrow::<ListEntry>().url.as_deref() == Some(url));
+            if hit {
+                self.store.remove(i);
+            } else {
+                i += 1;
+            }
+        }
+    }
+
+    /// Vide la liste.
+    pub(crate) fn clear(&self) {
+        self.urls.borrow_mut().clear();
+        self.store.remove_all();
+    }
+}
+
+fn wrap_entries(items: Vec<Item>) -> Vec<glib::BoxedAnyObject> {
+    items.into_iter().map(|it| glib::BoxedAnyObject::new(ListEntry::new(it))).collect()
 }
 
 pub(crate) fn update_status(lv: &ListView) {
@@ -926,6 +979,7 @@ pub(crate) fn build_list_page(kind: ListKind, covers: Rc<CoverCache>, locs: Rc<L
         kind,
         root,
         store,
+        urls: RefCell::new(HashSet::new()),
         filter,
         filtered,
         selection,

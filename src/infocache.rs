@@ -5,6 +5,7 @@
 
 use crate::bandcamp::{self, AlbumInfo};
 use crate::fsutil::{evict_oldest, now_secs as now, stable_hash, write_atomic_private, EvictCounter, EVICT_EVERY};
+use crate::lock::lock_or_recover;
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
@@ -68,7 +69,7 @@ static IN_FLIGHT: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
 /// destruction du jeton, même si le thread panique.
 fn begin(url: &str) -> Option<InFlight> {
     let set = IN_FLIGHT.get_or_init(Default::default);
-    let mut g = set.lock().ok()?;
+    let mut g = lock_or_recover(set);
     g.insert(url.to_string()).then(|| InFlight(url.to_string()))
 }
 
@@ -77,9 +78,7 @@ struct InFlight(String);
 impl Drop for InFlight {
     fn drop(&mut self) {
         if let Some(set) = IN_FLIGHT.get() {
-            if let Ok(mut g) = set.lock() {
-                g.remove(&self.0);
-            }
+            lock_or_recover(set).remove(&self.0);
         }
     }
 }

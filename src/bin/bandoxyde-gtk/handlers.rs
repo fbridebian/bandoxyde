@@ -365,7 +365,7 @@ fn on_account(ui: &Ui, act: &Actions, ev: Event) {
             col_view.locs.tags.borrow_mut().clear();
             col_view.locs.tag_read.failed.borrow_mut().clear();
             for lv in [&col_view, &wish_view] {
-                lv.store.remove_all();
+                lv.clear();
                 lv.syncing.set(false);
                 lv.root.set_visible_child_name("login");
                 update_status(lv);
@@ -387,7 +387,7 @@ fn on_account(ui: &Ui, act: &Actions, ev: Event) {
             *state.identity.borrow_mut() = Some(id);
             *state.fan.borrow_mut() = Some(fan);
             for lv in [&col_view, &wish_view] {
-                lv.store.remove_all();
+                lv.clear();
                 lv.root.set_visible_child_name("content");
                 request(lv.kind, false);
             }
@@ -476,13 +476,9 @@ fn on_lists(ui: &Ui, ev: Event) {
                 return;
             }
             let lv = if kind == ListKind::Collection { &col_view } else { &wish_view };
-            let wrap = |items: Vec<Item>| items.into_iter().map(|it| glib::BoxedAnyObject::new(ListEntry::new(it))).collect::<Vec<_>>();
             match msg {
-                Msg::Replace(items) => lv.store.splice(0, lv.store.n_items(), &wrap(items)),
-                Msg::Insert { at, items } => {
-                    let at = (at as u32).min(lv.store.n_items());
-                    lv.store.splice(at, 0, &wrap(items));
-                }
+                Msg::Replace(items) => lv.replace_items(items),
+                Msg::Insert { at, items } => lv.insert_items(at, items),
             }
             update_status(lv);
             // La collection peut arriver après l'album affiché : l'icône « possédé » doit suivre aussi.
@@ -554,19 +550,7 @@ fn on_misc(ui: &Ui, act: &Actions, ev: Event) {
                 }
                 Ok(title) => {
                     // Retrait : on l'enlève aussi de la liste affichée (le cache disque l'a déjà été par le thread).
-                    let store = &ui.wish_view.store;
-                    let mut i = 0;
-                    while i < store.n_items() {
-                        let hit = store
-                            .item(i)
-                            .and_downcast::<glib::BoxedAnyObject>()
-                            .is_some_and(|o| o.borrow::<ListEntry>().url.as_deref() == Some(url.as_str()));
-                        if hit {
-                            store.remove(i);
-                        } else {
-                            i += 1;
-                        }
-                    }
+                    ui.wish_view.remove_url(&url);
                     update_status(&ui.wish_view);
                     toasts.add_toast(toast(&format!("« {title} » retiré de tes souhaits.")));
                 }

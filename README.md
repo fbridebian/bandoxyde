@@ -343,6 +343,7 @@ Pendant la lecture, `pw-top` (PipeWire) montre la fréquence réellement utilis�
 - `src/tags.rs` : tags des albums (lecture sur la page de l'élément, cache disque) pour le filtre « Tag » de Collection/Souhaits
 - `src/locations.rs` : lieu des artistes (lecture sur la page de l'artiste, cache disque) pour le filtre « Lieu » de Collection/Souhaits
 - `src/account.rs`, `src/library.rs`, `src/covers.rs`, `src/secrets.rs` : compte (cookie), cache + synchronisation des listes, pochettes, trousseau
+- `src/lock.rs`    : `lock_or_recover`, prise de verrou `Mutex` unique du noyau (reprise des données si un thread a paniqué en le tenant, avec trace sur stderr)
 - `src/fsutil.rs`  : utilitaires fichiers internes (dossiers XDG, écriture atomique en 0600, éviction des caches : ménage toutes les 50 écritures)
 - `src/lib.rs`     : crate `bandoxyde`, noyau partagé par le client terminal et l'interface graphique
 - `src/main.rs`    : client terminal (binaire `bandoxyde`)

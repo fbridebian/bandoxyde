@@ -8,12 +8,13 @@
 
 use crate::bandcamp::{self, Album, Track};
 use crate::fsutil::now_secs as now;
+use crate::lock::lock_or_recover;
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::SystemTime;
 
 /// Répertoire de téléchargement par défaut dédié à l'application.
@@ -147,7 +148,7 @@ type CachedIndex = (IndexStamp, Arc<Index>);
 static INDEX_CACHE: OnceLock<Mutex<HashMap<PathBuf, CachedIndex>>> = OnceLock::new();
 
 fn index_cache() -> MutexGuard<'static, HashMap<PathBuf, CachedIndex>> {
-    INDEX_CACHE.get_or_init(Default::default).lock().unwrap_or_else(PoisonError::into_inner)
+    lock_or_recover(INDEX_CACHE.get_or_init(Default::default))
 }
 
 fn index_stamp(root: &Path) -> Option<IndexStamp> {

@@ -13,6 +13,7 @@ pub mod infocache;
 pub mod library;
 pub mod local;
 pub mod locations;
+mod lock;
 pub mod offline;
 pub mod player;
 pub mod playlists;
