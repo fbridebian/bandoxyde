@@ -110,9 +110,10 @@ pub fn album_info(url: &str, identity: Option<&str>) -> Result<AlbumInfo> {
     Ok(info)
 }
 
-/// Vrai si les infos de cette URL sont déjà en cache (même périmées).
+/// Vrai si les infos de cette URL sont déjà en cache (même périmées). Teste seulement la présence du fichier, sans le
+/// lire ni l'analyser : un fichier illisible compte comme présent, et `album_info` retombe alors sur le réseau.
 pub fn cached(url: &str) -> bool {
-    read(url).is_some()
+    base().is_some_and(|b| path_in(&b, url).is_file())
 }
 
 /// Pré-chargement en arrière-plan des infos d'album (si absentes du cache).

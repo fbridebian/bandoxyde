@@ -18,12 +18,26 @@ pub(crate) struct PlaylistView {
     pub(crate) syncing: Cell<bool>,
 }
 
-pub(crate) fn playlist_matches(p: &PlaylistSummary, folded_query: &str) -> bool {
-    if folded_query.is_empty() {
-        return true;
+/// Élément du store des playlists : la playlist et son titre passé par `fold`, calculé une seule fois à l'insertion
+/// (le filtre, appelé pour chaque playlist à chaque saisie, ne fait plus qu'une recherche de sous-chaînes).
+/// Se déréférence en `PlaylistSummary`.
+pub(crate) struct PlaylistRow {
+    summary: PlaylistSummary,
+    hay: String,
+}
+
+impl PlaylistRow {
+    pub(crate) fn new(summary: PlaylistSummary) -> Self {
+        let hay = library::fold(&summary.title);
+        Self { summary, hay }
     }
-    let hay = library::fold(&p.title);
-    folded_query.split_whitespace().all(|w| hay.contains(w))
+}
+
+impl std::ops::Deref for PlaylistRow {
+    type Target = PlaylistSummary;
+    fn deref(&self) -> &PlaylistSummary {
+        &self.summary
+    }
 }
 
 pub(crate) fn update_playlist_status(pv: &PlaylistView) {
@@ -52,7 +66,7 @@ pub(crate) fn build_playlist_page(covers: Rc<CoverCache>, on_login: impl Fn() + 
         let query = query.clone();
         move |obj| {
             let Some(o) = obj.downcast_ref::<glib::BoxedAnyObject>() else { return true };
-            playlist_matches(&o.borrow::<PlaylistSummary>(), &query.borrow())
+            library::words_match(&o.borrow::<PlaylistRow>().hay, &query.borrow())
         }
     });
     let filtered = gtk::FilterListModel::new(Some(store.clone()), Some(filter.clone()));
@@ -94,7 +108,7 @@ pub(crate) fn build_playlist_page(covers: Rc<CoverCache>, on_login: impl Fn() + 
             let Some(txt) = img.next_sibling().and_downcast::<gtk::Box>() else { return };
             let Some(title) = txt.first_child().and_downcast::<gtk::Label>() else { return };
             let Some(sub) = title.next_sibling().and_downcast::<gtk::Label>() else { return };
-            let p = obj.borrow::<PlaylistSummary>();
+            let p = obj.borrow::<PlaylistRow>();
             title.set_label(&p.title);
             let vis = if p.is_private { "privée" } else { "publique" };
             sub.set_label(&format!("{} piste(s) · {}", p.num_tracks, vis));

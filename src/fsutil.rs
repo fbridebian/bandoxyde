@@ -11,13 +11,46 @@ use std::time::{SystemTime, UNIX_EPOCH};
 /// Ces fichiers sont modifiés par cycles « lire → modifier → réécrire » : l'écriture atomique évite
 /// la corruption, mais pas la perte d'une mise à jour quand deux threads font le cycle en même temps.
 /// À tenir pendant tout le cycle, jamais pendant une requête réseau, et sans l'imbriquer (non réentrant).
-/// Ne protège qu'à l'intérieur d'un processus (pas le CLI et l'interface lancés en même temps).
+/// Protège aussi entre processus (le client terminal et l'interface lancés en même temps) : un verrou `flock` sur
+/// `<config>/bandoxyde/store.lock` s'ajoute au verrou du processus. Si ce fichier ne peut pas être ouvert, seul le verrou
+/// du processus reste en place (comme avant).
 static STORE_LOCK: Mutex<()> = Mutex::new(());
 
-pub(crate) fn store_lock() -> MutexGuard<'static, ()> {
+extern "C" {
+    fn flock(fd: std::os::raw::c_int, operation: std::os::raw::c_int) -> std::os::raw::c_int;
+}
+/// Verrou exclusif (valeur de `LOCK_EX` sous Linux).
+const LOCK_EX: std::os::raw::c_int = 2;
+
+/// Verrou tenu pendant tout un cycle « lire → modifier → réécrire ». Relâché à la destruction : le verrou du processus,
+/// puis la fermeture du fichier, qui libère le `flock`.
+pub(crate) struct StoreGuard {
+    _process: MutexGuard<'static, ()>,
+    _file: Option<fs::File>,
+}
+
+/// Ouvre (en le créant au besoin) le fichier de verrou et attend d'obtenir le verrou exclusif.
+fn lock_file() -> Option<fs::File> {
+    use std::os::fd::AsRawFd;
+    let path = config_base()?.join("bandoxyde").join("store.lock");
+    fs::DirBuilder::new().recursive(true).mode(0o700).create(path.parent()?).ok()?;
+    let file = fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).mode(0o600).open(&path).ok()?;
+    loop {
+        // SAFETY : `file` est un descripteur valide pendant tout l'appel.
+        if unsafe { flock(file.as_raw_fd(), LOCK_EX) } == 0 {
+            return Some(file);
+        }
+        if std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted {
+            return None; // verrou indisponible (système de fichiers sans flock…) : on se contente de celui du processus
+        }
+    }
+}
+
+pub(crate) fn store_lock() -> StoreGuard {
     // Un thread qui a paniqué ne doit pas bloquer à jamais les écritures suivantes : le fichier,
     // lui, est toujours cohérent (écriture atomique).
-    STORE_LOCK.lock().unwrap_or_else(PoisonError::into_inner)
+    let process = STORE_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+    StoreGuard { _process: process, _file: lock_file() }
 }
 
 /// `$VAR` s'il est défini et non vide, sinon `$HOME/<home_fallback>` (convention XDG).

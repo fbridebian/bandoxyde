@@ -461,6 +461,16 @@ pub fn combine_albums(title: &str, albums: Vec<Album>) -> Option<Album> {
     Some(Album { info, tracks })
 }
 
+/// Vrai si `title`, une fois rogné et passé en minuscules, vaut `want` (déjà rogné et en minuscules). Sans allocation
+/// pour les titres ASCII, cas de loin le plus courant : `find_local_track` l'appelle pour chaque entrée de l'index.
+fn same_title(title: &str, want: &str) -> bool {
+    if title.is_ascii() {
+        title.trim().eq_ignore_ascii_case(want)
+    } else {
+        title.trim().to_lowercase() == want
+    }
+}
+
 /// Cherche sur disque (index des téléchargements) le fichier mp3 d'une piste chargée depuis le réseau.
 ///
 /// Utilisée à la lecture, avant le réseau : l'album peut avoir été téléchargé
@@ -480,7 +490,7 @@ pub fn find_local_track(t: &Track, roots: &[PathBuf]) -> Option<PathBuf> {
         let mut with_number: HashMap<&Path, bool> = HashMap::new();
         for (key, entry) in &idx.albums {
             let by_url = pages.contains(&key.as_str());
-            if !by_url && (want_album.is_empty() || norm(&entry.title) != want_album) {
+            if !by_url && (want_album.is_empty() || !same_title(&entry.title, &want_album)) {
                 continue;
             }
             let dir = entry.dir.as_path();

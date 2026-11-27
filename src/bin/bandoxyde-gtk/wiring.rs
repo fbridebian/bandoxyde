@@ -34,8 +34,8 @@ pub(crate) fn wire_local(ui: &Ui) {
                 return;
             }
             lv.new_entry.set_text("");
-            let r = local::create(&name).map(|_| format!("Playlist « {name} » créée")).map_err(|e| format!("{e:#}"));
-            let _ = ev_tx.try_send(Event::Local(r));
+            let n = name.clone();
+            run_local(&ev_tx, move || local::create(&n), move |()| format!("Playlist « {name} » créée"));
         })
     };
     local_view.create_btn.connect_clicked({
@@ -120,7 +120,7 @@ pub(crate) fn wire_playlists(ui: &Ui, act: &Actions) {
         let (pv, load_playlist) = (pl_view.clone(), load_playlist.clone());
         move |_, pos| {
             let Some(obj) = pv.filtered.item(pos).and_downcast::<glib::BoxedAnyObject>() else { return };
-            let url = obj.borrow::<PlaylistSummary>().url.clone();
+            let url = obj.borrow::<PlaylistRow>().url.clone();
             if !url.is_empty() {
                 load_playlist(url);
             }

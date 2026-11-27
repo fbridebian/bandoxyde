@@ -415,7 +415,9 @@ fn on_lists(ui: &Ui, ev: Event) {
             }
             for lv in [col_view, wish_view] {
                 if !lv.loc_query.borrow().is_empty() {
-                    lv.filter.changed(gtk::FilterChange::Different);
+                    // Un lieu lu ne peut qu'ajouter des correspondances (inconnu = hors filtre) : seuls les éléments
+                    // écartés sont réévalués.
+                    lv.filter.changed(gtk::FilterChange::LessStrict);
                 }
                 update_status(lv);
             }
@@ -432,7 +434,8 @@ fn on_lists(ui: &Ui, ev: Event) {
             }
             for lv in [col_view, wish_view] {
                 if !lv.tag_query.borrow().is_empty() {
-                    lv.filter.changed(gtk::FilterChange::Different);
+                    // Même principe que pour les lieux : des tags lus ne font qu'ajouter des correspondances.
+                    lv.filter.changed(gtk::FilterChange::LessStrict);
                 }
                 update_status(lv);
             }
@@ -507,16 +510,17 @@ fn on_lists(ui: &Ui, ev: Event) {
                 return;
             }
             match page {
-                Ok(p) => {
-                    let items: Vec<glib::BoxedAnyObject> = p.items.clone().into_iter().map(glib::BoxedAnyObject::new).collect();
+                Ok(PlaylistPage { items, next_cursor }) => {
+                    let items: Vec<glib::BoxedAnyObject> =
+                        items.into_iter().map(|p| glib::BoxedAnyObject::new(PlaylistRow::new(p))).collect();
                     if append {
                         let at = pl_view.store.n_items();
                         pl_view.store.splice(at, 0, &items);
                     } else {
                         pl_view.store.splice(0, pl_view.store.n_items(), &items);
                     }
-                    *pl_view.next_cursor.borrow_mut() = p.next_cursor.clone();
-                    pl_view.more_btn.set_visible(p.next_cursor.is_some());
+                    pl_view.more_btn.set_visible(next_cursor.is_some());
+                    *pl_view.next_cursor.borrow_mut() = next_cursor;
                 }
                 Err(msg) => toasts.add_toast(toast(&msg)),
             }
