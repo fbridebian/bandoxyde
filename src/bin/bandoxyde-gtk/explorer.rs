@@ -145,9 +145,20 @@ pub(crate) fn combo_of_labels(labels: &[&str]) -> gtk::DropDown {
     gtk::DropDown::builder().model(&model).hexpand(true).build()
 }
 
-pub(crate) fn build_explorer_page(covers: Rc<CoverCache>) -> Rc<ExplorerView> {
-    let search = gtk::SearchEntry::builder().placeholder_text("Rechercher sur Bandcamp…").hexpand(true).build();
+/// Widgets de la zone de filtres du discover (genre / tri / période, tag, lieu avec ses suggestions, relance).
+struct FilterWidgets {
+    filters: gtk::Box,
+    genre: gtk::DropDown,
+    sort: gtk::DropDown,
+    time: gtk::DropDown,
+    tag: gtk::Entry,
+    loc: gtk::Entry,
+    loc_pop: gtk::Popover,
+    loc_list: gtk::ListBox,
+    refresh_btn: gtk::Button,
+}
 
+fn build_filter_widgets() -> FilterWidgets {
     let genre = combo_of_labels(&GENRES.iter().map(|(_, l)| *l).collect::<Vec<_>>());
     genre.set_tooltip_text(Some("Genre"));
     let sort = combo_of_labels(&SORTS.iter().map(|(_, l)| *l).collect::<Vec<_>>());
@@ -200,23 +211,11 @@ pub(crate) fn build_explorer_page(covers: Rc<CoverCache>) -> Rc<ExplorerView> {
     let filters = gtk::Box::new(gtk::Orientation::Vertical, 6);
     filters.append(&row1);
     filters.append(&row2);
+    FilterWidgets { filters, genre, sort, time, tag, loc, loc_pop, loc_list, refresh_btn }
+}
 
-    let status = gtk::Label::builder().xalign(0.0).build();
-    status.add_css_class("dim-label");
-    status.add_css_class("caption");
-    let more_btn = gtk::Button::with_label("Charger plus");
-    more_btn.add_css_class("flat");
-    more_btn.set_halign(gtk::Align::Center);
-    more_btn.set_visible(false);
-
-    let row_menu: RowMenu = Rc::new(RefCell::new(None));
-    let play_row: PlayRow = Rc::new(RefCell::new(None));
-    // Liste de résultats (search ou discover, même modèle de lignes).
-    let store = gtk::gio::ListStore::new::<glib::BoxedAnyObject>();
-    // Filtre par type : '*' = tout, 'b' = artistes, 'a' = albums, 't' = morceaux.
-    // Recherche : le genre est demandé au serveur ; vue d'un artiste : filtre local (pas de bouton « Artistes »).
-    let kind_mode = Rc::new(Cell::new('*'));
-    let artist_view = Rc::new(Cell::new(false));
+/// Barre « Tout / Artistes / Albums / Morceaux » (liée, masquée par défaut) et ses boutons, avec leur genre.
+fn build_kind_bar() -> (gtk::Box, Vec<(char, gtk::ToggleButton)>) {
     let all_btn = gtk::ToggleButton::builder().label("Tout").active(true).build();
     let artists_btn = gtk::ToggleButton::with_label("Artistes");
     let albums_btn = gtk::ToggleButton::with_label("Albums");
@@ -232,18 +231,11 @@ pub(crate) fn build_explorer_page(covers: Rc<CoverCache>) -> Rc<ExplorerView> {
     kind_bar.append(&artists_btn);
     kind_bar.append(&albums_btn);
     kind_bar.append(&tracks_btn);
-    let kind_filter = gtk::CustomFilter::new({
-        let (mode, artist_view) = (kind_mode.clone(), artist_view.clone());
-        move |o| {
-            let m = mode.get();
-            if m == '*' || !artist_view.get() {
-                return true; // en recherche, le serveur a déjà filtré : rien à faire ici
-            }
-            o.downcast_ref::<glib::BoxedAnyObject>().map(|o| o.borrow::<XRow>().kind == m).unwrap_or(true)
-        }
-    });
-    let shown = gtk::FilterListModel::new(Some(store.clone()), Some(kind_filter.clone()));
-    let selection = gtk::NoSelection::new(Some(shown.clone()));
+    (kind_bar, vec![('*', all_btn), ('b', artists_btn), ('a', albums_btn), ('t', tracks_btn)])
+}
+
+/// Fabrique des lignes de résultats : pochette | titre + sous-titre | ▶ | ⋮, clic droit sur la ligne.
+fn build_result_factory(covers: &Rc<CoverCache>, row_menu: &RowMenu, play_row: &PlayRow) -> gtk::SignalListItemFactory {
     let factory = gtk::SignalListItemFactory::new();
     factory.connect_setup({
         let (row_menu, play_row) = (row_menu.clone(), play_row.clone());
@@ -356,6 +348,44 @@ pub(crate) fn build_explorer_page(covers: Rc<CoverCache>) -> Rc<ExplorerView> {
             }
         }
     });
+    factory
+}
+
+pub(crate) fn build_explorer_page(covers: Rc<CoverCache>) -> Rc<ExplorerView> {
+    let search = gtk::SearchEntry::builder().placeholder_text("Rechercher sur Bandcamp…").hexpand(true).build();
+
+    let FilterWidgets { filters, genre, sort, time, tag, loc, loc_pop, loc_list, refresh_btn } = build_filter_widgets();
+
+    let status = gtk::Label::builder().xalign(0.0).build();
+    status.add_css_class("dim-label");
+    status.add_css_class("caption");
+    let more_btn = gtk::Button::with_label("Charger plus");
+    more_btn.add_css_class("flat");
+    more_btn.set_halign(gtk::Align::Center);
+    more_btn.set_visible(false);
+
+    let row_menu: RowMenu = Rc::new(RefCell::new(None));
+    let play_row: PlayRow = Rc::new(RefCell::new(None));
+    // Liste de résultats (search ou discover, même modèle de lignes).
+    let store = gtk::gio::ListStore::new::<glib::BoxedAnyObject>();
+    // Filtre par type : '*' = tout, 'b' = artistes, 'a' = albums, 't' = morceaux.
+    // Recherche : le genre est demandé au serveur ; vue d'un artiste : filtre local (pas de bouton « Artistes »).
+    let kind_mode = Rc::new(Cell::new('*'));
+    let artist_view = Rc::new(Cell::new(false));
+    let (kind_bar, kind_btns) = build_kind_bar();
+    let kind_filter = gtk::CustomFilter::new({
+        let (mode, artist_view) = (kind_mode.clone(), artist_view.clone());
+        move |o| {
+            let m = mode.get();
+            if m == '*' || !artist_view.get() {
+                return true; // en recherche, le serveur a déjà filtré : rien à faire ici
+            }
+            o.downcast_ref::<glib::BoxedAnyObject>().map(|o| o.borrow::<XRow>().kind == m).unwrap_or(true)
+        }
+    });
+    let shown = gtk::FilterListModel::new(Some(store.clone()), Some(kind_filter.clone()));
+    let selection = gtk::NoSelection::new(Some(shown.clone()));
+    let factory = build_result_factory(&covers, &row_menu, &play_row);
     let view = gtk::ListView::new(Some(selection), Some(factory));
     view.set_single_click_activate(true);
     view.set_show_separators(true);
@@ -371,7 +401,6 @@ pub(crate) fn build_explorer_page(covers: Rc<CoverCache>) -> Rc<ExplorerView> {
     let clamp =
         adw::Clamp::builder().maximum_size(720).margin_top(12).margin_bottom(12).margin_start(12).margin_end(12).child(&col).build();
     let page = gtk::ScrolledWindow::builder().vexpand(true).child(&clamp).build();
-    let kind_btns = vec![('*', all_btn), ('b', artists_btn), ('a', albums_btn), ('t', tracks_btn)];
     for (m, btn) in &kind_btns {
         let m = *m;
         btn.connect_toggled({

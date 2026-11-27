@@ -25,10 +25,10 @@ Lecteur Bandcamp pour Linux : client terminal `bandoxyde` et interface GTK4/liba
 
 ## Interface GTK : où toucher, et les pièges
 - `ui.rs` : widgets et état partagé `Ui` (construction seulement, aucun câblage). `wiring.rs` : une fonction `wire_*` par groupe
-  de widgets. `events.rs` : `Cmd` (vers le thread audio) et `Event` (vers l'interface). `handlers.rs` : un gestionnaire par thème
-  d'événement. `actions.rs` : chargements en arrière-plan. Une page par module (`collection.rs`, `local_page.rs`, `explorer.rs`…).
+  de widgets. `events.rs` : `Cmd` (vers le thread audio) et `Event` (vers l'interface). `handlers/` : un gestionnaire par thème
+  d'événement. `actions.rs` : chargements en arrière-plan. Une page par module (`collection/`, `local_page.rs`, `explorer.rs`…).
 - **Ne jamais bloquer le fil GTK** (réseau, disque, trousseau D-Bus) : `thread::spawn`, puis le résultat revient par
-  `ev_tx.send_blocking(Event::…)` (depuis un thread) ou `try_send` (depuis le fil GTK), et se traite dans `handlers.rs`.
+  `ev_tx.send_blocking(Event::…)` (depuis un thread) ou `try_send` (depuis le fil GTK), et se traite dans `handlers/`.
 - **Thread de fond qui relâche un verrou** (`downloading`, `syncing`, `busy`) : l'événement de fin doit partir même en cas de panique, sinon
   l'interface reste bloquée jusqu'au redémarrage. Crée dans le thread une `DoneGuard` (`guard.rs`) avec l'état d'échec, remplace-le par
   le résultat (`*garde = résultat`) et ne renvoie pas toi-même l'événement de fin : la garde l'envoie à sa destruction.

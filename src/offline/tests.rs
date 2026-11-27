@@ -1,0 +1,394 @@
+use super::*;
+use crate::bandcamp::{self, Album, AlbumInfo, Release, Track};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+fn temp_root() -> PathBuf {
+    let d = std::env::temp_dir().join(format!("bandoxyde-test-offline-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&d);
+    d
+}
+
+#[test]
+fn sanitize_names() {
+    assert_eq!(sanitize("AC/DC: Live?"), "AC_DC_ Live_");
+    assert_eq!(sanitize("  .."), "sans-nom");
+    assert_eq!(sanitize("ok"), "ok");
+    assert!(sanitize(&"a".repeat(200)).chars().count() <= 80);
+}
+
+fn sample_album(page_url: &str) -> Album {
+    let mk = |n: u32, title: &str| Track {
+        number: n,
+        title: title.into(),
+        artist: "Noah".into(),
+        album: "Lacunae".into(),
+        duration_secs: 60.0,
+        stream_url: format!("https://t4.bcbits.com/stream/x/{n}"),
+        quality: "mp3-128".into(),
+        url: Some(format!("https://noah390.bandcamp.com/track/{}", title.to_lowercase())),
+        art_url: Some("https://f4.bcbits.com/img/a1_9.jpg".into()),
+        album_url: None,
+        local_file: None,
+    };
+    Album {
+        info: AlbumInfo {
+            url: page_url.into(),
+            title: "Lacunae".into(),
+            artist: "Noah".into(),
+            release: Some(Release { day: 1, month: 2, year: 2023 }),
+            tags: vec!["ambient".into()],
+            about: Some("Un album calme.".into()),
+            credits: None,
+            art_url: Some("https://f4.bcbits.com/img/a1_10.jpg".into()),
+            page_album_url: Some("https://noah390.bandcamp.com/album/lacunae".into()),
+            track_count: 2,
+            duration_secs: 120.0,
+        },
+        tracks: vec![mk(1, "Lacunae"), mk(2, "Drifting")],
+    }
+}
+
+#[test]
+fn index_roundtrip_and_album_from_dir() {
+    let root = temp_root();
+    let album = sample_album("https://noah390.bandcamp.com/album/lacunae");
+    let dir = album_dir_for(&album.info, &root);
+    fs::create_dir_all(&dir).unwrap();
+    // Simule un téléchargement : fichiers + album.json + pochette.
+    let mut saved = album.clone();
+    for t in &mut saved.tracks {
+        let f = format!("{:02} - {}.mp3", t.number, t.title);
+        fs::write(dir.join(&f), b"ID3fake").unwrap();
+        t.local_file = Some(PathBuf::from(f));
+        t.quality = "local".into();
+    }
+    fs::write(dir.join("album.json"), serde_json::to_vec_pretty(&saved).unwrap()).unwrap();
+    fs::write(dir.join("cover.jpg"), b"jpeg").unwrap();
+    let mut idx = Index::default();
+    idx.albums
+        .insert(album.info.url.clone(), IndexEntry { dir: dir.clone(), title: "Lacunae".into(), artist: "Noah".into(), at: 1, tracks: 2 });
+    save_index(&root, &idx).unwrap();
+
+    // L'index relu depuis le disque retrouve le dossier.
+    assert!(is_downloaded("https://noah390.bandcamp.com/album/lacunae", &root));
+    assert!(!is_downloaded("https://x.bandcamp.com/album/autre", &root));
+    assert_eq!(downloaded_dir("https://noah390.bandcamp.com/album/lacunae", &root), Some(dir.clone()));
+    assert_eq!(downloaded_dir("https://x.bandcamp.com/album/autre", &root), None);
+    let loaded = try_load_album("https://noah390.bandcamp.com/album/lacunae", &root).unwrap();
+    assert_eq!(loaded.info.title, "Lacunae");
+    assert_eq!(loaded.info.release, Some(Release { day: 1, month: 2, year: 2023 }));
+    assert_eq!(loaded.tracks.len(), 2);
+    assert!(loaded.tracks[0].local_file.as_ref().unwrap().is_absolute());
+    assert!(loaded.tracks[0].local_file.as_ref().unwrap().exists());
+    assert!(loaded.tracks[0].stream_url.starts_with("https://")); // conservée mais inutilisée
+    assert_eq!(loaded.tracks[0].quality, "local");
+    // Pochette locale en file://.
+    assert!(loaded.info.art_url.as_deref().unwrap().starts_with("file://"));
+    assert!(loaded.tracks[0].art_url.as_deref().unwrap().starts_with("file://"));
+    // Repli à la lecture : une piste « réseau » (sans local_file) retrouve son fichier sur disque.
+    let roots = vec![root.clone()];
+    let mut net = album.tracks[1].clone(); // pas de local_file, album_url None, url = page du morceau
+    assert!(net.local_file.is_none());
+    let p = find_local_track(&net, &roots).expect("repli par titre d'album");
+    assert!(p.exists() && p.to_string_lossy().contains("02 - "));
+    net.title = "Autre titre".into();
+    assert!(find_local_track(&net, &roots).is_none()); // titre inconnu, album identifié par son titre seulement
+    net.album_url = Some("https://noah390.bandcamp.com/album/lacunae".into());
+    assert!(find_local_track(&net, &roots).is_some()); // par adresse d'album : repli par numéro
+    net.album = "Ailleurs".into();
+    net.album_url = None;
+    assert!(find_local_track(&net, &roots).is_none());
+    // Plusieurs albums réunis en une file.
+    let both = combine_albums("Noah", vec![loaded.clone(), loaded.clone()]).unwrap();
+    assert_eq!(both.tracks.len(), 4);
+    assert_eq!(both.tracks.iter().map(|t| t.number).collect::<Vec<_>>(), vec![1, 2, 3, 4]);
+    assert!(both.info.url.is_empty() && both.info.title == "Noah" && both.info.track_count == 4);
+    // Chaque piste garde la page de son album : l'en-tête peut suivre l'album en cours de lecture.
+    assert!(both.tracks.iter().all(|t| t.album_url.as_deref() == Some(loaded.info.url.as_str())));
+    assert!(combine_albums("x", vec![]).is_none());
+    // Liste des albums téléchargés (onglet Local).
+    let listed = list_albums(&roots);
+    assert_eq!(listed.len(), 1);
+    assert_eq!((listed[0].artist.as_str(), listed[0].title.as_str(), listed[0].tracks), ("Noah", "Lacunae", 2));
+    assert!(listed[0].cover_url.as_deref().unwrap().ends_with("/cover.jpg"));
+    // Dossier sans album.json = None, pas de panic.
+    assert!(try_load_album("https://noah390.bandcamp.com/album/lacunae", &root).is_some());
+    let empty = temp_root().join("x");
+    fs::create_dir_all(&empty).unwrap();
+    assert!(album_from_dir(&empty).is_err());
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+#[ignore = "réseau : cargo test -- --ignored"]
+fn live_download_and_offline_play() {
+    // Réseau requis (ignoré par défaut) : télécharge un single (~3 Mo) puis relit depuis le disque.
+    let root = temp_root();
+    let url = "https://noah390.bandcamp.com/track/lacunae";
+    let album = bandcamp::fetch_album_auth(url, None).unwrap();
+    let dir = download_album(&album, &root).unwrap();
+    assert!(dir.join("album.json").exists());
+    assert!(is_downloaded(url, &root));
+    assert!(is_downloaded("https://noah390.bandcamp.com/album/lacunae", &root)); // page de l'album aussi indexée
+    let loaded = try_load_album(url, &root).unwrap();
+    assert_eq!(loaded.tracks.len(), 1);
+    let p = loaded.tracks[0].local_file.clone().unwrap();
+    assert!(p.exists());
+    assert!(fs::metadata(&p).unwrap().len() > 100_000); // vrai mp3
+    let _ = fs::remove_dir_all(&root);
+}
+
+/// Dossier temporaire propre à chaque test (les tests s'exécutent en parallèle).
+fn tmp(tag: &str) -> PathBuf {
+    let d = std::env::temp_dir().join(format!("bandoxyde-offline-{tag}-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&d);
+    fs::create_dir_all(&d).unwrap();
+    d
+}
+
+fn info(url: &str, artist: &str, title: &str) -> AlbumInfo {
+    AlbumInfo { url: url.into(), artist: artist.into(), title: title.into(), ..Default::default() }
+}
+
+/// Simule un album déjà téléchargé dans `dir` (album.json + une piste).
+fn fake_downloaded(dir: &Path, url: &str, artist: &str, title: &str) {
+    fs::create_dir_all(dir).unwrap();
+    let mut a = sample_album(url);
+    a.info = info(url, artist, title);
+    a.info.page_album_url = None;
+    a.tracks.truncate(1);
+    a.tracks[0].local_file = Some(PathBuf::from("01 - x.mp3"));
+    fs::write(dir.join("01 - x.mp3"), b"ID3").unwrap();
+    fs::write(dir.join("album.json"), serde_json::to_vec_pretty(&a).unwrap()).unwrap();
+}
+
+#[test]
+fn shared_index_follows_the_file() {
+    let root = tmp("shared-index");
+    assert!(shared_index(&root).albums.is_empty()); // pas de fichier : index vide
+    let entry = IndexEntry { dir: root.join("a"), title: "T".into(), artist: "A".into(), at: 1, tracks: 1 };
+    let mut idx = Index::default();
+    idx.albums.insert("u1".into(), entry.clone());
+    save_index(&root, &idx).unwrap();
+    assert!(shared_index(&root).albums.contains_key("u1")); // écriture vue tout de suite
+    assert!(Arc::ptr_eq(&shared_index(&root), &shared_index(&root)), "pas de relecture tant que le fichier ne change pas");
+    idx.albums.insert("u2".into(), entry);
+    save_index(&root, &idx).unwrap();
+    assert!(shared_index(&root).albums.contains_key("u2"));
+    fs::remove_file(root.join("index.json")).unwrap();
+    assert!(shared_index(&root).albums.is_empty());
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn find_local_track_with_several_index_keys_per_album() {
+    let root = tmp("several-keys");
+    let dir = root.join("Noah").join("Lacunae");
+    fake_downloaded(&dir, "https://noah390.bandcamp.com/album/lacunae", "Noah", "Lacunae");
+    let entry = IndexEntry { dir: dir.clone(), title: "Lacunae".into(), artist: "Noah".into(), at: 1, tracks: 1 };
+    let mut idx = Index::default();
+    // Le même dossier sous plusieurs clés : page de l'album et pages de morceaux.
+    for key in [
+        "https://noah390.bandcamp.com/album/lacunae",
+        "https://noah390.bandcamp.com/track/lacunae",
+        "https://noah390.bandcamp.com/track/autre",
+    ] {
+        idx.albums.insert(key.into(), entry.clone());
+    }
+    let roots = vec![root.clone()];
+    // Titre inconnu : la piste est retrouvée par son numéro grâce à l'adresse de SA page, quel que soit l'ordre
+    // dans lequel la table d'index est parcourue (clé « par titre » vue avant ou après la clé « par adresse »).
+    let mut net = sample_album("https://noah390.bandcamp.com/album/lacunae").tracks[0].clone();
+    net.title = "Titre inconnu".into();
+    net.url = Some("https://noah390.bandcamp.com/track/lacunae".into());
+    for _ in 0..20 {
+        // Chaque relecture de l'index construit une table à l'ordre d'itération différent.
+        save_index(&root, &idx).unwrap();
+        assert!(find_local_track(&net, &roots).is_some());
+    }
+    // Ni titre, ni page, ni album connus : rien.
+    net.url = None;
+    net.album = "Ailleurs".into();
+    assert!(find_local_track(&net, &roots).is_none());
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn list_albums_prefers_the_album_page() {
+    let root = tmp("list-page-url");
+    let dir = root.join("Noah").join("Lacunae");
+    fake_downloaded(&dir, "https://noah390.bandcamp.com/album/lacunae", "Noah", "Lacunae");
+    let entry = IndexEntry { dir: dir.clone(), title: "Lacunae".into(), artist: "Noah".into(), at: 1, tracks: 1 };
+    let mut idx = Index::default();
+    for key in
+        ["https://noah390.bandcamp.com/track/zzz", "https://noah390.bandcamp.com/album/lacunae", "https://noah390.bandcamp.com/track/aaa"]
+    {
+        idx.albums.insert(key.into(), entry.clone());
+    }
+    for _ in 0..20 {
+        // Chaque relecture construit une table à l'ordre d'itération différent.
+        save_index(&root, &idx).unwrap();
+        let listed = list_albums(std::slice::from_ref(&root));
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].page_url, "https://noah390.bandcamp.com/album/lacunae");
+    }
+    // Sans page d'album connue : la première par ordre alphabétique, toujours la même.
+    idx.albums.remove("https://noah390.bandcamp.com/album/lacunae");
+    for _ in 0..20 {
+        save_index(&root, &idx).unwrap();
+        assert_eq!(list_albums(std::slice::from_ref(&root))[0].page_url, "https://noah390.bandcamp.com/track/aaa");
+    }
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn names_are_capped_in_bytes_not_characters() {
+    // 80 émojis = 320 octets : dépasserait les 255 octets d'un nom de fichier.
+    let long = "🎵".repeat(80);
+    let s = sanitize(&long);
+    assert!(s.len() <= MAX_NAME_BYTES, "{} octets", s.len());
+    assert!(!s.is_empty() && s.chars().all(|c| c == '🎵'), "aucun caractère coupé en deux");
+    // Même chose avec des caractères sur 3 octets.
+    assert!(sanitize(&"酒".repeat(80)).len() <= MAX_NAME_BYTES);
+    // Le nom de fichier complet, avec son préfixe, son extension et le suffixe du fichier temporaire, tient.
+    let file = format!("{:02} - {}.mp3", 12, s);
+    assert!(file.len() + 8 <= 255, "{} octets", file.len());
+    // Les noms ordinaires ne changent pas.
+    assert_eq!(sanitize("Resurrection Song"), "Resurrection Song");
+}
+
+#[test]
+fn different_albums_never_share_a_directory() {
+    let root = tmp("collision");
+    let a = info("https://x.bandcamp.com/album/a", "AC/DC", "Live");
+    let b = info("https://y.bandcamp.com/album/b", "AC:DC", "Live"); // même nom une fois nettoyé
+    let dir_a = album_dir_for(&a, &root);
+    assert_eq!(dir_a, album_dir_for(&b, &root), "libre : même chemin");
+    fake_downloaded(&dir_a, &a.url, "AC/DC", "Live");
+    // L'album A retrouve SON dossier ; l'album B reçoit un autre dossier.
+    assert_eq!(album_dir_for(&a, &root), dir_a);
+    let dir_b = album_dir_for(&b, &root);
+    assert_ne!(dir_b, dir_a);
+    assert!(dir_b.file_name().unwrap().to_string_lossy().ends_with("(2)"));
+    fake_downloaded(&dir_b, &b.url, "AC:DC", "Live");
+    assert_eq!(album_dir_for(&b, &root), dir_b, "B retrouve aussi son dossier");
+    // Un dossier existant sans album.json (étranger) n'est jamais réutilisé.
+    let foreign = root.join("Inconnu").join("Disque");
+    fs::create_dir_all(&foreign).unwrap();
+    fs::write(foreign.join("note.txt"), b"mine").unwrap();
+    let c = info("https://z.bandcamp.com/album/c", "Inconnu", "Disque");
+    assert_ne!(album_dir_for(&c, &root), foreign);
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn swap_replaces_old_album_only_when_new_one_is_in_place() {
+    let root = tmp("swap");
+    let dir = root.join("Artiste").join("Album");
+    let staging = root.join("Artiste").join("Album.part");
+    fake_downloaded(&dir, "https://x.bandcamp.com/album/a", "Artiste", "Album");
+    fs::create_dir_all(&staging).unwrap();
+    fs::write(staging.join("nouveau.txt"), b"neuf").unwrap();
+    swap_into_place(&staging, &dir).unwrap();
+    assert!(dir.join("nouveau.txt").exists(), "le nouvel album est en place");
+    assert!(!dir.join("album.json").exists(), "l'ancien contenu a été remplacé");
+    assert!(!staging.exists() && !root.join("Artiste").join("Album.old").exists(), "pas de reste");
+
+    // Échec de la mise en place (le dossier temporaire n'existe pas) : l'ancien album est intact.
+    fake_downloaded(&root.join("B").join("Album"), "https://y.bandcamp.com/album/b", "B", "Album");
+    let missing = root.join("B").join("Album.part");
+    assert!(swap_into_place(&missing, &root.join("B").join("Album")).is_err());
+    assert!(root.join("B").join("Album").join("album.json").exists(), "l'ancien album est conservé");
+    assert!(root.join("B").join("Album").join("01 - x.mp3").exists());
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn album_json_cannot_point_outside_its_folder() {
+    let root = tmp("paths");
+    let dir = root.join("A").join("B");
+    fake_downloaded(&dir, "https://x.bandcamp.com/album/a", "A", "B");
+    // album.json modifié à la main : un chemin absolu et un chemin avec `..`.
+    let secret = root.join("secret.mp3");
+    fs::write(&secret, b"ID3").unwrap();
+    let mut a: Album = serde_json::from_slice(&fs::read(dir.join("album.json")).unwrap()).unwrap();
+    let mut abs = a.tracks[0].clone();
+    abs.local_file = Some(secret.clone());
+    let mut up = a.tracks[0].clone();
+    up.local_file = Some(PathBuf::from("../../secret.mp3"));
+    a.tracks.push(abs);
+    a.tracks.push(up);
+    fs::write(dir.join("album.json"), serde_json::to_vec(&a).unwrap()).unwrap();
+    let loaded = album_from_dir(&dir).unwrap();
+    assert_eq!(loaded.tracks.len(), 1, "seule la piste légitime est gardée");
+    assert!(loaded.tracks[0].local_file.as_ref().unwrap().starts_with(&dir));
+    assert!(is_safe_relative(Path::new("01 - Titre.mp3")));
+    assert!(!is_safe_relative(Path::new("/etc/passwd")));
+    assert!(!is_safe_relative(Path::new("../x")));
+    assert!(!is_safe_relative(Path::new("a/../../x")));
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn delete_album_removes_dir_and_index_entries() {
+    let root = std::env::temp_dir().join(format!("bandoxyde-test-del-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let dir = root.join("Artiste").join("Album");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("album.json"), "{}").unwrap();
+    fs::write(dir.join("01 - A.mp3"), "x").unwrap();
+    let mut idx = Index::default();
+    let entry = || IndexEntry { dir: dir.clone(), title: "Album".into(), artist: "Artiste".into(), at: 0, tracks: 1 };
+    idx.albums.insert("https://a.bandcamp.com/album/x".into(), entry());
+    idx.albums.insert("https://a.bandcamp.com/track/y".into(), entry());
+    save_index(&root, &idx).unwrap();
+    delete_album(&dir, std::slice::from_ref(&root)).unwrap();
+    assert!(!dir.exists());
+    assert!(load_index(&root).albums.is_empty());
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn delete_album_refuses_outside_roots_and_non_albums() {
+    let base = std::env::temp_dir().join(format!("bandoxyde-test-refuse-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&base);
+    let root = base.join("root");
+    let outside = base.join("ailleurs");
+    let plain = root.join("pas-un-album");
+    for d in [&outside, &plain] {
+        fs::create_dir_all(d).unwrap();
+    }
+    fs::write(outside.join("album.json"), "{}").unwrap();
+    assert!(delete_album(&outside, std::slice::from_ref(&root)).is_err());
+    assert!(outside.exists());
+    assert!(delete_album(&plain, std::slice::from_ref(&root)).is_err());
+    assert!(delete_album(&root, std::slice::from_ref(&root)).is_err()); // la racine elle-même
+    assert!(plain.exists());
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[test]
+fn delete_albums_removes_all_and_empty_artist_dir() {
+    let base = std::env::temp_dir().join(format!("bandoxyde-test-delmany-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&base);
+    let root = base.join("root");
+    let dirs: Vec<PathBuf> = ["A1", "A2"].iter().map(|n| root.join("Artiste").join(n)).collect();
+    for d in &dirs {
+        fs::create_dir_all(d).unwrap();
+        fs::write(d.join("album.json"), "{}").unwrap();
+    }
+    let bad = root.join("Artiste").join("pas-un-album");
+    fs::create_dir_all(&bad).unwrap();
+    let mut all = dirs.clone();
+    all.push(bad.clone());
+    let (n, errors) = delete_albums(&all, std::slice::from_ref(&root));
+    assert_eq!((n, errors.len()), (2, 1));
+    assert!(dirs.iter().all(|d| !d.exists()));
+    assert!(bad.exists() && root.join("Artiste").exists(), "le dossier non vide est conservé");
+    fs::remove_dir(&bad).unwrap();
+    let (n, errors) = delete_albums(&[], std::slice::from_ref(&root));
+    assert_eq!((n, errors.len()), (0, 0));
+    let _ = fs::remove_dir_all(&base);
+}

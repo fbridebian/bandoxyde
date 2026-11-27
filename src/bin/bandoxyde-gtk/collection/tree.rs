@@ -1,0 +1,157 @@
+//! Regroupement par artiste : `Group` / `Node`, arbre à deux niveaux (artistes → éléments) et reconstruction
+//! après chaque changement de la liste filtrée.
+
+use crate::prelude::*;
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
+
+/// Action du bouton ▶ d'un artiste : (nom, adresses de ses albums). Posée après coup par `wire_lists`.
+pub(crate) type PlayArtist = Rc<RefCell<Option<Rc<dyn Fn(String, Vec<String>)>>>>;
+
+/// Un artiste de Collection / Souhaits : ses éléments (dans l'ordre de la liste, du plus récent au plus ancien).
+/// Les artistes sont eux-mêmes rangés par leur élément le plus récent.
+pub(crate) struct Group {
+    /// Nom de l'artiste passé par `fold` (clé de regroupement et mémoire des artistes dépliés).
+    pub(super) key: String,
+    /// Nom affiché.
+    pub(super) artist: String,
+    /// Pochette de l'artiste : celle de son élément le plus récent.
+    pub(super) cover: Option<String>,
+    pub(super) items: Vec<Item>,
+}
+
+/// Contenu d'une ligne de l'arbre : GTK appelle `create_func` pour *chaque* ligne (y compris les éléments, pour savoir
+/// s'ils ont des enfants), donc les deux niveaux portent le même type d'objet et on les distingue par ce `match`.
+pub(crate) enum Node {
+    Group(Group),
+    Item(Item),
+}
+
+/// Arbre à deux niveaux au-dessus de `groups` : artistes, puis leurs éléments (créés au premier dépliage seulement).
+/// `autoexpand` : tous les artistes sont dépliés (filtre actif), comme dans « Albums locaux ».
+pub(super) fn make_tree(groups: &gtk::gio::ListStore, autoexpand: bool) -> gtk::TreeListModel {
+    gtk::TreeListModel::new(groups.clone(), false, autoexpand, |obj| {
+        let boxed = obj.downcast_ref::<glib::BoxedAnyObject>()?;
+        let node = boxed.borrow::<Node>();
+        let Node::Group(group) = &*node else { return None }; // un élément n'a pas d'enfants
+        let children = gtk::gio::ListStore::new::<glib::BoxedAnyObject>();
+        let rows: Vec<glib::BoxedAnyObject> = group.items.iter().cloned().map(|it| glib::BoxedAnyObject::new(Node::Item(it))).collect();
+        children.splice(0, 0, &rows);
+        Some(children.upcast())
+    })
+}
+
+/// Demande un regroupement par artiste au prochain tour de la boucle GTK (les demandes multiples sont fusionnées).
+pub(super) fn schedule_regroup(lv: &Rc<ListView>) {
+    if lv.regroup_pending.replace(true) {
+        return;
+    }
+    let lv = lv.clone();
+    glib::idle_add_local_once(move || {
+        lv.regroup_pending.set(false);
+        regroup(&lv);
+    });
+}
+
+/// Reconstruit les artistes à partir de la liste filtrée. L'ordre des artistes est celui de leur premier élément
+/// dans la liste (Bandcamp : du plus récent au plus ancien), donc le dernier achat / souhait en tête.
+/// Sans filtre, les artistes ouverts par l'utilisateur le restent ; avec un filtre, tous sont dépliés
+/// et l'état d'avant le filtre est retrouvé quand on l'efface.
+fn regroup(lv: &ListView) {
+    let filter_active = !lv.query.borrow().is_empty() || !lv.loc_query.borrow().is_empty() || !lv.tag_query.borrow().is_empty();
+    let entries: Vec<glib::BoxedAnyObject> = list_entries(&lv.filtered).collect();
+
+    // Signature du contenu, calculée par référence (sans cloner les éléments) : les relances sans changement
+    // (lecture des tags/lieux toutes les 700 ms, synchro sans nouveauté) s'arrêtent ici. Même contenu qu'au dernier
+    // passage : on ne touche à rien, ce qui évite de replier les artistes et de remonter la liste.
+    let mut hasher = DefaultHasher::new();
+    filter_active.hash(&mut hasher);
+    lv.sort_az.get().hash(&mut hasher);
+    for obj in &entries {
+        let e = obj.borrow::<ListEntry>();
+        (&e.url, &e.title, &e.artist, &e.art_url).hash(&mut hasher);
+    }
+    let sig = hasher.finish();
+    if sig == lv.last_sig.get() {
+        update_status(lv);
+        return;
+    }
+    lv.last_sig.set(sig);
+
+    let mut order: Vec<Group> = Vec::new();
+    let mut index: HashMap<String, usize> = HashMap::new();
+    // Nom d'artiste tel quel → groupe : `fold` (coûteux) n'est calculé qu'une fois par artiste distinct, pas par élément.
+    let mut by_raw: HashMap<String, usize> = HashMap::new();
+    for obj in &entries {
+        let it = obj.borrow::<ListEntry>().item.clone();
+        let idx = match by_raw.get(&it.artist) {
+            Some(&n) => n,
+            None => {
+                let key = library::fold(&it.artist);
+                let n = match index.get(&key) {
+                    Some(&n) => n,
+                    None => {
+                        let artist = if it.artist.trim().is_empty() { "Artiste inconnu".to_string() } else { it.artist.clone() };
+                        order.push(Group { key: key.clone(), artist, cover: None, items: vec![] });
+                        index.insert(key, order.len() - 1);
+                        order.len() - 1
+                    }
+                };
+                by_raw.insert(it.artist.clone(), n);
+                n
+            }
+        };
+        let g = &mut order[idx];
+        if g.cover.is_none() {
+            g.cover = it.art_url.clone();
+        }
+        g.items.push(it);
+    }
+    // Par défaut : ordre de première apparition (dernier ajout en tête). A → Z : par nom, « artiste inconnu » à la fin.
+    if lv.sort_az.get() {
+        order.sort_by(|a, b| (a.key.is_empty(), &a.key).cmp(&(b.key.is_empty(), &b.key)));
+    }
+
+    // Artistes ouverts par l'utilisateur : relevés seulement si l'arbre précédent n'était pas déplié d'office.
+    if !lv.tree_autoexpanded.get() {
+        let old = lv.tree.borrow().clone();
+        let mut open = lv.open.borrow_mut();
+        open.clear();
+        for i in 0..old.n_items() {
+            let Some(row) = old.row(i) else { continue };
+            if row.depth() == 0 && row.is_expanded() {
+                if let Some(o) = row.item().and_downcast::<glib::BoxedAnyObject>() {
+                    if let Node::Group(g) = &*o.borrow::<Node>() {
+                        open.insert(g.key.clone());
+                    }
+                }
+            }
+        }
+    }
+
+    lv.selection.set_model(None::<&gtk::TreeListModel>);
+    let objs: Vec<glib::BoxedAnyObject> = order.into_iter().map(|g| glib::BoxedAnyObject::new(Node::Group(g))).collect();
+    lv.groups.splice(0, lv.groups.n_items(), &objs);
+    let tree = make_tree(&lv.groups, filter_active);
+    if !filter_active {
+        let open = lv.open.borrow();
+        if !open.is_empty() {
+            // À l'envers : déplier une ligne ne décale pas celles qui la précèdent.
+            for i in (0..tree.n_items()).rev() {
+                let Some(row) = tree.row(i) else { continue };
+                if let Some(o) = row.item().and_downcast::<glib::BoxedAnyObject>() {
+                    if matches!(&*o.borrow::<Node>(), Node::Group(g) if open.contains(&g.key)) {
+                        row.set_expanded(true);
+                    }
+                }
+            }
+        }
+    }
+    lv.selection.set_model(Some(&tree));
+    if lv.scroll_reset.replace(false) && tree.n_items() > 0 {
+        lv.view.scroll_to(0, gtk::ListScrollFlags::NONE, None); // changement d'ordre : on repart du haut
+    }
+    *lv.tree.borrow_mut() = tree;
+    lv.tree_autoexpanded.set(filter_active);
+    update_status(lv);
+}

@@ -1,0 +1,88 @@
+//! Index des téléchargements (`<root>/index.json`) : URL de page → dossier, avec une copie en mémoire
+//! relue seulement quand le fichier change.
+
+use crate::lock::lock_or_recover;
+use anyhow::Result;
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+use std::time::SystemTime;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct IndexEntry {
+    pub dir: PathBuf,
+    pub title: String,
+    pub artist: String,
+    pub at: u64,
+    pub tracks: usize,
+}
+
+/// Index des téléchargements : URL de page (album ou morceau) -> dossier.
+#[derive(Debug, Default, Serialize, Deserialize)]
+pub struct Index {
+    #[serde(default)]
+    pub albums: HashMap<String, IndexEntry>,
+}
+
+fn index_path(root: &Path) -> PathBuf {
+    root.join("index.json")
+}
+
+pub fn load_index(root: &Path) -> Index {
+    // Absent ou illisible : index vide (un prochain téléchargement le réécrira).
+    fs::read(index_path(root)).ok().and_then(|raw| serde_json::from_slice(&raw).ok()).unwrap_or_default()
+}
+
+pub(super) fn save_index(root: &Path, idx: &Index) -> Result<()> {
+    fs::create_dir_all(root)?;
+    // écriture atomique 0600 (tmp unique : téléchargements concurrents possibles)
+    crate::fsutil::write_atomic_private(&index_path(root), &serde_json::to_vec_pretty(idx)?)?;
+    index_cache().remove(root); // la copie en mémoire est périmée
+    Ok(())
+}
+
+/// Empreinte du fichier d'index (date de modification + taille) : change dès qu'il est réécrit, par ce processus ou un autre.
+type IndexStamp = (SystemTime, u64);
+type CachedIndex = (IndexStamp, Arc<Index>);
+static INDEX_CACHE: OnceLock<Mutex<HashMap<PathBuf, CachedIndex>>> = OnceLock::new();
+
+fn index_cache() -> MutexGuard<'static, HashMap<PathBuf, CachedIndex>> {
+    lock_or_recover(INDEX_CACHE.get_or_init(Default::default))
+}
+
+fn index_stamp(root: &Path) -> Option<IndexStamp> {
+    let m = fs::metadata(index_path(root)).ok()?;
+    Some((m.modified().ok()?, m.len()))
+}
+
+/// Index en lecture seule, gardé en mémoire et relu seulement si le fichier a changé. La lecture d'une piste, le
+/// préchargement et la boucle des téléchargements par lots le consultent très souvent : sans cela, chaque appel
+/// relit et reparse tout `index.json`. Pour modifier l'index, utiliser `load_index` (copie à soi) sous `store_lock`.
+pub fn shared_index(root: &Path) -> Arc<Index> {
+    let Some(stamp) = index_stamp(root) else {
+        index_cache().remove(root); // fichier absent : index vide, rien à garder
+        return Arc::new(Index::default());
+    };
+    if let Some((cached_stamp, idx)) = index_cache().get(root) {
+        if *cached_stamp == stamp {
+            return idx.clone();
+        }
+    }
+    // Lecture hors verrou. L'empreinte a été prise avant : si le fichier change entre-temps, elle sera
+    // différente au prochain appel et l'index sera relu (jamais l'inverse).
+    let idx = Arc::new(load_index(root));
+    index_cache().insert(root.to_path_buf(), (stamp, idx.clone()));
+    idx
+}
+
+/// Vrai si cette URL de page a déjà été téléchargée dans `root`.
+pub fn is_downloaded(page_url: &str, root: &Path) -> bool {
+    shared_index(root).albums.contains_key(page_url)
+}
+
+/// Dossier dans lequel cette URL de page a été téléchargée dans `root` (d'après l'index), s'il y en a un.
+pub fn downloaded_dir(page_url: &str, root: &Path) -> Option<PathBuf> {
+    shared_index(root).albums.get(page_url).map(|e| e.dir.clone())
+}

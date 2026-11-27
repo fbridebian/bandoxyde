@@ -326,14 +326,18 @@ Pendant la lecture, `pw-top` (PipeWire) montre la fréquence réellement utilis�
 - Release : `lto`, `strip`, `opt-level = 3`, `codegen-units = 1`.
 
 ## Architecture
-- `src/bandcamp.rs` : téléchargement + extraction de `data-tralbum` (testé : `cargo test`)
+- `src/bandcamp/` : accès à Bandcamp (testé : `cargo test`) — `http.rs` (agents `ureq`, cadence des requêtes, nouvelles tentatives 429/503,
+  garde-fous sur l'hôte du cookie, téléchargements) et `parse.rs` (extraction de `data-tralbum`, JSON-LD, `Track` / `Album` / `AlbumInfo`) ;
+  `mod.rs` ré-exporte le tout (`bandcamp::fetch_page`, `bandcamp::Track`…) et assemble réseau + analyse (`fetch_album_auth`…)
 - `src/collect.rs` : ajout aux souhaits Bandcamp (`collect_item_cb`) et retrait (`uncollect_item_cb`) : identifiants de la page + crumb, testé sans réseau
 - `src/playlists.rs` : liste (`api/fan_collection/1/playlists`, cookie requis pour les privées) + détail
   (`PlaylistPage[data-blob]` → pistes avec `streamUrl`, pochette et album par piste)
 - `src/local.rs`  : playlists locales (JSON 0600 dans `~/.config/bandoxyde/`, entrées = URL de pages)
 - `src/config.rs`  : configuration persistante (`~/.config/bandoxyde/config.json`, 0600) — dossier de téléchargement par défaut
-- `src/offline.rs` : téléchargement mp3 hors ligne (`~/.local/share/bandoxyde/music` par défaut, surchargeable) + index
-  + relecture depuis le disque quand une URL a déjà été téléchargée
+- `src/offline/` : téléchargement mp3 hors ligne (`~/.local/share/bandoxyde/music` par défaut, surchargeable) + index
+  + relecture depuis le disque quand une URL a déjà été téléchargée — `paths.rs` (dossiers, noms sûrs), `index.rs` (`index.json` et sa copie
+  en mémoire), `download.rs` (écriture d'un album, mise en place atomique), `albums.rs` (relecture, liste de l'onglet Local, suppression,
+  recherche d'un fichier local)
 - `src/discover.rs` : recherche globale (`bcsearch_public_api/1/autocomplete_elastic`) + discover
   (`discover/1/discover_web`, repli sur `discover/2/get`) + recherche de lieux (`location/1/geoname_search`)
   de Bandcamp, sans cookie ; période filtrée côté client, lieu côté serveur (suggestion) ou côté client (texte)
@@ -350,12 +354,12 @@ Pendant la lecture, `pw-top` (PipeWire) montre la fréquence réellement utilis�
 - `data/` : fichier `.desktop` et icône SVG · `scripts/smoke-gui.sh` : test de fumée de l'interface
 - `src/bin/bandoxyde-gtk/` : interface GTK4/libadwaita, découpée par rôle :
   - `main.rs` (orchestration, ~90 lignes) · `ui.rs` (widgets et états partagés `Ui`) · `actions.rs` (chargements en arrière-plan)
-  - `wiring.rs` (une fonction `wire_*` par groupe de widgets) · `handlers.rs` (un gestionnaire par thème d'événement) · `mpris.rs`
+  - `wiring.rs` (une fonction `wire_*` par groupe de widgets) · `handlers/` (un gestionnaire par thème d'événement : `playback.rs`, `album.rs`, `account.rs`, `lists.rs`, `misc.rs` ; `mod.rs` aiguille) · `mpris.rs`
   - `audio.rs` (thread audio) · `events.rs` (`Cmd` / `Event`) · `common.rs` · `prelude.rs`
   - `guard.rs` : `DoneGuard`, garde RAII qui envoie l'événement de fin d'un thread de fond même s'il panique (verrous `downloading`, `syncing`, `busy`)
   - `list_menu.rs` : menu contextuel des lignes de Collection / Souhaits / Explorer (clic droit, ⋮) et `toggle_wishlist` (♥) · `Cmd::Enqueue` / `Event::Queue` : ajout à la file
   - `downloads.rs` : tous les téléchargements mp3 de l'interface (album seul, lot en tâche de fond, choix du dossier ; verrou `downloading`) · `Event::DownloadDone` / `Event::BatchProgress` / `Event::BatchDone`
-  - une page par module : `collection.rs` (listes, filtres, lecteurs de fond des lieux et des tags), `playlists_page.rs`, `local_page.rs`, `explorer.rs`, `info_header.rs`, `dialogs.rs`, `cover_cache.rs`
+  - une page par module : `collection/` (`view.rs` : `ListView` et page ; `filters.rs` : filtres texte / lieu / tag ; `tree.rs` : regroupement par artiste ; `rows.rs` : lignes ; `workers.rs` : lecteurs de fond des lieux et des tags), `playlists_page.rs`, `local_page.rs`, `explorer.rs`, `info_header.rs`, `dialogs.rs`, `cover_cache.rs`
 
 ## Suite prévue
 - Glisser-déposer pour réordonner (au lieu des boutons haut/bas)
