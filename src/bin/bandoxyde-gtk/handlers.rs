@@ -287,11 +287,7 @@ fn on_album(ui: &Ui, ev: Event) {
             *header_url.borrow_mut() = info.url.clone();
             // Page album/morceau chargée (vide si playlist) : active le « + » de l'en-tête.
             *current_page_url.borrow_mut() = local::page_kind(&info.url).map(|_| info.url.clone()).unwrap_or_default();
-            album_header.add_btn.set_sensitive(!current_page_url.borrow().is_empty());
-            album_header.dl_btn.set_sensitive(!current_page_url.borrow().is_empty());
-            album_header.wish_btn.set_sensitive(!current_page_url.borrow().is_empty());
-            refresh_wish_btn(album_header, &current_page_url.borrow(), &ui.wish_view, &ui.col_view);
-            refresh_download_btn(album_header, &current_page_url.borrow());
+            sync_header_buttons(ui);
             covers.show(now_cover, info.art_url.as_deref());
             *album_art.borrow_mut() = info.art_url.clone();
             load_btn.set_sensitive(true);
@@ -333,12 +329,7 @@ fn on_album(ui: &Ui, ev: Event) {
                     set_album(album_header, &info, covers);
                     // Les boutons de l'en-tête (♥, +, téléchargement) doivent viser l'album affiché.
                     *current_page_url.borrow_mut() = local::page_kind(&url).map(|_| url.clone()).unwrap_or_default();
-                    let has_page = !current_page_url.borrow().is_empty();
-                    album_header.add_btn.set_sensitive(has_page);
-                    album_header.dl_btn.set_sensitive(has_page);
-                    album_header.wish_btn.set_sensitive(has_page);
-                    refresh_wish_btn(album_header, &current_page_url.borrow(), &ui.wish_view, &ui.col_view);
-                    refresh_download_btn(album_header, &current_page_url.borrow());
+                    sync_header_buttons(ui);
                 }
                 Err(msg) => toasts.add_toast(toast(&msg)),
             }
@@ -482,7 +473,7 @@ fn on_lists(ui: &Ui, ev: Event) {
             }
             update_status(lv);
             // La collection peut arriver après l'album affiché : l'icône « possédé » doit suivre aussi.
-            refresh_wish_btn(&ui.album_header, &ui.current_page_url.borrow(), wish_view, col_view);
+            sync_header_buttons(ui);
         }
         Event::SyncDone { kind, result } => {
             let lv = if kind == ListKind::Collection { &col_view } else { &wish_view };
@@ -534,7 +525,7 @@ fn on_lists(ui: &Ui, ev: Event) {
 
 /// Erreurs, notifications, Explorer, playlists locales et pochettes.
 fn on_misc(ui: &Ui, act: &Actions, ev: Event) {
-    let Ui { toasts, covers, xv, x_state, downloading, batch_banner, album_header, current_page_url, .. } = ui;
+    let Ui { toasts, covers, xv, x_state, downloading, batch_banner, .. } = ui;
     let Actions { rebuild_albums, rebuild_playlists, request, load_artist, .. } = act;
     let is_download_done = matches!(ev, Event::DownloadDone(_));
     match ev {
@@ -542,7 +533,6 @@ fn on_misc(ui: &Ui, act: &Actions, ev: Event) {
             toasts.add_toast(toast(&msg));
         }
         Event::Wishlisted { added, url, result } => {
-            album_header.wish_btn.set_sensitive(!current_page_url.borrow().is_empty());
             match result {
                 Ok(title) if added => {
                     toasts.add_toast(toast(&format!("« {title} » ajouté à tes souhaits.")));
@@ -559,7 +549,7 @@ fn on_misc(ui: &Ui, act: &Actions, ev: Event) {
                     toasts.add_toast(toast(&format!("{what} impossible : {msg}")));
                 }
             }
-            refresh_wish_btn(album_header, &current_page_url.borrow(), &ui.wish_view, &ui.col_view);
+            sync_header_buttons(ui); // réactive aussi le ♥ (désactivé pendant la requête)
         }
         Event::BatchProgress { index, total, label } => {
             batch_banner.set_title(&format!("Téléchargement {index}/{total} : {label}"));
@@ -668,7 +658,7 @@ fn on_misc(ui: &Ui, act: &Actions, ev: Event) {
             fill_local_albums(&ui.local_view, &albums, &ui.ev_tx, &ui.covers);
             // Chaque changement des albums téléchargés (téléchargement, suppression, autre dossier) passe par ici :
             // le bouton de téléchargement de l'en-tête suit.
-            refresh_download_btn(album_header, &current_page_url.borrow());
+            sync_header_buttons(ui);
         }
         Event::Cover(url, bytes) => covers.arrived(url, bytes),
         Event::CoverFailed(url) => covers.failed(&url),

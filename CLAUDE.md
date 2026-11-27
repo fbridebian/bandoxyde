@@ -38,8 +38,10 @@ Lecteur Bandcamp pour Linux : client terminal `bandoxyde` et interface GTK4/liba
   (un seul téléchargement à la fois) : pris par `try_lock`, relâché par le gestionnaire de `Event::DownloadDone` / `Event::BatchDone`.
   Le dossier est toujours `config::download_dir()` : l'interface ne propose pas de dossier par téléchargement (la CLI accepte un
   argument `[dossier]`).
-- État des boutons de l'en-tête du lecteur : `set_wish_state` / `refresh_wish_btn` (♥ ou icône « possédé ») et `set_download_state` /
-  `refresh_download_btn` (téléchargement) dans `info_header.rs`, à rappeler quand l'album affiché ou le disque change.
+- État des boutons de l'en-tête du lecteur (♥ ou icône « possédé », « + », téléchargement) : un seul point d'entrée,
+  `sync_header_buttons(ui)` dans `info_header.rs`. Rappelle-la après tout changement d'album affiché, de liste (souhaits,
+  collection) ou de disque (téléchargement, suppression, autre dossier). Ne règle pas ces boutons à la main (`set_sensitive`,
+  `set_wish_state`, `set_download_state` sont des détails internes de `info_header.rs`).
 
 ## Réseau et données
 - Limitation de débit côté client (300 ms minimum entre deux requêtes vers bandcamp.com, attente après un 429) et 1 s entre deux
