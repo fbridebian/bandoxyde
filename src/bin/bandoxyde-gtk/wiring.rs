@@ -128,13 +128,14 @@ pub(crate) fn wire_playlists(ui: &Ui, act: &Actions) {
     });
 }
 
-/// Bouton de compte (connexion / déconnexion) et vérification de la session au démarrage.
+/// Entrée de compte du menu (connexion / déconnexion) et vérification de la session au démarrage.
 pub(crate) fn wire_account(ui: &Ui) {
-    let Ui { account_btn, state, window, ev_tx, .. } = ui.clone();
-    // --- Compte : bouton d'en-tête (connexion / déconnexion) et vérification au démarrage
-    account_btn.connect_clicked({
+    let Ui { account_btn, account_item, state, window, ev_tx, .. } = ui.clone();
+    // --- Compte : entrée du menu d'en-tête (connexion / déconnexion) et vérification au démarrage
+    account_item.connect_clicked({
         let (state, window, ev_tx) = (state.clone(), window.clone(), ev_tx.clone());
         move |_| {
+            account_btn.popdown();
             if state.identity.borrow().is_none() {
                 return show_login(&window, ev_tx.clone());
             }
@@ -579,9 +580,9 @@ pub(crate) fn wire_explorer(ui: &Ui, act: &Actions) {
     });
 }
 
-/// Téléchargement mp3 de l'album affiché et dossier par défaut.
+/// Téléchargement mp3 de l'album affiché et dossier de téléchargement (entrée du menu d'en-tête).
 pub(crate) fn wire_downloads(ui: &Ui) {
-    let Ui { album_header, state, window, current_page_url, downloading, ev_tx, batch_banner, batch_stop, .. } = ui.clone();
+    let Ui { account_btn, dir_item, album_header, current_page_url, batch_banner, batch_stop, .. } = ui.clone();
     // --- Téléchargement en lot : le bouton du bandeau demande l'arrêt (effectif après l'album en cours).
     batch_banner.connect_button_clicked({
         let batch_banner = batch_banner.clone();
@@ -591,63 +592,23 @@ pub(crate) fn wire_downloads(ui: &Ui) {
             batch_banner.set_button_label(None);
         }
     });
-    // --- Téléchargement de l'album affiché en mp3 (hors ligne), dossier au choix
+    // --- Téléchargement de l'album affiché en mp3 (hors ligne), dans le dossier de téléchargement
     album_header.dl_btn.connect_clicked({
-        let (current_page_url, state, ev_tx, window, downloading) =
-            (current_page_url.clone(), state.clone(), ev_tx.clone(), window.clone(), downloading.clone());
+        let (current_page_url, ui) = (current_page_url.clone(), ui.clone());
         move |_| {
-            if downloading.get() {
-                return; // un téléchargement est déjà en cours
-            }
             let url = current_page_url.borrow().clone();
             if local::page_kind(&url).is_none() {
                 return;
             }
-            let root = bandoxyde::config::download_dir();
-            let dlg = gtk::FileDialog::builder()
-                .title("Dossier de téléchargement (mp3)")
-                .modal(true)
-                .initial_folder(&gtk::gio::File::for_path(root))
-                .build();
-            let (ev_tx, state, downloading) = (ev_tx.clone(), state.clone(), downloading.clone());
-            dlg.select_folder(Some(&window), None::<&gtk::gio::Cancellable>, move |res| {
-                let Ok(file) = res else { return };
-                let Some(dest) = file.path() else { return };
-                downloading.set(true);
-                let identity = state.identity.borrow().clone();
-                let ev_tx2 = ev_tx.clone();
-                thread::spawn(move || {
-                    let r = (|| -> anyhow::Result<String> {
-                        let album = bandcamp::fetch_album_auth(&url, identity.as_deref())?;
-                        let dir = offline::download_album(&album, &dest)?;
-                        Ok(format!("« {} » téléchargé : {} ({} piste(s) mp3)", album.info.title, dir.display(), album.tracks.len()))
-                    })();
-                    let _ = ev_tx2.send_blocking(Event::Toast(r.map_err(|e| format!("{e:#}"))));
-                });
-            });
+            start_single_download(url, &ui, false);
         }
     });
-
-    // Dossier de téléchargement mp3 par défaut : enregistré dans ~/.config/bandoxyde/config.json.
-    album_header.dir_btn.connect_clicked({
-        let (ev_tx, window) = (ev_tx.clone(), window.clone());
+    // --- Dossier de téléchargement mp3 (entrée du menu d'en-tête)
+    dir_item.connect_clicked({
+        let ui = ui.clone();
         move |_| {
-            let current = bandoxyde::config::download_dir();
-            let dlg = gtk::FileDialog::builder()
-                .title("Dossier de téléchargement mp3 par défaut")
-                .modal(true)
-                .initial_folder(&gtk::gio::File::for_path(current))
-                .build();
-            let ev_tx = ev_tx.clone();
-            dlg.select_folder(Some(&window), None::<&gtk::gio::Cancellable>, move |res| {
-                let Ok(file) = res else { return };
-                let Some(p) = file.path() else { return };
-                let msg = match bandoxyde::config::set_download_dir(&p) {
-                    Ok(()) => Ok(format!("Dossier de téléchargement par défaut : {}", p.display())),
-                    Err(e) => Err(format!("Erreur : {e:#}")),
-                };
-                let _ = ev_tx.send_blocking(Event::Toast(msg));
-            });
+            account_btn.popdown();
+            choose_download_dir(&ui);
         }
     });
 }

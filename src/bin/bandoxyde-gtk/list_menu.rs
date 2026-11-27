@@ -1,5 +1,5 @@
 //! Menu contextuel des lignes de Collection et Souhaits (clic droit ou bouton ⋮) : lire, ajouter à la file,
-//! ajouter à une playlist locale, ajouter aux / retirer des souhaits, télécharger (un album, ou tous ceux d'un artiste : voir `batch`),
+//! ajouter à une playlist locale, ajouter aux / retirer des souhaits, télécharger (un album, ou tous ceux d'un artiste : voir `downloads`),
 //! ouvrir sur Bandcamp — sans passer par le lecteur. Dans l'Explorer, le menu d'une ligne d'artiste fait de même,
 //! mais ses albums sont d'abord cherchés sur Bandcamp (en arrière-plan) au moment de l'action choisie.
 
@@ -91,31 +91,6 @@ pub(crate) fn toggle_wishlist(ui: &Ui, url: String, title: String) -> bool {
     true
 }
 
-/// Télécharge l'album `url` en mp3 dans le dossier par défaut, en arrière-plan (un seul téléchargement à la fois,
-/// comme le bouton de l'en-tête du lecteur). Le résultat arrive par `Event::Toast`, qui libère aussi `downloading`.
-fn download_to_default(url: String, state: &State, ev_tx: &async_channel::Sender<Event>, downloading: &Cell<bool>) {
-    if downloading.get() {
-        let _ = ev_tx.try_send(Event::Info("Un téléchargement est déjà en cours.".into()));
-        return;
-    }
-    downloading.set(true);
-    let _ = ev_tx.try_send(Event::Info("Téléchargement lancé…".into()));
-    let identity = state.identity.borrow().clone();
-    let ev_tx = ev_tx.clone();
-    thread::spawn(move || {
-        let r = (|| -> anyhow::Result<String> {
-            let root = bandoxyde::config::download_dir();
-            if offline::is_downloaded(&url, &root) {
-                return Ok(format!("Déjà téléchargé dans {}", root.display()));
-            }
-            let album = bandcamp::fetch_album_auth(&url, identity.as_deref())?;
-            let dir = offline::download_album(&album, &root)?;
-            Ok(format!("« {} » téléchargé : {} ({} piste(s) mp3)", album.info.title, dir.display(), album.tracks.len()))
-        })();
-        let _ = ev_tx.send_blocking(Event::Toast(r.map_err(|e| format!("{e:#}"))));
-    });
-}
-
 /// Ouvre une adresse dans le navigateur par défaut.
 fn open_in_browser(window: &adw::ApplicationWindow, uri: &str, ev_tx: &async_channel::Sender<Event>) {
     let ev_tx = ev_tx.clone();
@@ -163,7 +138,7 @@ fn with_artist_urls(name: String, url: String, ev_tx: async_channel::Sender<Even
 
 /// Construit l'action « ouvrir le menu » des lignes de Collection / Souhaits.
 pub(crate) fn make_row_menu(ui: &Ui, act: &Actions) -> MenuFn {
-    let (state, ev_tx, downloading, window) = (ui.state.clone(), ui.ev_tx.clone(), ui.downloading.clone(), ui.window.clone());
+    let (state, ev_tx, window) = (ui.state.clone(), ui.ev_tx.clone(), ui.window.clone());
     let ui = ui.clone();
     let Actions { load_url, load_artist, enqueue, .. } = act.clone();
     Rc::new(move |parent: &gtk::Widget, point: Option<(i32, i32)>, more: &gtk::Button, target: RowTarget| {
@@ -208,8 +183,8 @@ pub(crate) fn make_row_menu(ui: &Ui, act: &Actions) -> MenuFn {
                     }
                 }
                 menu_item(&pop, &col, "Télécharger (mp3)", {
-                    let (state, ev_tx, downloading, url) = (state.clone(), ev_tx.clone(), downloading.clone(), url.clone());
-                    move || download_to_default(url.clone(), &state, &ev_tx, &downloading)
+                    let (ui, url) = (ui.clone(), url.clone());
+                    move || start_single_download(url.clone(), &ui, true)
                 });
                 menu_item(&pop, &col, "Ouvrir sur Bandcamp", {
                     let (window, ev_tx) = (window.clone(), ev_tx.clone());

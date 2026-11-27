@@ -180,6 +180,11 @@ pub fn is_downloaded(page_url: &str, root: &Path) -> bool {
     shared_index(root).albums.contains_key(page_url)
 }
 
+/// Dossier dans lequel cette URL de page a été téléchargée dans `root` (d'après l'index), s'il y en a un.
+pub fn downloaded_dir(page_url: &str, root: &Path) -> Option<PathBuf> {
+    shared_index(root).albums.get(page_url).map(|e| e.dir.clone())
+}
+
 /// Télécharge un album en mp3 dans `<root>/<Artiste>/<Album>/` et met à jour l'index.
 /// Renvoie le dossier créé. Les pistes en échec sont signalées mais n'empêchent pas
 /// le téléchargement des autres.
@@ -591,6 +596,8 @@ mod tests {
         // L'index relu depuis le disque retrouve le dossier.
         assert!(is_downloaded("https://noah390.bandcamp.com/album/lacunae", &root));
         assert!(!is_downloaded("https://x.bandcamp.com/album/autre", &root));
+        assert_eq!(downloaded_dir("https://noah390.bandcamp.com/album/lacunae", &root), Some(dir.clone()));
+        assert_eq!(downloaded_dir("https://x.bandcamp.com/album/autre", &root), None);
         let loaded = try_load_album("https://noah390.bandcamp.com/album/lacunae", &root).unwrap();
         assert_eq!(loaded.info.title, "Lacunae");
         assert_eq!(loaded.info.release, Some(Release { day: 1, month: 2, year: 2023 }));

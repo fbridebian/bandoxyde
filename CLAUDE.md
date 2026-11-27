@@ -1,0 +1,45 @@
+# Bandoxyde : consignes pour les agents de code
+
+Lecteur Bandcamp pour Linux : client terminal `bandoxyde` et interface GTK4/libadwaita `bandoxyde-gtk`. Le noyau (crate `bandoxyde`,
+`src/`) ne dépend pas de l'interface ; l'interface vit dans `src/bin/bandoxyde-gtk/`. La liste des modules est dans le README, section
+« Architecture » : mets-la à jour si tu ajoutes, renommes ou supprimes un module.
+
+## Vérifier avant de rendre
+    cargo fmt --check                            # style (rustfmt.toml : 140 colonnes) ; `cargo fmt` pour corriger
+    cargo clippy --all-targets -- -D warnings    # aucun avertissement toléré : supprime le code mort, ne le masque pas
+    cargo test                                   # sans réseau ; les tests `live_*` (`#[ignore]`) interrogent Bandcamp
+    xvfb-run -a dbus-run-session -- bash scripts/smoke-gui.sh   # test de fumée de l'interface
+
+- Prérequis : Rust ≥ 1.88, en-têtes ALSA, GTK ≥ 4.12, libadwaita ≥ 1.4, libdbus, `pkg-config`. Sans l'interface :
+  `--no-default-features` (le binaire GTK exige la feature `gui`, voir `Cargo.toml`).
+- Ne modifie pas `Cargo.lock` à la main.
+- Si l'environnement ne peut pas compiler (bibliothèques GTK absentes, pas de Rust), dis-le : ne présente pas un code non compilé
+  comme vérifié. `cargo fmt --check` fonctionne sans compiler.
+
+## Conventions
+- Tout est en français : commentaires, doc comments, messages de l'interface (tutoiement), README. Typographie française (« », …).
+- Dans le binaire GTK : `pub(crate)`, et `use crate::prelude::*;` (`prelude.rs` est la liste unique des imports communs). Un nouveau
+  module = `mod x;` dans `main.rs` + `pub(crate) use crate::x::*;` dans `prelude.rs`, dans l'ordre alphabétique (rustfmt les trie).
+- Erreurs : `anyhow`, affichées à l'utilisateur avec `format!("{e:#}")`.
+- `BANDOXYDE_DEBUG=1` active des traces de diagnostic (lecteur).
+
+## Interface GTK : où toucher, et les pièges
+- `ui.rs` : widgets et état partagé `Ui` (construction seulement, aucun câblage). `wiring.rs` : une fonction `wire_*` par groupe
+  de widgets. `events.rs` : `Cmd` (vers le thread audio) et `Event` (vers l'interface). `handlers.rs` : un gestionnaire par thème
+  d'événement. `actions.rs` : chargements en arrière-plan. Une page par module (`collection.rs`, `local_page.rs`, `explorer.rs`…).
+- **Ne jamais bloquer le fil GTK** (réseau, disque, trousseau D-Bus) : `thread::spawn`, puis le résultat revient par
+  `ev_tx.send_blocking(Event::…)` (depuis un thread) ou `try_send` (depuis le fil GTK), et se traite dans `handlers.rs`.
+- Nouvel événement : variante dans `events.rs` **et** ligne dans le `match` exhaustif de `handlers::handle_event`, sinon ça ne compile pas.
+- Le `Player` (rodio) n'est pas `Send` : il vit dans le thread audio (`audio.rs`) ; l'interface lui parle par `Cmd` / `Event`.
+- **Téléchargements** : tout est dans `downloads.rs` (album seul, lot, choix du dossier). `Ui::downloading` est le verrou
+  (un seul téléchargement à la fois) : pris par `try_lock`, relâché par le gestionnaire de `Event::DownloadDone` / `Event::BatchDone`.
+  Le dossier est toujours `config::download_dir()` : l'interface ne propose pas de dossier par téléchargement (la CLI accepte un
+  argument `[dossier]`).
+- État des boutons de l'en-tête du lecteur : `set_wish_state` / `refresh_wish_btn` (♥) et `set_download_state` /
+  `refresh_download_btn` (téléchargement) dans `info_header.rs`, à rappeler quand l'album affiché ou le disque change.
+
+## Réseau et données
+- Limitation de débit côté client (300 ms minimum entre deux requêtes vers bandcamp.com, attente après un 429) et 1 s entre deux
+  albums d'un lot : ne les contourne pas.
+- Le cookie de compte n'est envoyé qu'aux domaines bandcamp.com. Les fichiers de configuration et de cache s'écrivent par
+  `fsutil` (écriture atomique, droits 0600).

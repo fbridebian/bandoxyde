@@ -110,7 +110,8 @@ Test MPRIS : `playerctl -p io.github.bandoxyde status` · `playerctl -p io.githu
   Champ de recherche au-dessus de la file (filtre les lignes, insensible à la casse et aux accents).
   Boutons dans l'en-tête, dans cet ordre : « ♥ » (ajouter l'album ou le morceau aux **souhaits Bandcamp**, ou l'en **retirer** en
   recliquant dessus ; compte connecté requis — voir ci-dessous), « + » (ajouter l'album à une playlist locale), téléchargement mp3
-  (dossier au choix, voir « Hors ligne » ci-dessous) et dossier par défaut. Le **nom de l'artiste est cliquable** : cela ouvre
+  (dans le dossier de téléchargement, voir « Hors ligne » ci-dessous ; une fois l'album téléchargé, le bouton devient une coche
+  en couleur d'accent et son info-bulle indique le dossier). Le **nom de l'artiste est cliquable** : cela ouvre
   l'onglet Explorer avec la liste de ses albums.
   Tout est facultatif : un champ absent de la page est simplement omis. La pochette est aussi affichée dans la barre du bas
   et transmise à MPRIS (applet du bureau).
@@ -165,7 +166,7 @@ Test MPRIS : `playerctl -p io.github.bandoxyde status` · `playerctl -p io.githu
   actif, l'appli balaie automatiquement jusqu'à 5 pages pour afficher des résultats significatifs.
   Le **nom de l'artiste est cliquable dans l'en-tête du lecteur** : cela ouvre l'onglet Explorer avec la liste
   de ses albums. Un clic sur un résultat le charge dans le lecteur (hors ligne s'il a déjà été téléchargé).
-- **Collection** et **Souhaits** : visibles une fois connecté (bouton avatar en haut à gauche, ou « Se connecter » dans l'onglet).
+- **Collection** et **Souhaits** : visibles une fois connecté (menu en haut à gauche, entrée « Se connecter », ou bouton « Se connecter » dans l'onglet).
   - Les listes sont gardées sur disque (`~/.cache/bandoxyde/library/`, droits 0600) : affichage instantané au lancement,
     puis seules les nouveautés sont récupérées (pages de 100, repli automatique à 20 si Bandcamp refuse).
   - Resynchronisation complète automatique après 7 jours (collection) ou 1 jour (souhaits, qui perdent des éléments
@@ -204,7 +205,7 @@ Test MPRIS : `playerctl -p io.github.bandoxyde status` · `playerctl -p io.githu
       est vide, l'album est chargé et lu) · *Ajouter à une playlist locale…* (le même popover que le « + » du lecteur) ·
       *Ajouter aux souhaits* / *Retirer des souhaits* (même action que le ♥ de l'en-tête ; grisé pour un album déjà dans la collection ;
       compte connecté requis) ·
-      *Télécharger (mp3)* (dans le dossier par défaut, en arrière-plan, un seul téléchargement à la fois ; un album déjà présent
+      *Télécharger (mp3)* (dans le dossier de téléchargement, en arrière-plan, un seul téléchargement à la fois ; un album déjà présent
       n'est pas retéléchargé) · *Ouvrir sur Bandcamp* (navigateur par défaut) ;
     - sur un **artiste** : *Lire tous les albums* · *Ajouter à la file* (tous ses albums) · *Ajouter à une playlist locale…* (tous ses albums,
       une requête espacée de 0,3 s par album) · *Télécharger tous les albums (mp3)* (téléchargement en lot, voir « Hors ligne ») ·
@@ -212,16 +213,16 @@ Test MPRIS : `playerctl -p io.github.bandoxyde status` · `playerctl -p io.githu
     Les pistes ajoutées sont numérotées à la suite dans l'onglet Lecteur ; en lecture aléatoire, elles rejoignent le cycle en cours
     à des places tirées au hasard.
   - **Bouton ⤓ de la barre** (Collection uniquement) : télécharge en mp3 **la liste affichée** — toute la collection si aucun filtre,
-    sinon seulement les éléments retenus par la recherche, le lieu et le tag — après confirmation (nombre d'éléments), puis choix du
-    **dossier de destination** (sélecteur, comme le bouton de téléchargement du Lecteur ; fermer le sélecteur annule). Même mécanisme que *Télécharger tous les albums* d'un artiste (voir « Hors ligne »).
+    sinon seulement les éléments retenus par la recherche, le lieu et le tag — après confirmation (nombre d'éléments), dans le
+    **dossier de téléchargement**. Même mécanisme que *Télécharger tous les albums* d'un artiste (voir « Hors ligne »).
   - La déconnexion supprime aussi les listes en cache.
 - Le cookie n'est envoyé qu'aux domaines bandcamp.com (jamais aux domaines personnels d'artistes, redirections comprises).
   Pour les pages d'album, la meilleure qualité de flux proposée est retenue (`BANDOXYDE_DEBUG=1` l'affiche).
 
 ## Hors ligne
-- **Téléchargement d'un album en mp3** : bouton dans l'en-tête de l'album (dossier choisi via le sélecteur,
-  par défaut `~/.local/share/bandoxyde/music`) ou `bandoxyde download <url> [dossier]`.
-  Le **dossier par défaut est réglable dans l'appli** (bouton dossier dans l'en-tête) et persistant
+- **Téléchargement d'un album en mp3** : bouton dans l'en-tête de l'album (toujours dans le dossier de téléchargement,
+  `~/.local/share/bandoxyde/music` tant qu'il n'est pas réglé) ou `bandoxyde download <url> [dossier]`.
+  Le **dossier de téléchargement est réglable dans l'appli** (menu en haut à gauche, entrée « Dossier de téléchargement ») et persistant
   (`~/.config/bandoxyde/config.json`, droits 0600) ; en CLI : `bandoxyde download-dir [dossier]`.
   La lecture hors ligne consulte ce dossier **et** le dossier par défaut d'usine. L'album est enregistré
   sous `<dossier>/<Artiste>/<Album>/NN - Titre.mp3` + `cover.jpg` + `album.json` (infos complètes : date, tags,
@@ -229,7 +230,7 @@ Test MPRIS : `playerctl -p io.github.bandoxyde status` · `playerctl -p io.githu
   morceau) au dossier.
 - **Téléchargement en lot, en tâche de fond** : *Télécharger tous les albums (mp3)* dans le menu d'un artiste (Collection et Souhaits),
   ou le bouton ⤓ de la barre de la Collection (liste affichée, filtres compris). Les albums sont téléchargés **un par un** dans le dossier
-  par défaut (menu d'un artiste) ou dans le dossier choisi (bouton ⤓), sans bloquer l'interface ; un **bandeau en haut de la fenêtre** indique l'avancement (« Téléchargement 12/87 : Artiste – Album »)
+  de téléchargement (menu d'un artiste ou bouton ⤓), sans bloquer l'interface ; un **bandeau en haut de la fenêtre** indique l'avancement (« Téléchargement 12/87 : Artiste – Album »)
   et porte un bouton **Annuler** (effectif à la fin de l'album en cours). Règles :
   - un album déjà présent dans le dossier (index des téléchargements) est **ignoré**, donc on peut relancer un lot interrompu pour le
     reprendre là où il s'était arrêté ; un album n'est jamais laissé tronqué (écriture dans un dossier `.part`, mise en place à la fin) ;
@@ -348,7 +349,7 @@ Pendant la lecture, `pw-top` (PipeWire) montre la fréquence réellement utilis�
   - `wiring.rs` (une fonction `wire_*` par groupe de widgets) · `handlers.rs` (un gestionnaire par thème d'événement) · `mpris.rs`
   - `audio.rs` (thread audio) · `events.rs` (`Cmd` / `Event`) · `common.rs` · `prelude.rs`
   - `list_menu.rs` : menu contextuel des lignes de Collection / Souhaits / Explorer (clic droit, ⋮) et `toggle_wishlist` (♥) · `Cmd::Enqueue` / `Event::Queue` : ajout à la file
-  - `batch.rs` : téléchargement mp3 en lot en tâche de fond (menu des artistes, bouton ⤓ de la Collection) · `Event::BatchProgress` / `Event::BatchDone`
+  - `downloads.rs` : tous les téléchargements mp3 de l'interface (album seul, lot en tâche de fond, choix du dossier ; verrou `downloading`) · `Event::DownloadDone` / `Event::BatchProgress` / `Event::BatchDone`
   - une page par module : `collection.rs` (listes, filtres, lecteurs de fond des lieux et des tags), `playlists_page.rs`, `local_page.rs`, `explorer.rs`, `info_header.rs`, `dialogs.rs`, `cover_cache.rs`
 
 ## Suite prévue
@@ -360,5 +361,7 @@ Pendant la lecture, `pw-top` (PipeWire) montre la fréquence réellement utilis�
     cargo test                                   # tests sans réseau
     cargo test -- --ignored                      # tests `live_*` : ils interrogent vraiment Bandcamp
     xvfb-run -a dbus-run-session -- bash scripts/smoke-gui.sh   # test de fumée de l'interface (écran virtuel)
+
+`CLAUDE.md` : consignes pour les agents de code (commandes de vérification, conventions, pièges de l'interface).
 
 Ne modifie pas `Cargo.lock` à la main : il est au format 4 et fixe des versions qui exigent Rust ≥ 1.88.

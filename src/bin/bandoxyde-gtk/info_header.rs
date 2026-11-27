@@ -20,12 +20,11 @@ pub(crate) struct AlbumHeader {
     /// « + » : ajouter l'album affiché à une playlist locale.
     pub(crate) add_btn: gtk::Button,
     /// ♥ : ajouter l'album affiché aux souhaits Bandcamp, ou l'en retirer s'il y est déjà (compte connecté).
-    /// Premier de la rangée d'icônes, avant « + », téléchargement et dossier par défaut.
+    /// Premier de la rangée d'icônes, avant « + » et téléchargement.
     pub(crate) wish_btn: gtk::Button,
-    /// Télécharger l'album affiché en mp3 (lecture hors ligne).
+    /// Télécharger l'album affiché en mp3 (lecture hors ligne). Coche en couleur d'accent si l'album est déjà dans le
+    /// dossier de téléchargement (voir `set_download_state`).
     pub(crate) dl_btn: gtk::Button,
-    /// Choisir le dossier de téléchargement mp3 par défaut (surcharge persistée).
-    pub(crate) dir_btn: gtk::Button,
 }
 
 /// Icône du cœur des souhaits (même famille partout : bouton de l'en-tête et onglet Souhaits).
@@ -56,6 +55,33 @@ pub(crate) fn set_wish_state(btn: &gtk::Button, wished: bool) {
     } else {
         btn.remove_css_class("accent");
     }
+}
+
+/// Info-bulle du bouton de téléchargement quand l'album n'est pas encore téléchargé.
+const DOWNLOAD_TIP: &str = "Télécharger l'album en mp3 dans le dossier de téléchargement (lecture hors ligne)";
+
+/// Aspect du bouton de téléchargement : flèche vers un dossier tant que l'album n'est pas téléchargé ; une fois
+/// téléchargé (`downloaded_in` = son dossier), coche en couleur d'accent et info-bulle « Déjà téléchargé dans … ».
+pub(crate) fn set_download_state(btn: &gtk::Button, downloaded_in: Option<&std::path::Path>) {
+    match downloaded_in {
+        Some(dir) => {
+            btn.set_icon_name(first_available_icon(&["emblem-ok-symbolic", "object-select-symbolic"], "folder-download-symbolic"));
+            btn.set_tooltip_text(Some(&format!("Déjà téléchargé dans {}", dir.display())));
+            btn.add_css_class("accent");
+        }
+        None => {
+            btn.set_icon_name("folder-download-symbolic");
+            btn.set_tooltip_text(Some(DOWNLOAD_TIP));
+            btn.remove_css_class("accent");
+        }
+    }
+}
+
+/// Remet le bouton de téléchargement de l'en-tête en phase avec le disque (album affiché, dossier de téléchargement actuel).
+pub(crate) fn refresh_download_btn(h: &AlbumHeader, current_page_url: &str) {
+    let dir =
+        if current_page_url.is_empty() { None } else { offline::downloaded_dir(current_page_url, &bandoxyde::config::download_dir()) };
+    set_download_state(&h.dl_btn, dir.as_deref());
 }
 
 /// Vrai si un élément de `lv` a l'adresse `url`.
@@ -124,13 +150,9 @@ pub(crate) fn build_album_header() -> AlbumHeader {
     wish_btn.set_sensitive(false);
     let dl_btn = gtk::Button::from_icon_name("folder-download-symbolic");
     dl_btn.add_css_class("flat");
-    dl_btn.set_tooltip_text(Some("Télécharger l'album en mp3 (lecture hors ligne)"));
+    dl_btn.set_tooltip_text(Some(DOWNLOAD_TIP));
     dl_btn.set_valign(gtk::Align::Start);
     dl_btn.set_sensitive(false);
-    let dir_btn = gtk::Button::from_icon_name("folder-open-symbolic");
-    dir_btn.add_css_class("flat");
-    dir_btn.set_tooltip_text(Some("Choisir le dossier de téléchargement mp3 par défaut"));
-    dir_btn.set_valign(gtk::Align::Start);
     set_wish_state(&wish_btn, false);
     let top = gtk::Box::new(gtk::Orientation::Horizontal, 16);
     top.append(&frame);
@@ -138,7 +160,6 @@ pub(crate) fn build_album_header() -> AlbumHeader {
     top.append(&wish_btn);
     top.append(&add_btn);
     top.append(&dl_btn);
-    top.append(&dir_btn);
 
     let about_text = gtk::Label::builder()
         .xalign(0.0)
@@ -162,7 +183,7 @@ pub(crate) fn build_album_header() -> AlbumHeader {
     root.append(&top);
     root.append(&about_list);
     root.set_visible(false);
-    AlbumHeader { root, cover, title, artist, meta, tags, link, about_list, about_row, about_text, add_btn, wish_btn, dl_btn, dir_btn }
+    AlbumHeader { root, cover, title, artist, meta, tags, link, about_list, about_row, about_text, add_btn, wish_btn, dl_btn }
 }
 
 pub(crate) fn set_album(h: &AlbumHeader, info: &AlbumInfo, covers: &CoverCache) {

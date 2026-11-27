@@ -9,7 +9,14 @@ use std::sync::atomic::AtomicBool;
 pub(crate) struct Ui {
     pub(crate) entry: gtk::Entry,
     pub(crate) load_btn: gtk::Button,
-    pub(crate) account_btn: gtk::Button,
+    /// Bouton de menu en haut à gauche : ouvre un popover avec `account_item` et `dir_item`.
+    pub(crate) account_btn: gtk::MenuButton,
+    /// Entrée du menu : connexion / déconnexion (même icône que l'ancien bouton de compte).
+    pub(crate) account_item: gtk::Button,
+    /// Libellé de `account_item` : « Se connecter » ou « Se déconnecter » selon l'état de la session.
+    pub(crate) account_item_label: gtk::Label,
+    /// Entrée du menu : choisir le dossier de téléchargement mp3.
+    pub(crate) dir_item: gtk::Button,
     pub(crate) list: gtk::ListBox,
     pub(crate) album_header: Rc<AlbumHeader>,
     pub(crate) queue_search: gtk::SearchEntry,
@@ -59,6 +66,19 @@ pub(crate) struct Ui {
     pub(crate) ev_tx: async_channel::Sender<Event>,
 }
 
+/// Entrée du menu de l'en-tête : bouton plat « icône + libellé ». Renvoie aussi le libellé, modifiable.
+fn menu_item(icon: &str, text: &str) -> (gtk::Button, gtk::Label) {
+    let label = gtk::Label::new(Some(text));
+    label.set_xalign(0.0);
+    let row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+    row.append(&gtk::Image::from_icon_name(icon));
+    row.append(&label);
+    let item = gtk::Button::new();
+    item.add_css_class("flat");
+    item.set_child(Some(&row));
+    (item, label)
+}
+
 impl Ui {
     /// Construit la fenêtre et tous ses widgets (aucun câblage : voir `wiring`).
     pub(crate) fn build(app: &adw::Application, cmd_tx: &Sender<Cmd>, ev_tx: &async_channel::Sender<Event>, covers: Rc<CoverCache>) -> Ui {
@@ -73,9 +93,18 @@ impl Ui {
         title_box.append(&entry);
         title_box.append(&load_btn);
         header.set_title_widget(Some(&title_box));
-        let account_btn = gtk::Button::from_icon_name("avatar-default-symbolic");
+        let (account_item, account_item_label) = menu_item("avatar-default-symbolic", "Se connecter");
+        let (dir_item, _) = menu_item("folder-open-symbolic", "Dossier de téléchargement");
+        let menu_box = gtk::Box::new(gtk::Orientation::Vertical, 2);
+        menu_box.append(&account_item);
+        menu_box.append(&dir_item);
+        let menu_popover = gtk::Popover::new();
+        menu_popover.set_child(Some(&menu_box));
+        let account_btn = gtk::MenuButton::new();
+        account_btn.set_icon_name("open-menu-symbolic");
         account_btn.add_css_class("flat");
-        account_btn.set_tooltip_text(Some("Se connecter à Bandcamp"));
+        account_btn.set_tooltip_text(Some("Menu"));
+        account_btn.set_popover(Some(&menu_popover));
         header.pack_start(&account_btn);
 
         // --- Liste des pistes
@@ -266,6 +295,9 @@ impl Ui {
             entry,
             load_btn,
             account_btn,
+            account_item,
+            account_item_label,
+            dir_item,
             list,
             album_header: Rc::new(album_header),
             queue_search,

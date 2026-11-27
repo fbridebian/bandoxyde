@@ -1,8 +1,16 @@
-//! Téléchargement mp3 en lot, en tâche de fond : tous les albums d'un artiste (menu des artistes) ou toute la liste
-//! affichée de la Collection (bouton de la barre). Un seul album à la fois, avec un bandeau de progression
-//! et un bouton « Annuler » ; les albums déjà présents sur le disque sont ignorés.
+//! Tous les téléchargements mp3 de l'interface, dans le dossier de téléchargement configuré (`config::download_dir`) :
+//! - un album seul (bouton de l'en-tête du lecteur, menu contextuel) : `start_single_download`, résultat par `Event::DownloadDone` ;
+//! - un lot en tâche de fond (tous les albums d'un artiste, ou toute la liste affichée de la Collection) :
+//!   `start_batch_download`, un album à la fois avec un bandeau de progression et un bouton « Annuler » ; les albums
+//!   déjà présents sur le disque sont ignorés. Progression par `Event::BatchProgress`, fin par `Event::BatchDone` ;
+//! - le choix du dossier de téléchargement : `choose_download_dir`.
+//!
+//! Un seul téléchargement (seul ou lot) à la fois : `Ui::downloading` sert de verrou, pris par `try_lock` et relâché par
+//! le gestionnaire de `Event::DownloadDone` / `Event::BatchDone` (voir `handlers`). La lecture de la page puis l'écriture
+//! sur disque ne sont enchaînées qu'à un endroit : `download_one`.
 
 use crate::prelude::*;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Bilan d'un téléchargement en lot, envoyé à l'interface à la fin (`Event::BatchDone`).
@@ -38,25 +46,82 @@ impl BatchSummary {
     }
 }
 
-/// Lance le téléchargement de `urls` (pages d'albums ou de morceaux) dans le dossier par défaut.
-pub(crate) fn start_batch_download(urls: Vec<String>, ui: &Ui) {
-    start_batch_download_in(urls, bandoxyde::config::download_dir(), ui);
+/// Prend le verrou `Ui::downloading` : un seul téléchargement à la fois (seul ou en lot). Si un autre est déjà en cours,
+/// prévient l'utilisateur et renvoie `false`.
+fn try_lock(ui: &Ui) -> bool {
+    if ui.downloading.get() {
+        let _ = ui.ev_tx.try_send(Event::Info("Un téléchargement est déjà en cours.".into()));
+        return false;
+    }
+    ui.downloading.set(true);
+    true
 }
 
-/// Lance le téléchargement de `urls` (pages d'albums ou de morceaux) dans le dossier `root`.
-/// Refusé si un autre téléchargement est en cours : le bandeau et `downloading` servent de verrou.
-pub(crate) fn start_batch_download_in(urls: Vec<String>, root: std::path::PathBuf, ui: &Ui) {
+/// Télécharge l'album de la page `url` dans `root` : lit la page (avec le cookie `identity` si connecté), puis écrit pistes,
+/// pochette et infos. `on_fetched` est appelé une fois la page lue, avant le téléchargement des pistes (le lot s'en sert
+/// pour afficher « Artiste – Album »). Renvoie l'album et son dossier. Appelé depuis un thread de fond.
+fn download_one(url: &str, identity: Option<&str>, root: &Path, on_fetched: impl FnOnce(&Album)) -> anyhow::Result<(Album, PathBuf)> {
+    let album = bandcamp::fetch_album_auth(url, identity)?;
+    on_fetched(&album);
+    let dir = offline::download_album(&album, root)?;
+    Ok((album, dir))
+}
+
+/// Télécharge l'album `url` (page d'album ou de morceau) en arrière-plan. Le résultat arrive par `Event::DownloadDone`, qui
+/// relâche le verrou. Avec `skip_if_present`, un album déjà présent sur le disque n'est pas retéléchargé.
+pub(crate) fn start_single_download(url: String, ui: &Ui, skip_if_present: bool) {
+    if !try_lock(ui) {
+        return;
+    }
+    let _ = ui.ev_tx.try_send(Event::Info("Téléchargement lancé…".into()));
+    let identity = ui.state.identity.borrow().clone();
+    let ev_tx = ui.ev_tx.clone();
+    thread::spawn(move || {
+        let r = (|| -> anyhow::Result<String> {
+            let root = bandoxyde::config::download_dir();
+            if skip_if_present && offline::is_downloaded(&url, &root) {
+                return Ok(format!("Déjà téléchargé dans {}", root.display()));
+            }
+            let (album, dir) = download_one(&url, identity.as_deref(), &root, |_| {})?;
+            Ok(format!("« {} » téléchargé : {} ({} piste(s) mp3)", album.info.title, dir.display(), album.tracks.len()))
+        })();
+        let _ = ev_tx.send_blocking(Event::DownloadDone(r.map_err(|e| format!("{e:#}"))));
+    });
+}
+
+/// Choix du dossier de téléchargement mp3 (sélecteur de dossier) : enregistré dans ~/.config/bandoxyde/config.json.
+/// Fermer le sélecteur n'change rien.
+pub(crate) fn choose_download_dir(ui: &Ui) {
+    let dlg = gtk::FileDialog::builder()
+        .title("Dossier de téléchargement mp3")
+        .modal(true)
+        .initial_folder(&gtk::gio::File::for_path(bandoxyde::config::download_dir()))
+        .build();
+    let ev_tx = ui.ev_tx.clone();
+    dlg.select_folder(Some(&ui.window), None::<&gtk::gio::Cancellable>, move |res| {
+        let Ok(file) = res else { return };
+        let Some(p) = file.path() else { return };
+        let msg = match bandoxyde::config::set_download_dir(&p) {
+            Ok(()) => Ok(format!("Dossier de téléchargement : {}", p.display())),
+            Err(e) => Err(format!("Erreur : {e:#}")),
+        };
+        let _ = ev_tx.send_blocking(Event::Toast(msg));
+    });
+}
+
+/// Lance le téléchargement en lot de `urls` (pages d'albums ou de morceaux) dans le dossier de téléchargement.
+/// Refusé si un autre téléchargement est en cours : le verrou `downloading` protège aussi le bandeau.
+pub(crate) fn start_batch_download(urls: Vec<String>, ui: &Ui) {
+    let root = bandoxyde::config::download_dir();
     let mut seen: HashSet<String> = HashSet::new();
     let urls: Vec<String> = urls.into_iter().filter(|u| seen.insert(u.clone())).collect();
     if urls.is_empty() {
         let _ = ui.ev_tx.try_send(Event::Info("Aucun album à télécharger.".into()));
         return;
     }
-    if ui.downloading.get() {
-        let _ = ui.ev_tx.try_send(Event::Info("Un téléchargement est déjà en cours.".into()));
+    if !try_lock(ui) {
         return;
     }
-    ui.downloading.set(true);
     ui.batch_stop.store(false, Ordering::Relaxed);
     ui.batch_banner.set_title(&format!("Téléchargement : préparation de {} album(s)…", urls.len()));
     ui.batch_banner.set_button_label(Some("Annuler"));
@@ -66,8 +131,8 @@ pub(crate) fn start_batch_download_in(urls: Vec<String>, root: std::path::PathBu
     thread::spawn(move || run_batch(urls, identity, root, stop, ev_tx));
 }
 
-/// Télécharge les éléments actuellement affichés dans `lv` (toute la liste si aucun filtre), après confirmation
-/// puis choix du dossier de destination (comme le bouton de téléchargement de l'écran de lecture).
+/// Télécharge les éléments actuellement affichés dans `lv` (toute la liste si aucun filtre), après confirmation,
+/// dans le dossier de téléchargement.
 pub(crate) fn download_displayed(ui: &Ui, lv: &ListView) {
     let urls: Vec<String> = list_entries(&lv.filtered).filter_map(|o| o.borrow::<ListEntry>().url.clone()).collect();
     if urls.is_empty() {
@@ -76,55 +141,30 @@ pub(crate) fn download_displayed(ui: &Ui, lv: &ListView) {
     }
     let body = format!(
         "Les {} élément(s) de la liste affichée (filtres compris) seront téléchargés en mp3, un par un, en arrière-plan, \
-         dans le dossier que tu vas choisir. \
+         dans le dossier de téléchargement ({}). \
          Les albums déjà présents dans ce dossier sont ignorés. Cela peut être long, et Bandcamp peut imposer des pauses. \
          Tu peux annuler à tout moment depuis le bandeau en haut de la fenêtre.",
-        urls.len()
+        urls.len(),
+        bandoxyde::config::download_dir().display()
     );
     let dialog = adw::MessageDialog::builder().transient_for(&ui.window).heading("Télécharger la liste ?").body(body).build();
-    dialog.add_responses(&[("cancel", "Annuler"), ("download", "Choisir le dossier…")]);
+    dialog.add_responses(&[("cancel", "Annuler"), ("download", "Télécharger")]);
     dialog.set_response_appearance("download", adw::ResponseAppearance::Suggested);
     dialog.set_default_response(Some("cancel"));
     dialog.set_close_response("cancel");
     let ui = ui.clone();
     dialog.connect_response(None, move |_, resp| {
         if resp == "download" {
-            choose_folder_and_download(urls.clone(), &ui);
+            start_batch_download(urls.clone(), &ui);
         }
     });
     dialog.present();
 }
 
-/// Demande le dossier de destination (initialement le dossier par défaut), puis lance le téléchargement en lot.
-/// Fermer le sélecteur annule sans rien télécharger.
-fn choose_folder_and_download(urls: Vec<String>, ui: &Ui) {
-    if ui.downloading.get() {
-        let _ = ui.ev_tx.try_send(Event::Info("Un téléchargement est déjà en cours.".into()));
-        return;
-    }
-    let dlg = gtk::FileDialog::builder()
-        .title("Dossier de téléchargement (mp3)")
-        .modal(true)
-        .initial_folder(&gtk::gio::File::for_path(bandoxyde::config::download_dir()))
-        .build();
-    let ui2 = ui.clone();
-    dlg.select_folder(Some(&ui.window), None::<&gtk::gio::Cancellable>, move |res| {
-        let Ok(file) = res else { return };
-        let Some(dest) = file.path() else { return };
-        start_batch_download_in(urls, dest, &ui2);
-    });
-}
-
 /// Thread de fond : télécharge les albums l'un après l'autre. S'arrête sur demande (`stop`, vérifié entre deux
 /// albums) ou après 5 échecs de suite ; une page définitivement inaccessible (404, album retiré…) ne compte pas
 /// comme une panne.
-fn run_batch(
-    urls: Vec<String>,
-    identity: Option<String>,
-    root: std::path::PathBuf,
-    stop: Arc<AtomicBool>,
-    ev_tx: async_channel::Sender<Event>,
-) {
+fn run_batch(urls: Vec<String>, identity: Option<String>, root: PathBuf, stop: Arc<AtomicBool>, ev_tx: async_channel::Sender<Event>) {
     let total = urls.len();
     let mut summary = BatchSummary { downloaded: 0, skipped: 0, failed: 0, cancelled: false, aborted: None };
     let (mut fails, mut last_error) = (0_u32, None::<String>);
@@ -139,10 +179,10 @@ fn run_batch(
         }
         let _ = ev_tx.send_blocking(Event::BatchProgress { index: i + 1, total, label: url.clone() });
         let result = (|| -> anyhow::Result<()> {
-            let album = bandcamp::fetch_album_auth(url, identity.as_deref())?;
-            let label = format!("{} – {}", album.info.artist, album.info.title);
-            let _ = ev_tx.send_blocking(Event::BatchProgress { index: i + 1, total, label });
-            offline::download_album(&album, &root)?;
+            download_one(url, identity.as_deref(), &root, |album| {
+                let label = format!("{} – {}", album.info.artist, album.info.title);
+                let _ = ev_tx.send_blocking(Event::BatchProgress { index: i + 1, total, label });
+            })?;
             Ok(())
         })();
         match result {

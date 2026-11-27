@@ -20,6 +20,7 @@ pub(crate) async fn handle_event(ui: &Ui, act: &Actions, mpris: &Option<MprisPla
         Event::Error(_)
         | Event::Info(_)
         | Event::Toast(_)
+        | Event::DownloadDone(_)
         | Event::Wishlisted { .. }
         | Event::BatchProgress { .. }
         | Event::BatchDone(_)
@@ -290,6 +291,7 @@ fn on_album(ui: &Ui, ev: Event) {
             album_header.dl_btn.set_sensitive(!current_page_url.borrow().is_empty());
             album_header.wish_btn.set_sensitive(!current_page_url.borrow().is_empty());
             refresh_wish_btn(album_header, &current_page_url.borrow(), &ui.wish_view);
+            refresh_download_btn(album_header, &current_page_url.borrow());
             covers.show(now_cover, info.art_url.as_deref());
             *album_art.borrow_mut() = info.art_url.clone();
             load_btn.set_sensitive(true);
@@ -336,6 +338,7 @@ fn on_album(ui: &Ui, ev: Event) {
                     album_header.dl_btn.set_sensitive(has_page);
                     album_header.wish_btn.set_sensitive(has_page);
                     refresh_wish_btn(album_header, &current_page_url.borrow(), &ui.wish_view);
+                    refresh_download_btn(album_header, &current_page_url.borrow());
                 }
                 Err(msg) => toasts.add_toast(toast(&msg)),
             }
@@ -346,7 +349,7 @@ fn on_album(ui: &Ui, ev: Event) {
 
 /// Connexion, déconnexion et vérification de la session.
 fn on_account(ui: &Ui, act: &Actions, ev: Event) {
-    let Ui { account_btn, toasts, state, col_view, wish_view, pl_view, window, tx, ev_tx, .. } = ui;
+    let Ui { account_btn, account_item_label, toasts, state, col_view, wish_view, pl_view, window, tx, ev_tx, .. } = ui;
     let Actions { request, request_playlists, .. } = act;
     match ev {
         Event::ShowLogin => show_login(window, ev_tx.clone()),
@@ -373,11 +376,13 @@ fn on_account(ui: &Ui, act: &Actions, ev: Event) {
             pl_view.more_btn.set_visible(false);
             pl_view.root.set_visible_child_name("login");
             update_playlist_status(pl_view);
-            account_btn.set_tooltip_text(Some("Se connecter à Bandcamp"));
+            account_btn.set_tooltip_text(Some("Menu"));
+            account_item_label.set_label("Se connecter");
         }
         Event::Account(Ok((fan, id, _persist))) => {
             let _ = tx.send(Cmd::Identity(Some(id.clone())));
-            account_btn.set_tooltip_text(Some(&format!("Connecté : {}", fan.username)));
+            account_btn.set_tooltip_text(Some(&format!("Menu · connecté : {}", fan.username)));
+            account_item_label.set_label("Se déconnecter");
             toasts.add_toast(toast(&format!("Connecté en tant que « {} »", fan.username)));
             *state.identity.borrow_mut() = Some(id);
             *state.fan.borrow_mut() = Some(fan);
@@ -536,6 +541,7 @@ fn on_lists(ui: &Ui, ev: Event) {
 fn on_misc(ui: &Ui, act: &Actions, ev: Event) {
     let Ui { toasts, covers, xv, x_state, downloading, batch_banner, album_header, current_page_url, .. } = ui;
     let Actions { rebuild_albums, rebuild_playlists, request, load_artist, .. } = act;
+    let is_download_done = matches!(ev, Event::DownloadDone(_));
     match ev {
         Event::Error(msg) | Event::Info(msg) => {
             toasts.add_toast(toast(&msg));
@@ -583,12 +589,12 @@ fn on_misc(ui: &Ui, act: &Actions, ev: Event) {
             }
             toasts.add_toast(toast(&summary.message()));
         }
-        Event::Toast(result) => {
-            if !batch_banner.is_revealed() {
-                downloading.set(false); // pendant un lot, le verrou n'est levé qu'à `BatchDone`
+        Event::Toast(result) | Event::DownloadDone(result) => {
+            if is_download_done {
+                downloading.set(false); // fin d'un album seul (un lot relâche le verrou à `BatchDone`)
             }
             if result.is_ok() {
-                rebuild_albums(); // un album vient peut-être d'être téléchargé : « Albums locaux » à jour
+                rebuild_albums(); // un album vient peut-être d'être téléchargé (ou le dossier a changé) : « Albums locaux » à jour
             }
             let msg = match result {
                 Ok(m) => m,
@@ -675,7 +681,12 @@ fn on_misc(ui: &Ui, act: &Actions, ev: Event) {
             };
             toasts.add_toast(toast(&msg));
         }
-        Event::LocalAlbums(albums) => fill_local_albums(&ui.local_view, &albums, &ui.ev_tx, &ui.covers),
+        Event::LocalAlbums(albums) => {
+            fill_local_albums(&ui.local_view, &albums, &ui.ev_tx, &ui.covers);
+            // Chaque changement des albums téléchargés (téléchargement, suppression, autre dossier) passe par ici :
+            // le bouton de téléchargement de l'en-tête suit.
+            refresh_download_btn(album_header, &current_page_url.borrow());
+        }
         Event::Cover(url, bytes) => covers.arrived(url, bytes),
         Event::CoverFailed(url) => covers.failed(&url),
         _ => {}
