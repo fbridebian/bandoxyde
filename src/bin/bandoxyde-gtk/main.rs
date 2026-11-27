@@ -52,7 +52,8 @@ fn build_ui(app: &adw::Application) {
     let act = Actions::new(&ui);
 
     // Câblage : chaque fonction relie un groupe de widgets à ses actions.
-    (act.rebuild_local)(); // onglet Local rempli depuis le disque dès le départ
+    (act.rebuild_playlists)(); // onglet Local rempli depuis le disque dès le départ
+    (act.rebuild_albums)();
     wiring::wire_header(&ui, &act);
     wiring::wire_local(&ui);
     wiring::wire_lists(&ui, &act);

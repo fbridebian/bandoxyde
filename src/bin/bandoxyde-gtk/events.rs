@@ -65,7 +65,11 @@ pub(crate) enum Event {
         result: Result<AlbumInfo, String>,
     },
     /// Changement sur les playlists locales (ajout/suppression/création) ; message pour toast.
+    /// Une erreur ne change rien : seul un succès relit les playlists.
     Local(Result<String, String>),
+    /// Suppression d'albums téléchargés (un ou plusieurs) ; message pour toast. Relit « Albums locaux » même en cas d'erreur
+    /// (une suppression en lot peut avoir réussi en partie).
+    LocalAlbumsChanged(Result<String, String>),
     /// Albums téléchargés (lus sur disque en arrière-plan) pour la section « Albums locaux ».
     LocalAlbums(Vec<offline::LocalAlbum>),
     /// Message simple affiché en toast (ex. téléchargement terminé).
@@ -79,12 +83,12 @@ pub(crate) enum Event {
         /// Résultats de la vue d'un artiste (albums + morceaux) : affiche le filtre Tout / Albums / Morceaux.
         artist: bool,
     },
-    /// Adresses des albums / morceaux d'un artiste de l'Explorer (bouton ▶ de sa ligne), lues en arrière-plan : on les lit ensuite en une file.
     /// Suggestions de lieux pour le champ « Lieu » de l'Explorer : texte cherché + résultat.
     Places {
         query: String,
         result: Result<Vec<discover::Place>, String>,
     },
+    /// Adresses des albums / morceaux d'un artiste de l'Explorer (bouton ▶ de sa ligne), lues en arrière-plan : on les lit ensuite en une file.
     ArtistUrls {
         name: String,
         result: Result<Vec<String>, String>,
@@ -93,7 +97,6 @@ pub(crate) enum Event {
     /// Lieu d'un artiste (clé = origine de sa page) lu en arrière-plan pour le filtre par lieu
     /// de Collection / Souhaits : `Ok(None)` = page lue sans lieu affiché, `Err` = échec réseau.
     Location(String, Result<Option<String>, String>),
-    /// Fin de la lecture des lieux ; `aborted` = arrêt après des échecs répétés (pas de relance automatique).
     /// Tags d'un élément (clé = URL de sa page) lus en arrière-plan pour le filtre « Tag ».
     Tags(String, Result<Vec<String>, String>),
     /// Fin de la lecture des tags ; `aborted` = arrêt après des échecs répétés (`last_error` : la dernière cause).
@@ -101,6 +104,7 @@ pub(crate) enum Event {
         aborted: bool,
         last_error: Option<String>,
     },
+    /// Fin de la lecture des lieux ; `aborted` = arrêt après des échecs répétés (pas de relance automatique).
     LocationsDone {
         aborted: bool,
     },

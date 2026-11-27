@@ -27,6 +27,7 @@ pub(crate) async fn handle_event(ui: &Ui, act: &Actions, mpris: &Option<MprisPla
         | Event::Places { .. }
         | Event::ArtistUrls { .. }
         | Event::Local(_)
+        | Event::LocalAlbumsChanged(_)
         | Event::LocalAlbums(_)
         | Event::Cover(..)
         | Event::CoverFailed(_) => on_misc(ui, act, ev),
@@ -530,7 +531,7 @@ fn on_lists(ui: &Ui, ev: Event) {
 /// Erreurs, notifications, Explorer, playlists locales et pochettes.
 fn on_misc(ui: &Ui, act: &Actions, ev: Event) {
     let Ui { toasts, covers, xv, x_state, downloading, batch_banner, album_header, current_page_url, .. } = ui;
-    let Actions { rebuild_local, request, load_artist, .. } = act;
+    let Actions { rebuild_albums, rebuild_playlists, request, load_artist, .. } = act;
     match ev {
         Event::Error(msg) | Event::Info(msg) => {
             toasts.add_toast(toast(&msg));
@@ -574,7 +575,7 @@ fn on_misc(ui: &Ui, act: &Actions, ev: Event) {
             batch_banner.set_revealed(false);
             downloading.set(false);
             if summary.downloaded > 0 {
-                rebuild_local(); // « Albums locaux » à jour
+                rebuild_albums(); // « Albums locaux » à jour
             }
             toasts.add_toast(toast(&summary.message()));
         }
@@ -583,7 +584,7 @@ fn on_misc(ui: &Ui, act: &Actions, ev: Event) {
                 downloading.set(false); // pendant un lot, le verrou n'est levé qu'à `BatchDone`
             }
             if result.is_ok() {
-                rebuild_local(); // un album vient peut-être d'être téléchargé : « Albums locaux » à jour
+                rebuild_albums(); // un album vient peut-être d'être téléchargé : « Albums locaux » à jour
             }
             let msg = match result {
                 Ok(m) => m,
@@ -653,7 +654,17 @@ fn on_misc(ui: &Ui, act: &Actions, ev: Event) {
             }
         }
         Event::Local(result) => {
-            rebuild_local();
+            if result.is_ok() {
+                rebuild_playlists(); // une erreur n'a rien modifié : rien à relire
+            }
+            let msg = match result {
+                Ok(m) => m,
+                Err(m) => format!("Erreur : {m}"),
+            };
+            toasts.add_toast(toast(&msg));
+        }
+        Event::LocalAlbumsChanged(result) => {
+            rebuild_albums(); // même après une erreur : une suppression en lot a pu réussir en partie
             let msg = match result {
                 Ok(m) => m,
                 Err(m) => format!("Erreur : {m}"),
