@@ -6,7 +6,6 @@
 
 use anyhow::{anyhow, bail, Context, Result};
 use serde::{Deserialize, Serialize};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 const USER_AGENT: &str = "Mozilla/5.0 (X11; Linux x86_64; rv:128.0) Gecko/20100101 Firefox/128.0";
 const SUMMARY_URL: &str = "https://bandcamp.com/api/fan/2/collection_summary";
@@ -159,7 +158,7 @@ impl Account {
         let token = match token {
             Some(t) => t.to_string(),
             None => {
-                let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
+                let now = crate::fsutil::now_secs();
                 format!("{now}::a::")
             }
         };

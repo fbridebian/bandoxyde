@@ -74,7 +74,7 @@ pub(crate) fn start_single_download(url: String, ui: &Ui, skip_if_present: bool)
         return;
     }
     let _ = ui.ev_tx.try_send(Event::Info("Téléchargement lancé…".into()));
-    let identity = ui.state.identity.borrow().clone();
+    let identity = identity(&ui.state);
     let ev_tx = ui.ev_tx.clone();
     thread::spawn(move || {
         // Relâche le verrou `downloading` même si le thread panique (voir `guard`).
@@ -128,7 +128,7 @@ pub(crate) fn start_batch_download(urls: Vec<String>, ui: &Ui) {
     ui.batch_banner.set_title(&format!("Téléchargement : préparation de {} album(s)…", urls.len()));
     ui.batch_banner.set_button_label(Some("Annuler"));
     ui.batch_banner.set_revealed(true);
-    let identity = ui.state.identity.borrow().clone();
+    let identity = identity(&ui.state);
     let (stop, ev_tx) = (ui.batch_stop.clone(), ui.ev_tx.clone());
     thread::spawn(move || run_batch(urls, identity, root, stop, ev_tx));
 }

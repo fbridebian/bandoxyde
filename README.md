@@ -350,18 +350,18 @@ Pendant la lecture, `pw-top` (PipeWire) montre la fréquence réellement utilis�
 - `src/locations.rs` : lieu des artistes (lecture sur la page de l'artiste, cache disque) pour le filtre « Lieu » de Collection/Souhaits
 - `src/account.rs`, `src/library.rs`, `src/covers.rs`, `src/secrets.rs` : compte (cookie), cache + synchronisation des listes, pochettes, trousseau
 - `src/lock.rs`    : `lock_or_recover`, prise de verrou `Mutex` unique du noyau (reprise des données si un thread a paniqué en le tenant, avec trace sur stderr)
-- `src/fsutil.rs`  : utilitaires fichiers internes (dossiers XDG, écriture atomique en 0600, éviction des caches : ménage toutes les 50 écritures)
+- `src/fsutil.rs`  : utilitaires fichiers internes (dossiers XDG, écriture atomique en 0600, éviction des caches : ménage toutes les 50 écritures, `now_secs` : heure Unix, réexportée par `lib.rs`)
 - `src/lib.rs`     : crate `bandoxyde`, noyau partagé par le client terminal et l'interface graphique
 - `src/main.rs`    : client terminal (binaire `bandoxyde`)
 - `data/` : fichier `.desktop` et icône SVG · `scripts/smoke-gui.sh` : test de fumée de l'interface
 - `src/bin/bandoxyde-gtk/` : interface GTK4/libadwaita, découpée par rôle :
-  - `main.rs` (orchestration, ~90 lignes) · `ui.rs` (widgets et états partagés `Ui`) · `actions.rs` (chargements en arrière-plan)
+  - `main.rs` (orchestration, ~90 lignes) · `ui.rs` (widgets et états partagés `Ui`, construits par `build_header` / `build_queue_page` / `build_player_bar`) · `actions.rs` (chargements en arrière-plan : une fonction `make_*` par action)
   - `wiring.rs` (une fonction `wire_*` par groupe de widgets) · `handlers/` (un gestionnaire par thème d'événement : `playback.rs`, `album.rs`, `account.rs`, `lists.rs`, `misc.rs` ; `mod.rs` aiguille) · `mpris.rs`
   - `audio.rs` (thread audio) · `events.rs` (`Cmd` / `Event`) · `common.rs` · `prelude.rs`
   - `guard.rs` : `DoneGuard`, garde RAII qui envoie l'événement de fin d'un thread de fond même s'il panique (verrous `downloading`, `syncing`, `busy`)
   - `list_menu.rs` : menu contextuel des lignes de Collection / Souhaits / Explorer (clic droit, ⋮) et `toggle_wishlist` (♥) · `Cmd::Enqueue` / `Event::Queue` : ajout à la file
   - `downloads.rs` : tous les téléchargements mp3 de l'interface (album seul, lot en tâche de fond, choix du dossier ; verrou `downloading`) · `Event::DownloadDone` / `Event::BatchProgress` / `Event::BatchDone`
-  - une page par module : `collection/` (`view.rs` : `ListView` et page ; `filters.rs` : filtres texte / lieu / tag ; `tree.rs` : regroupement par artiste ; `rows.rs` : lignes ; `workers.rs` : lecteurs de fond des lieux et des tags), `playlists_page.rs`, `local_page.rs`, `explorer.rs`, `info_header.rs`, `dialogs.rs`, `cover_cache.rs`
+  - une page par module : `collection/` (`view.rs` : `ListView` et page ; `filters.rs` : filtres texte / lieu / tag (`entry_matches`, testé) ; `tree.rs` : regroupement par artiste (`group_by_artist`, testé) ; `rows.rs` : lignes ; `workers.rs` : lecteurs de fond des lieux et des tags), `playlists_page.rs`, `local_page.rs`, `explorer.rs`, `info_header.rs`, `dialogs.rs`, `cover_cache.rs`
 
 ## Suite prévue
 - Glisser-déposer pour réordonner (au lieu des boutons haut/bas)

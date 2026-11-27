@@ -71,9 +71,13 @@ pub(super) fn build_filter(
             return true;
         }
         let Some(o) = obj.downcast_ref::<glib::BoxedAnyObject>() else { return true };
-        let e = o.borrow::<ListEntry>();
-        library::words_match(&e.hay, q.as_str()) && location_matches(&e, lq.as_str(), &locs) && tag_matches(&e.item, tq.as_str(), &locs)
+        entry_matches(&o.borrow::<ListEntry>(), q.as_str(), lq.as_str(), tq.as_str(), &locs)
     }))
+}
+
+/// Vrai si `e` satisfait à la fois la recherche libre, le lieu et le tag (requêtes déjà passées par `fold`, vides = sans condition).
+fn entry_matches(e: &ListEntry, query: &str, loc_query: &str, tag_query: &str, locs: &LocFilter) -> bool {
+    library::words_match(&e.hay, query) && location_matches(e, loc_query, locs) && tag_matches(&e.item, tag_query, locs)
 }
 
 /// Vrai si le lieu de l'artiste de `it` contient tous les mots de la requête (déjà passée par `fold`).
@@ -192,4 +196,73 @@ pub(super) fn build_filter_button(tag: &gtk::Entry, loc: &gtk::Entry, sort_dd: &
         loc.set_text("");
     }));
     overlay
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const URL: &str = "https://zoe.bandcamp.com/album/etoile";
+
+    fn entry(title: &str, artist: &str, url: Option<&str>) -> ListEntry {
+        ListEntry::new(Item { title: title.into(), artist: artist.into(), url: url.map(String::from), kind: "a".into(), art_url: None })
+    }
+
+    /// Table avec le lieu de l'artiste de `URL` et les tags de `URL`.
+    fn locs(place: Option<&str>, tags: Option<&str>) -> LocFilter {
+        let key = locations::artist_key(URL).unwrap();
+        let map = place.map(|p| (key, (p.to_string(), library::fold(p)))).into_iter().collect();
+        let tags = tags.map(|t| (URL.to_string(), library::fold(t))).into_iter().collect();
+        LocFilter::new(map, tags)
+    }
+
+    #[test]
+    fn fold_tags_removes_accents_and_joins_with_spaces() {
+        assert_eq!(fold_tags(&["Électro".to_string(), "Ambient".to_string()]), "electro ambient");
+    }
+
+    #[test]
+    fn empty_queries_match_everything() {
+        let e = entry("Étoile", "Zoé", None);
+        assert!(entry_matches(&e, "", "", "", &locs(None, None)));
+    }
+
+    #[test]
+    fn text_query_needs_every_word_in_title_or_artist_ignoring_accents() {
+        let e = entry("Étoile", "Zoé", Some(URL));
+        let l = locs(None, None);
+        assert!(entry_matches(&e, "zoe etoile", "", "", &l));
+        assert!(entry_matches(&e, "toil", "", "", &l));
+        assert!(!entry_matches(&e, "zoe lune", "", "", &l));
+    }
+
+    #[test]
+    fn location_query_needs_a_known_matching_place() {
+        let e = entry("Étoile", "Zoé", Some(URL));
+        assert!(entry_matches(&e, "", "paris", "", &locs(Some("Paris, France"), None)));
+        assert!(entry_matches(&e, "", "paris france", "", &locs(Some("Paris, France"), None)));
+        assert!(!entry_matches(&e, "", "berlin", "", &locs(Some("Paris, France"), None)));
+        // Lieu pas encore lu, ou élément sans adresse exploitable : aucune correspondance dès qu'un lieu est demandé.
+        assert!(!entry_matches(&e, "", "paris", "", &locs(None, None)));
+        assert!(!entry_matches(&entry("Étoile", "Zoé", None), "", "paris", "", &locs(Some("Paris"), None)));
+    }
+
+    #[test]
+    fn tag_query_needs_read_matching_tags() {
+        let e = entry("Étoile", "Zoé", Some(URL));
+        assert!(entry_matches(&e, "", "", "drone", &locs(None, Some("Ambient Drone"))));
+        assert!(!entry_matches(&e, "", "", "jazz", &locs(None, Some("Ambient Drone"))));
+        // Tags pas encore lus : aucune correspondance dès qu'un tag est demandé.
+        assert!(!entry_matches(&e, "", "", "drone", &locs(None, None)));
+    }
+
+    #[test]
+    fn all_three_filters_must_hold_together() {
+        let e = entry("Étoile", "Zoé", Some(URL));
+        let l = locs(Some("Paris"), Some("ambient"));
+        assert!(entry_matches(&e, "zoe", "paris", "ambient", &l));
+        assert!(!entry_matches(&e, "lune", "paris", "ambient", &l));
+        assert!(!entry_matches(&e, "zoe", "lyon", "ambient", &l));
+        assert!(!entry_matches(&e, "zoe", "paris", "jazz", &l));
+    }
 }

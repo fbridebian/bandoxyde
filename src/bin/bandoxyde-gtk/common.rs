@@ -80,6 +80,11 @@ pub(crate) struct State {
     pub(crate) fan: RefCell<Option<Fan>>,
 }
 
+/// Cookie d'identité du compte connecté (`None` hors connexion), copié pour être emporté dans un thread de fond.
+pub(crate) fn identity(state: &State) -> Option<String> {
+    state.identity.borrow().clone()
+}
+
 pub(crate) const PLACEHOLDER_ICON: &str = "audio-x-generic-symbolic";
 
 /// Texte d'erreur affiché à l'utilisateur : le message et sa chaîne de causes (`{e:#}`). S'emploie tel quel : `.map_err(err_text)`.

@@ -137,7 +137,7 @@ fn load_album(ui: &Ui, album: Album) {
     *tracks.borrow_mut() = new_tracks.clone();
     // Pré-chargement des infos d'album des premières pistes distinctes (lecture de playlist).
     {
-        let identity = state.identity.borrow().clone();
+        let identity = identity(state);
         let mut seen: HashSet<String> = HashSet::new();
         for t in &new_tracks {
             if let Some(au) = &t.album_url {

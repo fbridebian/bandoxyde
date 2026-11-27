@@ -1,3 +1,7 @@
+//! Client terminal `bandoxyde` : lit un album ou une playlist dans le terminal (commandes au clavier) et propose des
+//! sous-commandes (info, discover, compte, playlists du compte, playlists locales, téléchargement hors ligne).
+//! La logique vit dans le noyau (`src/lib.rs`) ; ce fichier ne fait que l'interface en ligne de commande.
+
 use anyhow::{bail, Result};
 use bandoxyde::{
     account::{Account, ListKind},
@@ -9,7 +13,6 @@ use std::path::PathBuf;
 use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 const HELP: &str = "Commandes : [Entrée/p] pause  n suivant  b précédent  s aléatoire  r répéter  + / - volume  l liste  l <texte> chercher dans la liste  <numéro> aller à la piste  q quitter";
 
@@ -319,7 +322,7 @@ fn discover_cmd(args: &[String]) -> Result<()> {
         return Ok(());
     }
     let page = if legacy { discover::discover(&p)? } else { discover::discover_auto(&p)? };
-    let now = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
+    let now = bandoxyde::now_secs() as i64;
     let shown = page.items.iter().filter(|it| discover::item_matches(it, &loc, days, now)).collect::<Vec<_>>();
     println!(
         "Discover — genre « {} », tri « {} »{} : {} affiché(s) sur {} (page {})",

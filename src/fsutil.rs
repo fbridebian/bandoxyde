@@ -84,7 +84,7 @@ pub(crate) fn stable_hash(s: &str) -> u64 {
 }
 
 /// Secondes écoulées depuis l'epoch Unix (0 si l'horloge est avant 1970).
-pub(crate) fn now_secs() -> u64 {
+pub fn now_secs() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 

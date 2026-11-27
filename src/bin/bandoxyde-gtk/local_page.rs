@@ -675,7 +675,7 @@ pub(crate) fn add_local_popover_multi(
             };
             selected.to_string()
         };
-        let identity = state.identity.borrow().clone();
+        let identity = identity(&state);
         let urls2 = urls.clone();
         spawn_event(&ev_tx, move || {
             let r = add_urls(&name, &urls2, identity.as_deref());

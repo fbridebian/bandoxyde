@@ -1,3 +1,6 @@
+//! Tests de `offline` (sans réseau, hors `live_*`) : noms sûrs, index partagé, relecture depuis le disque, liste des albums,
+//! remplacement atomique et suppression.
+
 use super::*;
 use crate::bandcamp::{self, Album, AlbumInfo, Release, Track};
 use std::fs;

@@ -45,7 +45,13 @@ impl LocFilter {
             })
             .collect();
         let tags = tags::load().into_iter().map(|(k, v)| (k, fold_tags(&v))).collect();
-        Rc::new(LocFilter { map: RefCell::new(map), loc_read: BgRead::new(), tags: RefCell::new(tags), tag_read: BgRead::new() })
+        Rc::new(LocFilter::new(map, tags))
+    }
+
+    /// Table donnée (lieux : origine de l'artiste → (lieu, lieu normalisé) ; tags : adresse de l'élément → tags normalisés),
+    /// sans lecture du disque.
+    pub(crate) fn new(map: HashMap<String, (String, String)>, tags: HashMap<String, String>) -> LocFilter {
+        LocFilter { map: RefCell::new(map), loc_read: BgRead::new(), tags: RefCell::new(tags), tag_read: BgRead::new() }
     }
 }
 

@@ -303,8 +303,15 @@ fn show_artist(
 
 /// Onglet Explorer : recherche, filtres, pagination, clic sur une ligne ou sur le nom de l'artiste.
 pub(crate) fn wire_explorer(ui: &Ui, act: &Actions) {
-    let Ui { album_header, xv, view_stack, header_url, current_page_url, artist_guard, x_state, search_gen, ev_tx, .. } = ui.clone();
-    let Actions { load_url, request_discover, request_search, request_artist, .. } = act.clone();
+    wire_explorer_rows(ui, act);
+    wire_explorer_search(ui, act);
+    wire_explorer_filters(ui, act);
+}
+
+/// Explorer : menu et ▶ des lignes, clic sur une ligne, clic sur le nom de l'artiste (en-tête du lecteur).
+fn wire_explorer_rows(ui: &Ui, act: &Actions) {
+    let Ui { album_header, xv, view_stack, header_url, current_page_url, artist_guard, search_gen, ev_tx, .. } = ui.clone();
+    let Actions { load_url, request_artist, .. } = act.clone();
     *xv.row_menu.borrow_mut() = Some(make_row_menu(ui, act));
     // ▶ des lignes : album / morceau -> lecture ; artiste -> on lit d'abord la liste de ses sorties (réseau,
     // en arrière-plan), puis `Event::ArtistUrls` lance la lecture de toute la file.
@@ -325,6 +332,51 @@ pub(crate) fn wire_explorer(ui: &Ui, act: &Actions) {
         }
     ));
     *xv.play_row.borrow_mut() = Some(play_row);
+    // Clic sur une ligne : album/morceau -> lecture ; artiste -> liste de ses sorties.
+    xv.view.connect_activate(glib::clone!(
+        @strong xv, @strong load_url, @strong request_artist, @strong search_gen, @strong artist_guard
+        => move |_, pos| {
+            let Some(obj) = xv.shown.item(pos).and_downcast::<glib::BoxedAnyObject>() else { return };
+            let row = obj.borrow::<XRow>();
+            if row.kind == 'b' {
+                show_artist(&xv, &artist_guard, &search_gen, &request_artist, row.url.clone(), row.title.clone());
+            } else if !row.url.is_empty() {
+                load_url(row.url.clone());
+            }
+        }
+    ));
+
+    // Clic sur le nom de l'artiste (en-tête du lecteur) -> onglet Explorer avec ses albums.
+    album_header.artist.connect_clicked(glib::clone!(
+        @strong album_header, @strong view_stack, @strong xv, @strong request_artist, @strong search_gen,
+        @strong current_page_url, @strong header_url, @strong artist_guard
+        => move |_| {
+            let name = album_header.artist.label().map(|s| s.to_string()).unwrap_or_default();
+            if name.trim().is_empty() {
+                return;
+            }
+            // URL de la page affichée (en-tête), sinon page chargée : racine = domaine de l'artiste.
+            let page = {
+                let h = header_url.borrow().clone();
+                if h.is_empty() {
+                    current_page_url.borrow().clone()
+                } else {
+                    h
+                }
+            };
+            if page.is_empty() {
+                return;
+            }
+            view_stack.set_visible_child_name("explorer");
+            show_artist(&xv, &artist_guard, &search_gen, &request_artist, bandcamp::origin_of(&page), name);
+        }
+    ));
+}
+
+/// Explorer : champ de recherche (avec debounce) et choix du genre Tout / Artistes / Albums / Morceaux.
+fn wire_explorer_search(ui: &Ui, act: &Actions) {
+    let Ui { xv, artist_guard, search_gen, .. } = ui.clone();
+    let Actions { request_search, request_discover, .. } = act.clone();
     // Changer de genre dans une recherche relance la recherche (le filtre est côté serveur). Dans la vue d'un artiste,
     // le filtre est local et déjà appliqué par `explorer`.
     for (_, btn) in &xv.kind_btns {
@@ -364,6 +416,12 @@ pub(crate) fn wire_explorer(ui: &Ui, act: &Actions) {
             ));
         }
     ));
+}
+
+/// Explorer : filtres de « Découvrir » (genre, tri, période, tag, lieu), actualisation et « Charger plus ».
+fn wire_explorer_filters(ui: &Ui, act: &Actions) {
+    let Ui { xv, x_state, ev_tx, .. } = ui.clone();
+    let Actions { request_discover, .. } = act.clone();
     // Filtres discover : combos = relance page 0 ; champs texte = Entrée ; bouton refresh.
     for combo in [&xv.genre, &xv.sort, &xv.time] {
         combo.connect_notify_local(Some("selected"), glib::clone!(@strong request_discover => move |_, _| request_discover(0, false)));
@@ -418,45 +476,6 @@ pub(crate) fn wire_explorer(ui: &Ui, act: &Actions) {
         let (page, _) = *x_state.borrow();
         request_discover(page, true);
     }));
-    // Clic sur une ligne : album/morceau -> lecture ; artiste -> liste de ses sorties.
-    xv.view.connect_activate(glib::clone!(
-        @strong xv, @strong load_url, @strong request_artist, @strong search_gen, @strong artist_guard
-        => move |_, pos| {
-            let Some(obj) = xv.shown.item(pos).and_downcast::<glib::BoxedAnyObject>() else { return };
-            let row = obj.borrow::<XRow>();
-            if row.kind == 'b' {
-                show_artist(&xv, &artist_guard, &search_gen, &request_artist, row.url.clone(), row.title.clone());
-            } else if !row.url.is_empty() {
-                load_url(row.url.clone());
-            }
-        }
-    ));
-
-    // Clic sur le nom de l'artiste (en-tête du lecteur) -> onglet Explorer avec ses albums.
-    album_header.artist.connect_clicked(glib::clone!(
-        @strong album_header, @strong view_stack, @strong xv, @strong request_artist, @strong search_gen,
-        @strong current_page_url, @strong header_url, @strong artist_guard
-        => move |_| {
-            let name = album_header.artist.label().map(|s| s.to_string()).unwrap_or_default();
-            if name.trim().is_empty() {
-                return;
-            }
-            // URL de la page affichée (en-tête), sinon page chargée : racine = domaine de l'artiste.
-            let page = {
-                let h = header_url.borrow().clone();
-                if h.is_empty() {
-                    current_page_url.borrow().clone()
-                } else {
-                    h
-                }
-            };
-            if page.is_empty() {
-                return;
-            }
-            view_stack.set_visible_child_name("explorer");
-            show_artist(&xv, &artist_guard, &search_gen, &request_artist, bandcamp::origin_of(&page), name);
-        }
-    ));
 }
 
 /// Téléchargement mp3 de l'album affiché et dossier de téléchargement (entrée du menu d'en-tête).

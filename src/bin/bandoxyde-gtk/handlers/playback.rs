@@ -121,8 +121,8 @@ async fn on_now(ui: &Ui, mpris: &Option<MprisPlayer>, idx: usize) {
         if let Some(au) = t.album_url.clone() {
             if au != *header_url.borrow() {
                 *header_url.borrow_mut() = au.clone();
-                let identity = state.identity.borrow().clone();
-                spawn_event(&ev_tx, move || {
+                let identity = identity(state);
+                spawn_event(ev_tx, move || {
                     // Cache disque : instantané si déjà vu, sinon réseau + mise en cache.
                     let r = infocache::album_info(&au, identity.as_deref()).map_err(err_text);
                     Event::AlbumInfo { url: au, result: r }

@@ -79,82 +79,213 @@ fn menu_item(icon: &str, text: &str) -> (gtk::Button, gtk::Label) {
     (item, label)
 }
 
+/// En-tête de la fenêtre : champ d'URL, bouton « Charger » et menu (compte, dossier de téléchargement).
+struct HeaderParts {
+    bar: adw::HeaderBar,
+    entry: gtk::Entry,
+    load_btn: gtk::Button,
+    account_btn: gtk::MenuButton,
+    account_item: gtk::Button,
+    account_item_label: gtk::Label,
+    dir_item: gtk::Button,
+}
+
+fn build_header() -> HeaderParts {
+    let entry = gtk::Entry::builder().placeholder_text("URL d'un album ou d'un morceau Bandcamp").hexpand(true).width_request(320).build();
+    let load_btn = gtk::Button::with_label("Charger");
+    load_btn.add_css_class("suggested-action");
+    let bar = adw::HeaderBar::new();
+    let title_box = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    title_box.append(&entry);
+    title_box.append(&load_btn);
+    bar.set_title_widget(Some(&title_box));
+    let (account_item, account_item_label) = menu_item("avatar-default-symbolic", "Se connecter");
+    let (dir_item, _) = menu_item("folder-open-symbolic", "Dossier de téléchargement");
+    let menu_box = gtk::Box::new(gtk::Orientation::Vertical, 2);
+    menu_box.append(&account_item);
+    menu_box.append(&dir_item);
+    let menu_popover = gtk::Popover::new();
+    menu_popover.set_child(Some(&menu_box));
+    let account_btn = gtk::MenuButton::new();
+    account_btn.set_icon_name("open-menu-symbolic");
+    account_btn.add_css_class("flat");
+    account_btn.set_tooltip_text(Some("Menu"));
+    account_btn.set_popover(Some(&menu_popover));
+    bar.pack_start(&account_btn);
+    HeaderParts { bar, entry, load_btn, account_btn, account_item, account_item_label, dir_item }
+}
+
+/// Onglet « Lecteur » : en-tête de l'album, recherche dans la file et liste des pistes.
+struct QueuePage {
+    page: gtk::ScrolledWindow,
+    list: gtk::ListBox,
+    album_header: AlbumHeader,
+    queue_search: gtk::SearchEntry,
+}
+
+fn build_queue_page() -> QueuePage {
+    let list = gtk::ListBox::new();
+    list.add_css_class("boxed-list");
+    list.set_selection_mode(gtk::SelectionMode::None);
+    let placeholder = gtk::Label::new(Some("Colle une URL Bandcamp pour commencer."));
+    placeholder.add_css_class("dim-label");
+    placeholder.set_margin_top(48);
+    placeholder.set_margin_bottom(48);
+    list.set_placeholder(Some(&placeholder));
+
+    let album_header = build_album_header();
+    let queue_search = gtk::SearchEntry::builder().placeholder_text("Rechercher dans la file…").build();
+    let page_col = gtk::Box::new(gtk::Orientation::Vertical, 16);
+    page_col.append(&album_header.root);
+    page_col.append(&queue_search);
+    page_col.append(&list);
+    let clamp =
+        adw::Clamp::builder().maximum_size(720).margin_top(12).margin_bottom(12).margin_start(12).margin_end(12).child(&page_col).build();
+    let page = gtk::ScrolledWindow::builder().vexpand(true).child(&clamp).build();
+    QueuePage { page, list, album_header, queue_search }
+}
+
+/// Fonction « Se connecter » passée aux pages qui exigent un compte (Collection, Souhaits, Playlists).
+fn login_requester(ev_tx: &async_channel::Sender<Event>) -> impl Fn() + 'static {
+    let ev_tx = ev_tx.clone();
+    move || {
+        let _ = ev_tx.try_send(Event::ShowLogin);
+    }
+}
+
+/// Barre du bas : progression, morceau en cours (un clic ouvre l'onglet « Lecteur ») et contrôles de lecture.
+struct PlayerBar {
+    root: gtk::Box,
+    elapsed: gtk::Label,
+    total: gtk::Label,
+    progress: gtk::Scale,
+    now_title: gtk::Label,
+    now_sub: gtk::Label,
+    now_cover: gtk::Image,
+    prev_btn: gtk::Button,
+    play_btn: gtk::Button,
+    next_btn: gtk::Button,
+    shuffle_btn: gtk::ToggleButton,
+    repeat_btn: gtk::ToggleButton,
+    add_now_btn: gtk::Button,
+    mute_btn: gtk::Button,
+    volume: gtk::Scale,
+}
+
+fn build_player_bar(view_stack: &adw::ViewStack) -> PlayerBar {
+    let elapsed = time_label("0:00");
+    let total = time_label("0:00");
+    let progress = gtk::Scale::with_range(gtk::Orientation::Horizontal, 0.0, 1.0, 1.0);
+    progress.set_draw_value(false);
+    progress.set_hexpand(true);
+    let progress_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    progress_row.append(&elapsed);
+    progress_row.append(&progress);
+    progress_row.append(&total);
+
+    let now_title = gtk::Label::builder().xalign(0.0).hexpand(true).ellipsize(gtk::pango::EllipsizeMode::End).build();
+    now_title.add_css_class("heading");
+    now_title.set_label("Aucune lecture");
+    let now_sub = gtk::Label::builder().xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).build();
+    now_sub.add_css_class("dim-label");
+    now_sub.add_css_class("caption");
+    let now_cover = gtk::Image::from_icon_name(PLACEHOLDER_ICON);
+    now_cover.set_pixel_size(40);
+    let now_cover_frame = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    now_cover_frame.add_css_class("card");
+    now_cover_frame.set_overflow(gtk::Overflow::Hidden);
+    now_cover_frame.set_valign(gtk::Align::Center);
+    now_cover_frame.append(&now_cover);
+    let labels = gtk::Box::new(gtk::Orientation::Vertical, 2);
+    labels.set_hexpand(true);
+    labels.set_valign(gtk::Align::Center);
+    labels.append(&now_title);
+    labels.append(&now_sub);
+
+    // Pochette + titre du morceau en cours : un clic ouvre l'onglet « Lecteur » (lecture en cours).
+    let now_inner = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    now_inner.append(&now_cover_frame);
+    now_inner.append(&labels);
+    let now_btn = gtk::Button::new();
+    now_btn.add_css_class("flat");
+    now_btn.set_hexpand(true);
+    now_btn.set_child(Some(&now_inner));
+    now_btn.set_tooltip_text(Some("Afficher la lecture en cours"));
+    now_btn.connect_clicked({
+        let view_stack = view_stack.clone();
+        move |_| view_stack.set_visible_child_name("player")
+    });
+
+    let prev_btn = icon_button("media-skip-backward-symbolic");
+    let play_btn = icon_button("media-playback-start-symbolic");
+    let next_btn = icon_button("media-skip-forward-symbolic");
+    let shuffle_btn = gtk::ToggleButton::new();
+    shuffle_btn.set_icon_name("media-playlist-shuffle-symbolic");
+    shuffle_btn.add_css_class("flat");
+    shuffle_btn.set_tooltip_text(Some("Lecture aléatoire (Ctrl+S)"));
+    let repeat_btn = gtk::ToggleButton::new();
+    repeat_btn.set_icon_name("media-playlist-repeat-symbolic");
+    repeat_btn.add_css_class("flat");
+    repeat_btn.set_tooltip_text(Some("Répéter : désactivé (Ctrl+R)"));
+    let add_now_btn = icon_button("list-add-symbolic");
+    add_now_btn.set_tooltip_text(Some("Ajouter le morceau en cours à une playlist locale"));
+    let mute_btn = icon_button("audio-volume-high-symbolic");
+    let volume = gtk::Scale::with_range(gtk::Orientation::Horizontal, 0.0, 1.0, 0.05);
+    volume.set_value(1.0);
+    volume.set_draw_value(false);
+    volume.set_width_request(100);
+
+    let controls_row = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+    controls_row.append(&now_btn);
+    controls_row.append(&prev_btn);
+    controls_row.append(&play_btn);
+    controls_row.append(&next_btn);
+    controls_row.append(&shuffle_btn);
+    controls_row.append(&repeat_btn);
+    controls_row.append(&add_now_btn);
+    controls_row.append(&mute_btn);
+    controls_row.append(&volume);
+
+    let root = gtk::Box::new(gtk::Orientation::Vertical, 4);
+    root.set_margin_top(8);
+    root.set_margin_bottom(8);
+    root.set_margin_start(12);
+    root.set_margin_end(12);
+    root.append(&progress_row);
+    root.append(&controls_row);
+    PlayerBar {
+        root,
+        elapsed,
+        total,
+        progress,
+        now_title,
+        now_sub,
+        now_cover,
+        prev_btn,
+        play_btn,
+        next_btn,
+        shuffle_btn,
+        repeat_btn,
+        add_now_btn,
+        mute_btn,
+        volume,
+    }
+}
+
 impl Ui {
     /// Construit la fenêtre et tous ses widgets (aucun câblage : voir `wiring`).
     pub(crate) fn build(app: &adw::Application, cmd_tx: &Sender<Cmd>, ev_tx: &async_channel::Sender<Event>, covers: Rc<CoverCache>) -> Ui {
         let (cmd_tx, ev_tx) = (cmd_tx.clone(), ev_tx.clone());
-        // --- Barre d'en-tête : URL + bouton Charger
-        let entry =
-            gtk::Entry::builder().placeholder_text("URL d'un album ou d'un morceau Bandcamp").hexpand(true).width_request(320).build();
-        let load_btn = gtk::Button::with_label("Charger");
-        load_btn.add_css_class("suggested-action");
-        let header = adw::HeaderBar::new();
-        let title_box = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-        title_box.append(&entry);
-        title_box.append(&load_btn);
-        header.set_title_widget(Some(&title_box));
-        let (account_item, account_item_label) = menu_item("avatar-default-symbolic", "Se connecter");
-        let (dir_item, _) = menu_item("folder-open-symbolic", "Dossier de téléchargement");
-        let menu_box = gtk::Box::new(gtk::Orientation::Vertical, 2);
-        menu_box.append(&account_item);
-        menu_box.append(&dir_item);
-        let menu_popover = gtk::Popover::new();
-        menu_popover.set_child(Some(&menu_box));
-        let account_btn = gtk::MenuButton::new();
-        account_btn.set_icon_name("open-menu-symbolic");
-        account_btn.add_css_class("flat");
-        account_btn.set_tooltip_text(Some("Menu"));
-        account_btn.set_popover(Some(&menu_popover));
-        header.pack_start(&account_btn);
-
-        // --- Liste des pistes
-        let list = gtk::ListBox::new();
-        list.add_css_class("boxed-list");
-        list.set_selection_mode(gtk::SelectionMode::None);
-        let placeholder = gtk::Label::new(Some("Colle une URL Bandcamp pour commencer."));
-        placeholder.add_css_class("dim-label");
-        placeholder.set_margin_top(48);
-        placeholder.set_margin_bottom(48);
-        list.set_placeholder(Some(&placeholder));
-
-        let album_header = build_album_header();
-        let queue_search = gtk::SearchEntry::builder().placeholder_text("Rechercher dans la file…").build();
-        let page_col = gtk::Box::new(gtk::Orientation::Vertical, 16);
-        page_col.append(&album_header.root);
-        page_col.append(&queue_search);
-        page_col.append(&list);
-        let clamp = adw::Clamp::builder()
-            .maximum_size(720)
-            .margin_top(12)
-            .margin_bottom(12)
-            .margin_start(12)
-            .margin_end(12)
-            .child(&page_col)
-            .build();
-        let player_page = gtk::ScrolledWindow::builder().vexpand(true).child(&clamp).build();
+        let HeaderParts { bar: header, entry, load_btn, account_btn, account_item, account_item_label, dir_item } = build_header();
+        let QueuePage { page: player_page, list, album_header, queue_search } = build_queue_page();
         let toasts = adw::ToastOverlay::new();
 
-        // --- Onglets : Lecteur | Collection | Souhaits
+        // --- Onglets : Lecteur | Collection | Souhaits | Playlists | Local | Explorer
         let state = Rc::new(State::default());
         let locs = LocFilter::load(); // lieux d'artistes (cache disque), partagés par Collection et Souhaits
-        let col_view = build_list_page(ListKind::Collection, covers.clone(), locs.clone(), {
-            let t = ev_tx.clone();
-            move || {
-                let _ = t.try_send(Event::ShowLogin);
-            }
-        });
-        let wish_view = build_list_page(ListKind::Wishlist, covers.clone(), locs.clone(), {
-            let t = ev_tx.clone();
-            move || {
-                let _ = t.try_send(Event::ShowLogin);
-            }
-        });
-        let pl_view = build_playlist_page(covers.clone(), {
-            let t = ev_tx.clone();
-            move || {
-                let _ = t.try_send(Event::ShowLogin);
-            }
-        });
+        let col_view = build_list_page(ListKind::Collection, covers.clone(), locs.clone(), login_requester(&ev_tx));
+        let wish_view = build_list_page(ListKind::Wishlist, covers.clone(), locs.clone(), login_requester(&ev_tx));
+        let pl_view = build_playlist_page(covers.clone(), login_requester(&ev_tx));
         let local_view = Rc::new(build_local_page());
         let xv = build_explorer_page(covers.clone());
         let view_stack = adw::ViewStack::new();
@@ -171,88 +302,24 @@ impl Ui {
         switcher_box.append(&switcher);
         toasts.set_child(Some(&view_stack));
 
-        // --- Barre de lecture : progression + contrôles
-        let elapsed = time_label("0:00");
-        let total = time_label("0:00");
-        let progress = gtk::Scale::with_range(gtk::Orientation::Horizontal, 0.0, 1.0, 1.0);
-        progress.set_draw_value(false);
-        progress.set_hexpand(true);
-        let progress_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-        progress_row.append(&elapsed);
-        progress_row.append(&progress);
-        progress_row.append(&total);
-
-        let now_title = gtk::Label::builder().xalign(0.0).hexpand(true).ellipsize(gtk::pango::EllipsizeMode::End).build();
-        now_title.add_css_class("heading");
-        now_title.set_label("Aucune lecture");
-        let now_sub = gtk::Label::builder().xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).build();
-        now_sub.add_css_class("dim-label");
-        now_sub.add_css_class("caption");
-        let now_cover = gtk::Image::from_icon_name(PLACEHOLDER_ICON);
-        now_cover.set_pixel_size(40);
-        let now_cover_frame = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-        now_cover_frame.add_css_class("card");
-        now_cover_frame.set_overflow(gtk::Overflow::Hidden);
-        now_cover_frame.set_valign(gtk::Align::Center);
-        now_cover_frame.append(&now_cover);
-        let labels = gtk::Box::new(gtk::Orientation::Vertical, 2);
-        labels.set_hexpand(true);
-        labels.set_valign(gtk::Align::Center);
-        labels.append(&now_title);
-        labels.append(&now_sub);
-
-        // Pochette + titre du morceau en cours : un clic ouvre l'onglet « Lecteur » (lecture en cours).
-        let now_inner = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-        now_inner.append(&now_cover_frame);
-        now_inner.append(&labels);
-        let now_btn = gtk::Button::new();
-        now_btn.add_css_class("flat");
-        now_btn.set_hexpand(true);
-        now_btn.set_child(Some(&now_inner));
-        now_btn.set_tooltip_text(Some("Afficher la lecture en cours"));
-        now_btn.connect_clicked({
-            let view_stack = view_stack.clone();
-            move |_| view_stack.set_visible_child_name("player")
-        });
-
-        let prev_btn = icon_button("media-skip-backward-symbolic");
-        let play_btn = icon_button("media-playback-start-symbolic");
-        let next_btn = icon_button("media-skip-forward-symbolic");
-        let shuffle_btn = gtk::ToggleButton::new();
-        shuffle_btn.set_icon_name("media-playlist-shuffle-symbolic");
-        shuffle_btn.add_css_class("flat");
-        shuffle_btn.set_tooltip_text(Some("Lecture aléatoire (Ctrl+S)"));
-        let repeat_btn = gtk::ToggleButton::new();
-        repeat_btn.set_icon_name("media-playlist-repeat-symbolic");
-        repeat_btn.add_css_class("flat");
-        repeat_btn.set_tooltip_text(Some("Répéter : désactivé (Ctrl+R)"));
-        let add_now_btn = icon_button("list-add-symbolic");
-        add_now_btn.set_tooltip_text(Some("Ajouter le morceau en cours à une playlist locale"));
-        let mute_btn = icon_button("audio-volume-high-symbolic");
-        let volume = gtk::Scale::with_range(gtk::Orientation::Horizontal, 0.0, 1.0, 0.05);
-        volume.set_value(1.0);
-        volume.set_draw_value(false);
-        volume.set_width_request(100);
-
-        let controls_row = gtk::Box::new(gtk::Orientation::Horizontal, 4);
-        controls_row.append(&now_btn);
-        controls_row.append(&prev_btn);
-        controls_row.append(&play_btn);
-        controls_row.append(&next_btn);
-        controls_row.append(&shuffle_btn);
-        controls_row.append(&repeat_btn);
-        controls_row.append(&add_now_btn);
-        controls_row.append(&mute_btn);
-        controls_row.append(&volume);
-
-        let bar = gtk::Box::new(gtk::Orientation::Vertical, 4);
-        bar.set_margin_top(8);
-        bar.set_margin_bottom(8);
-        bar.set_margin_start(12);
-        bar.set_margin_end(12);
-        bar.append(&progress_row);
-        bar.append(&controls_row);
-
+        // --- Fenêtre : en-tête, onglets, bandeau de téléchargement en lot, barre de lecture
+        let PlayerBar {
+            root: bar,
+            elapsed,
+            total,
+            progress,
+            now_title,
+            now_sub,
+            now_cover,
+            prev_btn,
+            play_btn,
+            next_btn,
+            shuffle_btn,
+            repeat_btn,
+            add_now_btn,
+            mute_btn,
+            volume,
+        } = build_player_bar(&view_stack);
         let toolbar = adw::ToolbarView::new();
         toolbar.add_top_bar(&header);
         toolbar.add_top_bar(&switcher_box);

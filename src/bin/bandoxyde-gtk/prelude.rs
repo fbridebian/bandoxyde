@@ -9,7 +9,7 @@ pub(crate) use bandoxyde::local;
 pub(crate) use bandoxyde::offline;
 pub(crate) use bandoxyde::player::{Player, Poll, RepeatMode};
 pub(crate) use bandoxyde::playlists::{PlaylistPage, PlaylistSummary};
-pub(crate) use bandoxyde::{covers, infocache, locations, secrets, tags};
+pub(crate) use bandoxyde::{covers, infocache, locations, now_secs, secrets, tags};
 pub(crate) use gtk::glib;
 pub(crate) use mpris_server::{LoopStatus, Metadata, PlaybackStatus, Player as MprisPlayer, Time, TrackId};
 pub(crate) use std::cell::{Cell, RefCell};
@@ -18,7 +18,7 @@ pub(crate) use std::rc::Rc;
 pub(crate) use std::sync::mpsc::{self, Sender};
 pub(crate) use std::sync::{Arc, Mutex};
 pub(crate) use std::thread;
-pub(crate) use std::time::{Duration, SystemTime, UNIX_EPOCH};
+pub(crate) use std::time::Duration;
 
 pub(crate) use crate::actions::*;
 pub(crate) use crate::audio::*;

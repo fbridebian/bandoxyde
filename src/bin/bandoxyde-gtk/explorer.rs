@@ -26,6 +26,9 @@ pub(crate) enum XMode {
 /// on balaie jusqu'à ce nombre de pages pour obtenir des résultats significatifs.
 pub(crate) const MAX_AUTO_PAGES: u32 = 5;
 
+/// ... ou jusqu'à ce nombre de lignes retenues par les filtres (le balayage s'arrête au premier des deux seuils).
+pub(crate) const MAX_AUTO_ROWS: usize = 45;
+
 /// Ligne Explorer à partir d'un item discover.
 pub(crate) fn xrow_from_discover(it: &discover::DiscoverItem) -> XRow {
     let mut sub = it.artist.clone();

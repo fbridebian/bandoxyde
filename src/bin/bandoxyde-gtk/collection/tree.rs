@@ -53,6 +53,44 @@ pub(super) fn schedule_regroup(lv: &Rc<ListView>) {
     });
 }
 
+/// Regroupe `items` (dans l'ordre de la liste) par artiste. L'ordre des artistes est celui de leur premier élément ;
+/// avec `sort_az`, par nom (« Artiste inconnu » à la fin).
+pub(super) fn group_by_artist(items: impl IntoIterator<Item = Item>, sort_az: bool) -> Vec<Group> {
+    let mut order: Vec<Group> = Vec::new();
+    let mut index: HashMap<String, usize> = HashMap::new();
+    // Nom d'artiste tel quel → groupe : `fold` (coûteux) n'est calculé qu'une fois par artiste distinct, pas par élément.
+    let mut by_raw: HashMap<String, usize> = HashMap::new();
+    for it in items {
+        let idx = match by_raw.get(&it.artist) {
+            Some(&n) => n,
+            None => {
+                let key = library::fold(it.artist.trim()); // les espaces seuls ne font pas un nom : même clé que « sans artiste »
+                let n = match index.get(&key) {
+                    Some(&n) => n,
+                    None => {
+                        let artist = if it.artist.trim().is_empty() { "Artiste inconnu".to_string() } else { it.artist.clone() };
+                        order.push(Group { key: key.clone(), artist, cover: None, items: vec![] });
+                        index.insert(key, order.len() - 1);
+                        order.len() - 1
+                    }
+                };
+                by_raw.insert(it.artist.clone(), n);
+                n
+            }
+        };
+        let g = &mut order[idx];
+        if g.cover.is_none() {
+            g.cover = it.art_url.clone();
+        }
+        g.items.push(it);
+    }
+    // Par défaut : ordre de première apparition (dernier ajout en tête). A → Z : par nom, « artiste inconnu » à la fin.
+    if sort_az {
+        order.sort_by(|a, b| (a.key.is_empty(), &a.key).cmp(&(b.key.is_empty(), &b.key)));
+    }
+    order
+}
+
 /// Reconstruit les artistes à partir de la liste filtrée. L'ordre des artistes est celui de leur premier élément
 /// dans la liste (Bandcamp : du plus récent au plus ancien), donc le dernier achat / souhait en tête.
 /// Sans filtre, les artistes ouverts par l'utilisateur le restent ; avec un filtre, tous sont dépliés
@@ -78,39 +116,7 @@ fn regroup(lv: &ListView) {
     }
     lv.last_sig.set(sig);
 
-    let mut order: Vec<Group> = Vec::new();
-    let mut index: HashMap<String, usize> = HashMap::new();
-    // Nom d'artiste tel quel → groupe : `fold` (coûteux) n'est calculé qu'une fois par artiste distinct, pas par élément.
-    let mut by_raw: HashMap<String, usize> = HashMap::new();
-    for obj in &entries {
-        let it = obj.borrow::<ListEntry>().item.clone();
-        let idx = match by_raw.get(&it.artist) {
-            Some(&n) => n,
-            None => {
-                let key = library::fold(&it.artist);
-                let n = match index.get(&key) {
-                    Some(&n) => n,
-                    None => {
-                        let artist = if it.artist.trim().is_empty() { "Artiste inconnu".to_string() } else { it.artist.clone() };
-                        order.push(Group { key: key.clone(), artist, cover: None, items: vec![] });
-                        index.insert(key, order.len() - 1);
-                        order.len() - 1
-                    }
-                };
-                by_raw.insert(it.artist.clone(), n);
-                n
-            }
-        };
-        let g = &mut order[idx];
-        if g.cover.is_none() {
-            g.cover = it.art_url.clone();
-        }
-        g.items.push(it);
-    }
-    // Par défaut : ordre de première apparition (dernier ajout en tête). A → Z : par nom, « artiste inconnu » à la fin.
-    if lv.sort_az.get() {
-        order.sort_by(|a, b| (a.key.is_empty(), &a.key).cmp(&(b.key.is_empty(), &b.key)));
-    }
+    let order = group_by_artist(entries.iter().map(|obj| obj.borrow::<ListEntry>().item.clone()), lv.sort_az.get());
 
     // Artistes ouverts par l'utilisateur : relevés seulement si l'arbre précédent n'était pas déplié d'office.
     if !lv.tree_autoexpanded.get() {
@@ -154,4 +160,57 @@ fn regroup(lv: &ListView) {
     *lv.tree.borrow_mut() = tree;
     lv.tree_autoexpanded.set(filter_active);
     update_status(lv);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn item(title: &str, artist: &str, art: Option<&str>) -> Item {
+        Item { title: title.into(), artist: artist.into(), url: None, kind: "a".into(), art_url: art.map(String::from) }
+    }
+
+    fn titles(g: &Group) -> Vec<&str> {
+        g.items.iter().map(|i| i.title.as_str()).collect()
+    }
+
+    #[test]
+    fn same_artist_is_merged_ignoring_case_and_accents() {
+        let groups = group_by_artist([item("1", "Zoé", None), item("2", "Bob", None), item("3", "zoe", None)], false);
+        assert_eq!(groups.len(), 2);
+        assert_eq!((groups[0].key.as_str(), groups[0].artist.as_str()), ("zoe", "Zoé"));
+        assert_eq!(titles(&groups[0]), ["1", "3"]);
+        assert_eq!(titles(&groups[1]), ["2"]);
+    }
+
+    #[test]
+    fn artists_follow_the_order_of_their_first_item() {
+        let groups = group_by_artist([item("1", "B", None), item("2", "A", None), item("3", "B", None)], false);
+        let names: Vec<&str> = groups.iter().map(|g| g.artist.as_str()).collect();
+        assert_eq!(names, ["B", "A"]);
+    }
+
+    #[test]
+    fn cover_is_the_first_available_one() {
+        let groups = group_by_artist([item("1", "A", None), item("2", "A", Some("b")), item("3", "A", Some("c"))], false);
+        assert_eq!(groups[0].cover.as_deref(), Some("b"));
+        assert!(group_by_artist([item("1", "A", None)], false)[0].cover.is_none());
+    }
+
+    #[test]
+    fn blank_artist_is_shown_as_unknown_and_grouped_together() {
+        let groups = group_by_artist([item("1", "  ", None), item("2", "", None), item("3", " Zoé ", None), item("4", "Zoé", None)], false);
+        assert_eq!(groups.len(), 2);
+        assert_eq!((groups[0].key.as_str(), groups[0].artist.as_str()), ("", "Artiste inconnu"));
+        assert_eq!(titles(&groups[0]), ["1", "2"]);
+        assert_eq!(titles(&groups[1]), ["3", "4"]);
+    }
+
+    #[test]
+    fn sort_az_orders_by_name_with_unknown_artist_last() {
+        let groups =
+            group_by_artist([item("1", "Bravo", None), item("2", "  ", None), item("3", "alpha", None), item("4", "Charlie", None)], true);
+        let names: Vec<&str> = groups.iter().map(|g| g.artist.as_str()).collect();
+        assert_eq!(names, ["alpha", "Bravo", "Charlie", "Artiste inconnu"]);
+    }
 }

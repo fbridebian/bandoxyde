@@ -302,7 +302,12 @@ mod tests {
         }
     }
 
+    /// `XDG_CACHE_HOME` est une variable d'environnement du processus entier, et les tests s'exécutent en parallèle :
+    /// ce verrou fait passer un seul test à la fois dans un dossier de cache temporaire.
+    static CACHE_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     fn with_cache_dir<T>(name: &str, f: impl FnOnce() -> T) -> T {
+        let _lock = CACHE_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let d = std::env::temp_dir().join(format!("bandoxyde-test-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&d);
         std::env::set_var("XDG_CACHE_HOME", &d);
@@ -336,7 +341,6 @@ mod tests {
         }
     }
 
-    // Les tests partagent la variable d'environnement XDG_CACHE_HOME : un seul test séquentiel.
     #[test]
     fn sync_scenarios() {
         with_cache_dir("sync", || {

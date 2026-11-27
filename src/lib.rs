@@ -9,6 +9,7 @@ pub mod config;
 pub mod covers;
 pub mod discover;
 mod fsutil;
+pub use fsutil::now_secs;
 pub mod infocache;
 pub mod library;
 pub mod local;
