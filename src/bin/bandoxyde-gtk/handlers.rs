@@ -290,7 +290,7 @@ fn on_album(ui: &Ui, ev: Event) {
             album_header.add_btn.set_sensitive(!current_page_url.borrow().is_empty());
             album_header.dl_btn.set_sensitive(!current_page_url.borrow().is_empty());
             album_header.wish_btn.set_sensitive(!current_page_url.borrow().is_empty());
-            refresh_wish_btn(album_header, &current_page_url.borrow(), &ui.wish_view);
+            refresh_wish_btn(album_header, &current_page_url.borrow(), &ui.wish_view, &ui.col_view);
             refresh_download_btn(album_header, &current_page_url.borrow());
             covers.show(now_cover, info.art_url.as_deref());
             *album_art.borrow_mut() = info.art_url.clone();
@@ -337,7 +337,7 @@ fn on_album(ui: &Ui, ev: Event) {
                     album_header.add_btn.set_sensitive(has_page);
                     album_header.dl_btn.set_sensitive(has_page);
                     album_header.wish_btn.set_sensitive(has_page);
-                    refresh_wish_btn(album_header, &current_page_url.borrow(), &ui.wish_view);
+                    refresh_wish_btn(album_header, &current_page_url.borrow(), &ui.wish_view, &ui.col_view);
                     refresh_download_btn(album_header, &current_page_url.borrow());
                 }
                 Err(msg) => toasts.add_toast(toast(&msg)),
@@ -485,9 +485,8 @@ fn on_lists(ui: &Ui, ev: Event) {
                 }
             }
             update_status(lv);
-            if kind == ListKind::Wishlist {
-                refresh_wish_btn(&ui.album_header, &ui.current_page_url.borrow(), wish_view);
-            }
+            // La collection peut arriver après l'album affiché : l'icône « possédé » doit suivre aussi.
+            refresh_wish_btn(&ui.album_header, &ui.current_page_url.borrow(), wish_view, col_view);
         }
         Event::SyncDone { kind, result } => {
             let lv = if kind == ListKind::Collection { &col_view } else { &wish_view };
@@ -576,7 +575,7 @@ fn on_misc(ui: &Ui, act: &Actions, ev: Event) {
                     toasts.add_toast(toast(&format!("{what} impossible : {msg}")));
                 }
             }
-            refresh_wish_btn(album_header, &current_page_url.borrow(), &ui.wish_view);
+            refresh_wish_btn(album_header, &current_page_url.borrow(), &ui.wish_view, &ui.col_view);
         }
         Event::BatchProgress { index, total, label } => {
             batch_banner.set_title(&format!("Téléchargement {index}/{total} : {label}"));

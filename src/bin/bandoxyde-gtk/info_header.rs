@@ -22,6 +22,9 @@ pub(crate) struct AlbumHeader {
     /// ♥ : ajouter l'album affiché aux souhaits Bandcamp, ou l'en retirer s'il y est déjà (compte connecté).
     /// Premier de la rangée d'icônes, avant « + » et téléchargement.
     pub(crate) wish_btn: gtk::Button,
+    /// Pastille « déjà possédé » (album présent dans la Collection) : prend la place du ♥, qui n'a plus de sens
+    /// (les souhaits servent à lister des albums à acheter). Non cliquable ; masquée sinon.
+    pub(crate) owned_icon: gtk::Image,
     /// Télécharger l'album affiché en mp3 (lecture hors ligne). Coche en couleur d'accent si l'album est déjà dans le
     /// dossier de téléchargement (voir `set_download_state`).
     pub(crate) dl_btn: gtk::Button,
@@ -38,6 +41,12 @@ pub(crate) fn wish_icon(wished: bool) -> &'static str {
             "emblem-favorite-symbolic",
         )
     }
+}
+
+/// Icône « album déjà possédé » : celle de l'onglet Collection, pour que les deux se répondent ; distincte du ♥ (souhaits)
+/// et de la coche du téléchargement.
+pub(crate) fn owned_icon_name() -> &'static str {
+    collection_tab_icon()
 }
 
 /// Aspect du ♥ : plein et en couleur d'accent si l'album est dans les souhaits (un clic l'en retire), sinon contour grisé.
@@ -89,9 +98,17 @@ pub(crate) fn list_has_url(lv: &ListView, url: &str) -> bool {
     list_entries(&lv.store).any(|o| o.borrow::<ListEntry>().url.as_deref() == Some(url))
 }
 
-/// Remet le ♥ de l'en-tête en phase avec les souhaits (album affiché, liste chargée).
-pub(crate) fn refresh_wish_btn(h: &AlbumHeader, current_page_url: &str, wish: &ListView) {
-    set_wish_state(&h.wish_btn, !current_page_url.is_empty() && list_has_url(wish, current_page_url));
+/// Remet le ♥ de l'en-tête en phase avec les souhaits et la collection (album affiché, listes chargées) :
+/// - dans les souhaits : ♥ plein (un clic l'en retire) ;
+/// - déjà dans la collection (et pas dans les souhaits) : plus de ♥, l'icône « possédé » à sa place ;
+/// - sinon : ♥ contour grisé (un clic l'ajoute aux souhaits).
+pub(crate) fn refresh_wish_btn(h: &AlbumHeader, current_page_url: &str, wish: &ListView, col: &ListView) {
+    let known = !current_page_url.is_empty();
+    let wished = known && list_has_url(wish, current_page_url);
+    let owned = known && !wished && list_has_url(col, current_page_url);
+    set_wish_state(&h.wish_btn, wished);
+    h.wish_btn.set_visible(!owned);
+    h.owned_icon.set_visible(owned);
 }
 
 pub(crate) fn info_label(classes: &[&str]) -> gtk::Label {
@@ -148,6 +165,12 @@ pub(crate) fn build_album_header() -> AlbumHeader {
     wish_btn.add_css_class("flat");
     wish_btn.set_valign(gtk::Align::Start);
     wish_btn.set_sensitive(false);
+    let owned_icon = gtk::Image::from_icon_name(owned_icon_name());
+    owned_icon.set_size_request(34, 34); // même encombrement qu'un bouton plat : la rangée ne bouge pas
+    owned_icon.set_valign(gtk::Align::Start);
+    owned_icon.add_css_class("accent");
+    owned_icon.set_tooltip_text(Some("Déjà dans ta collection"));
+    owned_icon.set_visible(false);
     let dl_btn = gtk::Button::from_icon_name("folder-download-symbolic");
     dl_btn.add_css_class("flat");
     dl_btn.set_tooltip_text(Some(DOWNLOAD_TIP));
@@ -158,6 +181,7 @@ pub(crate) fn build_album_header() -> AlbumHeader {
     top.append(&frame);
     top.append(&texts);
     top.append(&wish_btn);
+    top.append(&owned_icon);
     top.append(&add_btn);
     top.append(&dl_btn);
 
@@ -183,7 +207,7 @@ pub(crate) fn build_album_header() -> AlbumHeader {
     root.append(&top);
     root.append(&about_list);
     root.set_visible(false);
-    AlbumHeader { root, cover, title, artist, meta, tags, link, about_list, about_row, about_text, add_btn, wish_btn, dl_btn }
+    AlbumHeader { root, cover, title, artist, meta, tags, link, about_list, about_row, about_text, add_btn, wish_btn, owned_icon, dl_btn }
 }
 
 pub(crate) fn set_album(h: &AlbumHeader, info: &AlbumInfo, covers: &CoverCache) {

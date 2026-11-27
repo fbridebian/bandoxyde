@@ -124,6 +124,9 @@ Test MPRIS : `playerctl -p io.github.bandoxyde status` · `playerctl -p io.githu
   - **Retrait des souhaits (♥ plein)** : si l'album est déjà dans tes souhaits, le ♥ s'affiche plein (couleur d'accent) et un clic l'en
     retire (`POST https://bandcamp.com/uncollect_item_cb`, avec son propre crumb lu dans la page). L'élément disparaît aussitôt de
     l'onglet Souhaits et du cache disque. Même réserve : point d'accès non documenté.
+  - **Album déjà possédé** : si l'album affiché est dans ta collection (et pas dans tes souhaits), le ♥ n'apparaît pas (les souhaits
+    servent à lister des albums à acheter) ; une icône non cliquable, celle de l'onglet Collection, prend sa place, avec l'info-bulle
+    « Déjà dans ta collection ». Elle suit le chargement de la collection (qui peut arriver après l'album).
 - **Playlists** : visibles une fois connecté. Liste les playlists du compte **privées et publiques**
   (badge « privée »/« publique », recherche, « Charger plus » pour la pagination).
   Un clic charge la playlist dans le lecteur : l'en-tête affiche d'abord la playlist (pochette,
