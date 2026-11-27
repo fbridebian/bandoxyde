@@ -88,13 +88,19 @@ pub(crate) fn wire_lists(ui: &Ui, act: &Actions) {
 /// Playlists du compte : actualisation, pagination, clic sur une ligne.
 pub(crate) fn wire_playlists(ui: &Ui, act: &Actions) {
     let Ui { pl_view, .. } = ui.clone();
-    let Actions { load_playlist, request_playlists, .. } = act.clone();
+    let Actions { load_playlist, load_playlist_tracks, request_playlists, .. } = act.clone();
+    *pl_view.load_tracks.borrow_mut() = Some(load_playlist_tracks);
     pl_view.refresh_btn.connect_clicked(glib::clone!(@strong request_playlists => move |_| request_playlists(false)));
     pl_view.more_btn.connect_clicked(glib::clone!(@strong request_playlists => move |_| request_playlists(true)));
+    // Clic sur une playlist (ou sur une de ses pistes) : charge la playlist dans le lecteur. Sur une erreur de lecture : réessaie.
     pl_view.view.connect_activate(glib::clone!(@strong pl_view, @strong load_playlist => move |_, pos| {
-        let Some(obj) = pl_view.filtered.item(pos).and_downcast::<glib::BoxedAnyObject>() else { return };
-        let url = obj.borrow::<PlaylistRow>().url.clone();
-        if !url.is_empty() {
+        let Some(row) = pl_view.tree.item(pos).and_downcast::<gtk::TreeListRow>() else { return };
+        let Some(obj) = row.item().and_downcast::<glib::BoxedAnyObject>() else { return };
+        if let PlNode::Failed { url, .. } = &*obj.borrow::<PlNode>() {
+            pl_view.show_loading(url);
+            return;
+        }
+        if let Some(url) = playlist_url_of(&row).filter(|u| !u.is_empty()) {
             load_playlist(url);
         }
     }));
@@ -122,11 +128,11 @@ pub(crate) fn wire_account(ui: &Ui) {
             if r == "logout" {
                 // Trousseau (D-Bus : peut attendre un déverrouillage) et suppression du cache
                 // de listes : jamais dans le fil de l'interface, sous peine de geler la fenêtre.
-                thread::spawn(glib::clone!(@strong ev_tx => move || {
+                spawn_event(&ev_tx, || {
                     secrets::delete();
                     library::clear();
-                    let _ = ev_tx.send_blocking(Event::NoAccount);
-                }));
+                    Event::NoAccount
+                });
             }
         }));
         d.present();
@@ -310,12 +316,12 @@ pub(crate) fn wire_explorer(ui: &Ui, act: &Actions) {
                 return;
             }
             let _ = ev_tx.try_send(Event::Info(format!("Recherche des albums de {title}…")));
-            thread::spawn(glib::clone!(@strong ev_tx => move || {
+            spawn_event(&ev_tx, move || {
                 let result = discover::artist_albums(&url, &title)
                     .map(|hits| hits.into_iter().filter(|h| matches!(h.kind, 'a' | 't')).map(|h| h.url).collect::<Vec<_>>())
-                    .map_err(|e| format!("{e:#}"));
-                let _ = ev_tx.send_blocking(Event::ArtistUrls { name: title, result });
-            }));
+                    .map_err(err_text);
+                Event::ArtistUrls { name: title, result }
+            });
         }
     ));
     *xv.play_row.borrow_mut() = Some(play_row);
@@ -383,9 +389,9 @@ pub(crate) fn wire_explorer(ui: &Ui, act: &Actions) {
             } else if text.chars().count() < 2 {
                 xv.loc_pop.popdown();
             } else {
-                thread::spawn(move || {
-                    let result = discover::search_places(&text, 10).map_err(|e| format!("{e:#}"));
-                    let _ = ev_tx.send_blocking(Event::Places { query: text, result });
+                spawn_event(&ev_tx, move || {
+                    let result = discover::search_places(&text, 10).map_err(err_text);
+                    Event::Places { query: text, result }
                 });
             }
         }));

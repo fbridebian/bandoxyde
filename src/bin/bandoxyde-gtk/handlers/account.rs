@@ -26,6 +26,7 @@ pub(super) fn on_account(ui: &Ui, act: &Actions, ev: Event) {
                 update_status(lv);
             }
             pl_view.store.remove_all();
+            pl_view.forget_tracks();
             pl_view.syncing.set(false);
             *pl_view.next_cursor.borrow_mut() = None;
             pl_view.more_btn.set_visible(false);
@@ -47,6 +48,7 @@ pub(super) fn on_account(ui: &Ui, act: &Actions, ev: Event) {
                 request(lv.kind, false);
             }
             pl_view.store.remove_all();
+            pl_view.forget_tracks();
             pl_view.root.set_visible_child_name("content");
             request_playlists(false);
         }

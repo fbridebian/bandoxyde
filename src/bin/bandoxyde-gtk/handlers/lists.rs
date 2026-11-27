@@ -119,12 +119,12 @@ pub(super) fn on_lists(ui: &Ui, ev: Event) {
             }
             match page {
                 Ok(PlaylistPage { items, next_cursor }) => {
-                    let items: Vec<glib::BoxedAnyObject> =
-                        items.into_iter().map(|p| glib::BoxedAnyObject::new(PlaylistRow::new(p))).collect();
+                    let items: Vec<glib::BoxedAnyObject> = items.into_iter().map(playlist_object).collect();
                     if append {
                         let at = pl_view.store.n_items();
                         pl_view.store.splice(at, 0, &items);
                     } else {
+                        pl_view.forget_tracks();
                         pl_view.store.splice(0, pl_view.store.n_items(), &items);
                     }
                     pl_view.more_btn.set_visible(next_cursor.is_some());
@@ -136,6 +136,7 @@ pub(super) fn on_lists(ui: &Ui, ev: Event) {
             pl_view.refresh_btn.set_sensitive(true);
             update_playlist_status(pl_view);
         }
+        Event::PlaylistTracks { url, result } => pl_view.fill_tracks(&url, result),
         _ => {}
     }
 }

@@ -41,16 +41,15 @@ pub(crate) fn show_login(window: &adw::ApplicationWindow, ev_tx: async_channel::
         if id.is_empty() {
             return;
         }
-        let ev_tx = ev_tx.clone();
-        thread::spawn(move || {
+        spawn_event(&ev_tx, move || {
             let r = Account::new(&id).fan().map_err(|e| format!("Cookie refusé : {e:#}")).and_then(|(fan, _)| {
                 if persist {
-                    secrets::save(&id).map(|_| fan).map_err(|e| format!("{e:#}"))
+                    secrets::save(&id).map(|_| fan).map_err(err_text)
                 } else {
                     Ok(fan)
                 }
             });
-            let _ = ev_tx.send_blocking(Event::Account(r.map(|fan| (fan, id, persist))));
+            Event::Account(r.map(|fan| (fan, id, persist)))
         });
     });
     dialog.present();

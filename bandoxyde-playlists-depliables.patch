@@ -1,0 +1,410 @@
+diff -ru a/README.md w/README.md
+--- a/README.md
++++ b/README.md
+@@ -129,7 +129,9 @@
+     « Déjà dans ta collection ». Elle suit le chargement de la collection (qui peut arriver après l'album).
+ - **Playlists** : visibles une fois connecté. Liste les playlists du compte **privées et publiques**
+   (badge « privée »/« publique », recherche, « Charger plus » pour la pagination).
+-  Un clic charge la playlist dans le lecteur : l'en-tête affiche d'abord la playlist (pochette,
++  Chaque playlist **se déplie** (flèche) pour lister ses pistes (titre, artiste, durée, pochette) : elles sont lues sur la page de la
++  playlist au premier dépliage seulement, puis gardées jusqu'au rechargement de la liste ; en cas d'échec, un clic sur la ligne d'erreur réessaie.
++  Un clic sur une playlist (ou sur l'une de ses pistes) charge la playlist dans le lecteur : l'en-tête affiche d'abord la playlist (pochette,
+   titre, nombre de pistes, durée), puis **dès qu'une piste démarre, il reprend les infos complètes
+   de son album** (pochette, date de sortie, tags, « À propos », crédits, lien Bandcamp) — les mêmes
+   qu'en lecture d'album direct ; la file d'attente reste celle de la playlist. La barre du bas
+diff -ru a/src/bin/bandoxyde-gtk/actions.rs w/src/bin/bandoxyde-gtk/actions.rs
+--- a/src/bin/bandoxyde-gtk/actions.rs
++++ b/src/bin/bandoxyde-gtk/actions.rs
+@@ -11,6 +11,8 @@
+     /// Ajoute des albums (nom du groupe, adresses des pages) à la fin de la file, sans la remplacer.
+     pub(crate) enqueue: Rc<dyn Fn(String, Vec<String>)>,
+     pub(crate) load_playlist: Rc<dyn Fn(String)>,
++    /// Lit les pistes d'une playlist du compte dépliée dans l'onglet Playlists (une requête par playlist, au premier dépliage).
++    pub(crate) load_playlist_tracks: Rc<dyn Fn(String)>,
+     /// Relit les albums téléchargés (section « Albums locaux » de l'onglet Local).
+     pub(crate) rebuild_albums: Rc<dyn Fn()>,
+     /// Relit les playlists locales (section « Playlists locales » de l'onglet Local).
+@@ -83,6 +85,20 @@
+                 });
+             })
+         };
++        let load_playlist_tracks: Rc<dyn Fn(String)> = Rc::new(glib::clone!(
++            @strong state, @strong ev_tx, @strong pl_view
++            => move |url: String| {
++                let Some(id) = state.identity.borrow().clone() else { return };
++                // Déjà demandée (ou déjà lue) : le résultat est dans les lignes de la playlist.
++                if !pl_view.requested.borrow_mut().insert(url.clone()) {
++                    return;
++                }
++                spawn_event(&ev_tx, move || {
++                    let result = Account::new(&id).playlist(&url).map(|pl| pl.tracks).map_err(err_text);
++                    Event::PlaylistTracks { url, result }
++                });
++            }
++        ));
+         let play_local: Rc<dyn Fn(String)> = Rc::new(glib::clone!(@strong ev_tx, @strong state, @strong load_btn => move |name: String| {
+             load_btn.set_sensitive(false);
+             let identity = state.identity.borrow().clone();
+@@ -275,6 +291,7 @@
+             load_artist,
+             enqueue,
+             load_playlist,
++            load_playlist_tracks,
+             rebuild_albums,
+             rebuild_playlists,
+             request,
+diff -ru a/src/bin/bandoxyde-gtk/events.rs w/src/bin/bandoxyde-gtk/events.rs
+--- a/src/bin/bandoxyde-gtk/events.rs
++++ b/src/bin/bandoxyde-gtk/events.rs
+@@ -58,6 +58,11 @@
+         page: Result<PlaylistPage, String>,
+         append: bool,
+     },
++    /// Pistes d'une playlist du compte dépliée dans l'onglet Playlists (lues sur la page de la playlist, au premier dépliage).
++    PlaylistTracks {
++        url: String,
++        result: Result<Vec<Track>, String>,
++    },
+     /// Infos complètes de l'album de la piste en cours (lecture de playlist) :
+     /// ne met à jour que l'en-tête, pas la file d'attente.
+     AlbumInfo {
+diff -ru a/src/bin/bandoxyde-gtk/handlers/account.rs w/src/bin/bandoxyde-gtk/handlers/account.rs
+--- a/src/bin/bandoxyde-gtk/handlers/account.rs
++++ b/src/bin/bandoxyde-gtk/handlers/account.rs
+@@ -26,6 +26,7 @@
+                 update_status(lv);
+             }
+             pl_view.store.remove_all();
++            pl_view.forget_tracks();
+             pl_view.syncing.set(false);
+             *pl_view.next_cursor.borrow_mut() = None;
+             pl_view.more_btn.set_visible(false);
+@@ -47,6 +48,7 @@
+                 request(lv.kind, false);
+             }
+             pl_view.store.remove_all();
++            pl_view.forget_tracks();
+             pl_view.root.set_visible_child_name("content");
+             request_playlists(false);
+         }
+diff -ru a/src/bin/bandoxyde-gtk/handlers/lists.rs w/src/bin/bandoxyde-gtk/handlers/lists.rs
+--- a/src/bin/bandoxyde-gtk/handlers/lists.rs
++++ b/src/bin/bandoxyde-gtk/handlers/lists.rs
+@@ -119,12 +119,12 @@
+             }
+             match page {
+                 Ok(PlaylistPage { items, next_cursor }) => {
+-                    let items: Vec<glib::BoxedAnyObject> =
+-                        items.into_iter().map(|p| glib::BoxedAnyObject::new(PlaylistRow::new(p))).collect();
++                    let items: Vec<glib::BoxedAnyObject> = items.into_iter().map(playlist_object).collect();
+                     if append {
+                         let at = pl_view.store.n_items();
+                         pl_view.store.splice(at, 0, &items);
+                     } else {
++                        pl_view.forget_tracks();
+                         pl_view.store.splice(0, pl_view.store.n_items(), &items);
+                     }
+                     pl_view.more_btn.set_visible(next_cursor.is_some());
+@@ -136,6 +136,7 @@
+             pl_view.refresh_btn.set_sensitive(true);
+             update_playlist_status(pl_view);
+         }
++        Event::PlaylistTracks { url, result } => pl_view.fill_tracks(&url, result),
+         _ => {}
+     }
+ }
+diff -ru a/src/bin/bandoxyde-gtk/handlers/mod.rs w/src/bin/bandoxyde-gtk/handlers/mod.rs
+--- a/src/bin/bandoxyde-gtk/handlers/mod.rs
++++ b/src/bin/bandoxyde-gtk/handlers/mod.rs
+@@ -21,7 +21,7 @@
+         }
+         Event::Tracks(_) | Event::Queue(_) | Event::AlbumInfo { .. } => on_album(ui, ev),
+         Event::ShowLogin | Event::NoAccount | Event::Account(_) => on_account(ui, act, ev),
+-        Event::ListMsg { .. } | Event::SyncDone { .. } | Event::Playlists { .. } => on_lists(ui, ev),
++        Event::ListMsg { .. } | Event::SyncDone { .. } | Event::Playlists { .. } | Event::PlaylistTracks { .. } => on_lists(ui, ev),
+         Event::Location(..) | Event::LocationsDone { .. } | Event::Tags(..) | Event::TagsDone { .. } => on_bg_reads(ui, ev),
+         Event::Error(_)
+         | Event::Info(_)
+diff -ru a/src/bin/bandoxyde-gtk/playlists_page.rs w/src/bin/bandoxyde-gtk/playlists_page.rs
+--- a/src/bin/bandoxyde-gtk/playlists_page.rs
++++ b/src/bin/bandoxyde-gtk/playlists_page.rs
+@@ -1,13 +1,19 @@
+-//! Onglet Playlists du compte Bandcamp (privées et publiques).
++//! Onglet Playlists du compte Bandcamp (privées et publiques) : chaque playlist se déplie pour montrer ses pistes.
+ 
+ use crate::prelude::*;
+ 
+-/// Page « Playlists » : playlists du compte connecté (privées + publiques), comme la collection.
++/// Action qui lit les pistes d'une playlist dépliée (adresse de la playlist). Posée après coup par `wire_playlists`.
++pub(crate) type TrackLoader = Rc<RefCell<Option<Rc<dyn Fn(String)>>>>;
++
++/// Page « Playlists » : playlists du compte connecté (privées + publiques), comme la collection. Une playlist se déplie
++/// pour lister ses pistes, lues sur sa page Bandcamp au premier dépliage.
+ pub(crate) struct PlaylistView {
+     pub(crate) root: gtk::Stack, // "login" | "content"
+     pub(crate) store: gtk::gio::ListStore,
+     pub(crate) filter: gtk::CustomFilter,
+     pub(crate) filtered: gtk::FilterListModel,
++    /// Arbre à deux niveaux au-dessus de `filtered` : les playlists, puis leurs pistes.
++    pub(crate) tree: gtk::TreeListModel,
+     pub(crate) view: gtk::ListView,
+     pub(crate) search: gtk::SearchEntry,
+     pub(crate) refresh_btn: gtk::Button,
+@@ -16,6 +22,12 @@
+     pub(crate) query: Rc<RefCell<String>>,
+     pub(crate) next_cursor: Rc<RefCell<Option<String>>>,
+     pub(crate) syncing: Cell<bool>,
++    /// Lignes filles de chaque playlist (clé : son adresse), créées au premier dépliage et gardées ensuite : replier puis
++    /// déplier ne relit rien. Vidé quand la liste est rechargée ou le compte quitté (`forget_tracks`).
++    children: Rc<RefCell<HashMap<String, gtk::gio::ListStore>>>,
++    /// Playlists dont les pistes ont été demandées (une requête par playlist). Retirée en cas d'échec : on peut réessayer.
++    pub(crate) requested: RefCell<HashSet<String>>,
++    pub(crate) load_tracks: TrackLoader,
+ }
+ 
+ /// Élément du store des playlists : la playlist et son titre passé par `fold`, calculé une seule fois à l'insertion
+@@ -40,6 +52,64 @@
+     }
+ }
+ 
++/// Contenu d'une ligne de l'arbre : GTK appelle `create_func` pour *chaque* ligne (y compris les pistes, pour savoir si elles
++/// ont des enfants), donc tous les niveaux portent le même type d'objet et on les distingue par ce `match`.
++pub(crate) enum PlNode {
++    Playlist(PlaylistRow),
++    Track(Track),
++    /// Ligne provisoire d'une playlist dépliée : l'afficher à l'écran lance la lecture de ses pistes (voir `TrackLoader`).
++    Loading(String),
++    /// Lecture des pistes en échec (adresse de la playlist, message) : un clic réessaie.
++    Failed { url: String, msg: String },
++}
++
++/// Objet du store des playlists pour `summary`.
++pub(crate) fn playlist_object(summary: PlaylistSummary) -> glib::BoxedAnyObject {
++    glib::BoxedAnyObject::new(PlNode::Playlist(PlaylistRow::new(summary)))
++}
++
++/// Adresse de la playlist d'une ligne de l'arbre : la sienne, ou celle de la playlist dont la ligne est une piste.
++pub(crate) fn playlist_url_of(row: &gtk::TreeListRow) -> Option<String> {
++    let owner = if row.depth() == 0 { row.clone() } else { row.parent()? };
++    let obj = owner.item().and_downcast::<glib::BoxedAnyObject>()?;
++    let node = obj.borrow::<PlNode>();
++    match &*node {
++        PlNode::Playlist(p) => Some(p.url.clone()),
++        _ => None,
++    }
++}
++
++impl PlaylistView {
++    /// Oublie les pistes lues (liste rechargée, compte quitté) : elles seront relues au prochain dépliage.
++    pub(crate) fn forget_tracks(&self) {
++        self.children.borrow_mut().clear();
++        self.requested.borrow_mut().clear();
++    }
++
++    /// Remet la ligne « Chargement… » dans une playlist dont la lecture a échoué : l'afficher relance la requête.
++    pub(crate) fn show_loading(&self, url: &str) {
++        let store = self.children.borrow().get(url).cloned();
++        if let Some(store) = store {
++            store.splice(0, store.n_items(), &[glib::BoxedAnyObject::new(PlNode::Loading(url.to_string()))]);
++        }
++    }
++
++    /// Range les pistes lues (ou l'erreur) dans les lignes de la playlist `url`. Sans effet si la liste a été rechargée entre-temps.
++    pub(crate) fn fill_tracks(&self, url: &str, result: Result<Vec<Track>, String>) {
++        let nodes: Vec<glib::BoxedAnyObject> = match result {
++            Ok(tracks) => tracks.into_iter().map(|t| glib::BoxedAnyObject::new(PlNode::Track(t))).collect(),
++            Err(msg) => {
++                self.requested.borrow_mut().remove(url);
++                vec![glib::BoxedAnyObject::new(PlNode::Failed { url: url.to_string(), msg })]
++            }
++        };
++        let store = self.children.borrow().get(url).cloned();
++        if let Some(store) = store {
++            store.splice(0, store.n_items(), &nodes);
++        }
++    }
++}
++
+ pub(crate) fn update_playlist_status(pv: &PlaylistView) {
+     let total = pv.store.n_items();
+     let shown = pv.filtered.n_items();
+@@ -66,11 +136,36 @@
+         let query = query.clone();
+         move |obj| {
+             let Some(o) = obj.downcast_ref::<glib::BoxedAnyObject>() else { return true };
+-            library::words_match(&o.borrow::<PlaylistRow>().hay, &query.borrow())
++            let node = o.borrow::<PlNode>();
++            match &*node {
++                PlNode::Playlist(p) => library::words_match(&p.hay, &query.borrow()),
++                _ => true, // le filtre ne porte que sur les playlists : les pistes suivent leur playlist
++            }
+         }
+     });
+     let filtered = gtk::FilterListModel::new(Some(store.clone()), Some(filter.clone()));
+-    let selection = gtk::NoSelection::new(Some(filtered.clone()));
++    let children: Rc<RefCell<HashMap<String, gtk::gio::ListStore>>> = Rc::new(RefCell::new(HashMap::new()));
++    // Un dépliage crée (une fois) les lignes filles de la playlist : d'abord « Chargement… », dont l'affichage lance la lecture
++    // de ses pistes. `create_func` sert aussi à savoir si une ligne a des enfants : elle ne doit donc rien lancer elle-même.
++    let tree = gtk::TreeListModel::new(filtered.clone(), false, false, {
++        let children = children.clone();
++        move |obj| {
++            let boxed = obj.downcast_ref::<glib::BoxedAnyObject>()?;
++            let url = match &*boxed.borrow::<PlNode>() {
++                PlNode::Playlist(p) => p.url.clone(),
++                _ => return None, // une piste (ou une ligne provisoire) n'a pas d'enfants
++            };
++            let mut map = children.borrow_mut();
++            let store = map.entry(url.clone()).or_insert_with(|| {
++                let store = gtk::gio::ListStore::new::<glib::BoxedAnyObject>();
++                store.append(&glib::BoxedAnyObject::new(PlNode::Loading(url)));
++                store
++            });
++            Some(store.clone().upcast())
++        }
++    });
++    let selection = gtk::NoSelection::new(Some(tree.clone()));
++    let load_tracks: TrackLoader = Rc::new(RefCell::new(None));
+ 
+     let factory = gtk::SignalListItemFactory::new();
+     factory.connect_setup(|_, item| {
+@@ -91,35 +186,85 @@
+         let row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+         row.set_margin_top(6);
+         row.set_margin_bottom(6);
+-        row.set_margin_start(10);
++        row.set_margin_start(4);
+         row.set_margin_end(12);
+         row.append(&img);
+         row.append(&txt);
+         row.append(&play);
+-        item.set_child(Some(&row));
++        let expander = gtk::TreeExpander::new();
++        expander.set_child(Some(&row));
++        item.set_child(Some(&expander));
+     });
+     factory.connect_bind({
+         let covers = covers.clone();
++        let load_tracks = load_tracks.clone();
+         move |_, item| {
+             let Some(item) = item.downcast_ref::<gtk::ListItem>() else { return };
+-            let Some(obj) = item.item().and_downcast::<glib::BoxedAnyObject>() else { return };
+-            let Some(row) = item.child().and_downcast::<gtk::Box>() else { return };
++            let Some(tree_row) = item.item().and_downcast::<gtk::TreeListRow>() else { return };
++            let Some(expander) = item.child().and_downcast::<gtk::TreeExpander>() else { return };
++            expander.set_list_row(Some(&tree_row));
++            let Some(obj) = tree_row.item().and_downcast::<glib::BoxedAnyObject>() else { return };
++            let Some(row) = expander.child().and_downcast::<gtk::Box>() else { return };
+             let Some(img) = row.first_child().and_downcast::<gtk::Image>() else { return };
+             let Some(txt) = img.next_sibling().and_downcast::<gtk::Box>() else { return };
++            let Some(play) = txt.next_sibling().and_downcast::<gtk::Image>() else { return };
+             let Some(title) = txt.first_child().and_downcast::<gtk::Label>() else { return };
+             let Some(sub) = title.next_sibling().and_downcast::<gtk::Label>() else { return };
+-            let p = obj.borrow::<PlaylistRow>();
+-            title.set_label(&p.title);
+-            let vis = if p.is_private { "privée" } else { "publique" };
+-            sub.set_label(&format!("{} piste(s) · {}", p.num_tracks, vis));
+-            covers.show(&img, p.art_url.as_deref());
++            let to_load = {
++                let node = obj.borrow::<PlNode>();
++                match &*node {
++                    PlNode::Playlist(p) => {
++                        let vis = if p.is_private { "privée" } else { "publique" };
++                        title.set_label(&p.title);
++                        sub.set_label(&format!("{} piste(s) · {}", p.num_tracks, vis));
++                        img.set_pixel_size(48);
++                        play.set_visible(true);
++                        covers.show(&img, p.art_url.as_deref());
++                        None
++                    }
++                    PlNode::Track(t) => {
++                        title.set_label(&t.title);
++                        let duration = fmt_duration(t.duration_secs);
++                        sub.set_label(&if t.artist.is_empty() { duration } else { format!("{} · {duration}", t.artist) });
++                        img.set_pixel_size(40);
++                        play.set_visible(true);
++                        covers.show(&img, t.art_url.as_deref());
++                        None
++                    }
++                    PlNode::Loading(url) => {
++                        title.set_label("Chargement des pistes…");
++                        sub.set_label("");
++                        img.set_pixel_size(40);
++                        play.set_visible(false);
++                        covers.show(&img, None);
++                        Some(url.clone())
++                    }
++                    PlNode::Failed { msg, .. } => {
++                        title.set_label(&format!("Erreur : {msg}"));
++                        sub.set_label("Clique pour réessayer.");
++                        img.set_pixel_size(40);
++                        play.set_visible(false);
++                        covers.show(&img, None);
++                        None
++                    }
++                }
++            };
++            // La ligne « Chargement… » n'existe que sous une playlist dépliée : son affichage déclenche la lecture des pistes.
++            if let Some(url) = to_load {
++                let load = load_tracks.borrow().clone();
++                if let Some(load) = load {
++                    load(url);
++                }
++            }
+         }
+     });
+     factory.connect_unbind({
+         let covers = covers.clone();
+         move |_, item| {
+             let Some(item) = item.downcast_ref::<gtk::ListItem>() else { return };
+-            if let Some(img) = item.child().and_downcast::<gtk::Box>().and_then(|r| r.first_child()).and_downcast::<gtk::Image>() {
++            let Some(expander) = item.child().and_downcast::<gtk::TreeExpander>() else { return };
++            expander.set_list_row(None);
++            if let Some(img) = expander.child().and_downcast::<gtk::Box>().and_then(|r| r.first_child()).and_downcast::<gtk::Image>() {
+                 covers.show(&img, None);
+             }
+         }
+@@ -161,6 +306,7 @@
+         store,
+         filter,
+         filtered,
++        tree,
+         view,
+         search,
+         refresh_btn,
+@@ -169,6 +315,9 @@
+         query,
+         next_cursor: Rc::new(RefCell::new(None)),
+         syncing: Cell::new(false),
++        children,
++        requested: RefCell::new(HashSet::new()),
++        load_tracks,
+     });
+     pv.search.connect_search_changed({
+         let pv = pv.clone();
+diff -ru a/src/bin/bandoxyde-gtk/wiring.rs w/src/bin/bandoxyde-gtk/wiring.rs
+--- a/src/bin/bandoxyde-gtk/wiring.rs
++++ b/src/bin/bandoxyde-gtk/wiring.rs
+@@ -88,13 +88,19 @@
+ /// Playlists du compte : actualisation, pagination, clic sur une ligne.
+ pub(crate) fn wire_playlists(ui: &Ui, act: &Actions) {
+     let Ui { pl_view, .. } = ui.clone();
+-    let Actions { load_playlist, request_playlists, .. } = act.clone();
++    let Actions { load_playlist, load_playlist_tracks, request_playlists, .. } = act.clone();
++    *pl_view.load_tracks.borrow_mut() = Some(load_playlist_tracks);
+     pl_view.refresh_btn.connect_clicked(glib::clone!(@strong request_playlists => move |_| request_playlists(false)));
+     pl_view.more_btn.connect_clicked(glib::clone!(@strong request_playlists => move |_| request_playlists(true)));
++    // Clic sur une playlist (ou sur une de ses pistes) : charge la playlist dans le lecteur. Sur une erreur de lecture : réessaie.
+     pl_view.view.connect_activate(glib::clone!(@strong pl_view, @strong load_playlist => move |_, pos| {
+-        let Some(obj) = pl_view.filtered.item(pos).and_downcast::<glib::BoxedAnyObject>() else { return };
+-        let url = obj.borrow::<PlaylistRow>().url.clone();
+-        if !url.is_empty() {
++        let Some(row) = pl_view.tree.item(pos).and_downcast::<gtk::TreeListRow>() else { return };
++        let Some(obj) = row.item().and_downcast::<glib::BoxedAnyObject>() else { return };
++        if let PlNode::Failed { url, .. } = &*obj.borrow::<PlNode>() {
++            pl_view.show_loading(url);
++            return;
++        }
++        if let Some(url) = playlist_url_of(&row).filter(|u| !u.is_empty()) {
+             load_playlist(url);
+         }
+     }));

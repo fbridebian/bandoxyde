@@ -391,14 +391,16 @@ pub(crate) fn build_explorer_page(covers: Rc<CoverCache>) -> Rc<ExplorerView> {
     let page = gtk::ScrolledWindow::builder().vexpand(true).child(&clamp).build();
     for (m, btn) in &kind_btns {
         let m = *m;
-        btn.connect_toggled(glib::clone!(@strong kind_mode, @strong kind_filter, @strong status, @strong store, @strong shown => move |b| {
-            if !b.is_active() {
-                return;
-            }
-            kind_mode.set(m);
-            kind_filter.changed(gtk::FilterChange::Different);
-            status.set_label(&search_status(&store, &shown));
-        }));
+        btn.connect_toggled(
+            glib::clone!(@strong kind_mode, @strong kind_filter, @strong status, @strong store, @strong shown => move |b| {
+                if !b.is_active() {
+                    return;
+                }
+                kind_mode.set(m);
+                kind_filter.changed(gtk::FilterChange::Different);
+                status.set_label(&search_status(&store, &shown));
+            }),
+        );
     }
     Rc::new(ExplorerView {
         page,

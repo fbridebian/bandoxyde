@@ -11,6 +11,8 @@ pub(crate) struct Actions {
     /// Ajoute des albums (nom du groupe, adresses des pages) à la fin de la file, sans la remplacer.
     pub(crate) enqueue: Rc<dyn Fn(String, Vec<String>)>,
     pub(crate) load_playlist: Rc<dyn Fn(String)>,
+    /// Lit les pistes d'une playlist du compte dépliée dans l'onglet Playlists (une requête par playlist, au premier dépliage).
+    pub(crate) load_playlist_tracks: Rc<dyn Fn(String)>,
     /// Relit les albums téléchargés (section « Albums locaux » de l'onglet Local).
     pub(crate) rebuild_albums: Rc<dyn Fn()>,
     /// Relit les playlists locales (section « Playlists locales » de l'onglet Local).
@@ -32,36 +34,40 @@ impl Actions {
             Rc::new(move |url: String| {
                 load_btn.set_sensitive(false);
                 let identity = state.identity.borrow().clone();
-                let ev_tx = ev_tx.clone();
-                thread::spawn(move || {
+                spawn_event(&ev_tx, move || {
                     // Album déjà téléchargé hors ligne ? -> lecture depuis le disque, sans réseau.
                     // (Accès disque dans ce thread, pas dans celui de l'interface : un disque lent
                     // ou un partage réseau ne doit pas figer la fenêtre.)
                     for root in offline::offline_roots() {
                         if let Some(album) = offline::try_load_album(&url, &root) {
-                            let _ = ev_tx.send_blocking(Event::Tracks(Ok(album)));
-                            return;
+                            return Event::Tracks(Ok(album));
                         }
                     }
                     // Le cookie n'est envoyé qu'aux domaines bandcamp.com (voir bandcamp::fetch_page).
-                    let r = bandcamp::fetch_album_auth(&url, identity.as_deref()).map_err(|e| format!("{e:#}"));
-                    let _ = ev_tx.send_blocking(Event::Tracks(r));
+                    let r = bandcamp::fetch_album_auth(&url, identity.as_deref()).map_err(err_text);
+                    Event::Tracks(r)
                 });
             })
         };
         // Tous les albums d'un artiste de Collection / Souhaits, réunis en une file sous son nom (voir `fetch_albums`).
-        let load_artist: Rc<dyn Fn(String, Vec<String>)> = Rc::new(glib::clone!(@strong load_btn, @strong ev_tx, @strong state => move |name: String, urls: Vec<String>| {
-            load_btn.set_sensitive(false);
-            let identity = state.identity.borrow().clone();
-            let ev_tx = ev_tx.clone();
-            thread::spawn(move || fetch_albums(&name, &urls, identity.as_deref(), &ev_tx, Event::Tracks));
-        }));
+        let load_artist: Rc<dyn Fn(String, Vec<String>)> = Rc::new(glib::clone!(
+            @strong load_btn, @strong ev_tx, @strong state
+            => move |name: String, urls: Vec<String>| {
+                load_btn.set_sensitive(false);
+                let identity = state.identity.borrow().clone();
+                let ev_tx = ev_tx.clone();
+                thread::spawn(move || fetch_albums(&name, &urls, identity.as_deref(), &ev_tx, Event::Tracks));
+            }
+        ));
         // Mêmes albums, mais ajoutés à la fin de la file en cours (menu contextuel des listes).
-        let enqueue: Rc<dyn Fn(String, Vec<String>)> = Rc::new(glib::clone!(@strong ev_tx, @strong state => move |name: String, urls: Vec<String>| {
-            let identity = state.identity.borrow().clone();
-            let ev_tx = ev_tx.clone();
-            thread::spawn(move || fetch_albums(&name, &urls, identity.as_deref(), &ev_tx, Event::Queue));
-        }));
+        let enqueue: Rc<dyn Fn(String, Vec<String>)> = Rc::new(glib::clone!(
+            @strong ev_tx, @strong state
+            => move |name: String, urls: Vec<String>| {
+                let identity = state.identity.borrow().clone();
+                let ev_tx = ev_tx.clone();
+                thread::spawn(move || fetch_albums(&name, &urls, identity.as_deref(), &ev_tx, Event::Queue));
+            }
+        ));
         let load_playlist: Rc<dyn Fn(String)> = {
             let load_btn = load_btn.clone();
             let ev_tx = ev_tx.clone();
@@ -73,20 +79,32 @@ impl Actions {
                     let _ = ev_tx.try_send(Event::ShowLogin);
                     return;
                 };
-                let ev_tx = ev_tx.clone();
-                thread::spawn(move || {
-                    let r = Account::new(&id).playlist(&url).map(|pl| pl.into_album()).map_err(|e| format!("{e:#}"));
-                    let _ = ev_tx.send_blocking(Event::Tracks(r));
+                spawn_event(&ev_tx, move || {
+                    let r = Account::new(&id).playlist(&url).map(|pl| pl.into_album()).map_err(err_text);
+                    Event::Tracks(r)
                 });
             })
         };
+        let load_playlist_tracks: Rc<dyn Fn(String)> = Rc::new(glib::clone!(
+            @strong state, @strong ev_tx, @strong pl_view
+            => move |url: String| {
+                let Some(id) = state.identity.borrow().clone() else { return };
+                // Déjà demandée (ou déjà lue) : le résultat est dans les lignes de la playlist.
+                if !pl_view.requested.borrow_mut().insert(url.clone()) {
+                    return;
+                }
+                spawn_event(&ev_tx, move || {
+                    let result = Account::new(&id).playlist(&url).map(|pl| pl.tracks).map_err(err_text);
+                    Event::PlaylistTracks { url, result }
+                });
+            }
+        ));
         let play_local: Rc<dyn Fn(String)> = Rc::new(glib::clone!(@strong ev_tx, @strong state, @strong load_btn => move |name: String| {
             load_btn.set_sensitive(false);
             let identity = state.identity.borrow().clone();
-            let ev_tx = ev_tx.clone();
-            thread::spawn(move || {
-                let r = local::load_as_album(&name, identity.as_deref()).map_err(|e| format!("{e:#}"));
-                let _ = ev_tx.send_blocking(Event::Tracks(r));
+            spawn_event(&ev_tx, move || {
+                let r = local::load_as_album(&name, identity.as_deref()).map_err(err_text);
+                Event::Tracks(r)
             });
         }));
         // « Albums locaux » : l'index est lu dans un thread (disque), le résultat arrive par `Event::LocalAlbums`.
@@ -94,10 +112,7 @@ impl Actions {
         let rebuild_albums: Rc<dyn Fn()> = {
             let ev_tx = ev_tx.clone();
             Rc::new(move || {
-                let ev_tx = ev_tx.clone();
-                thread::spawn(move || {
-                    let _ = ev_tx.send_blocking(Event::LocalAlbums(offline::list_albums(&offline::offline_roots())));
-                });
+                spawn_event(&ev_tx, || Event::LocalAlbums(offline::list_albums(&offline::offline_roots())));
             })
         };
         // Playlists locales : le fichier JSON est lu dans un thread, les lignes sont reconstruites au retour
@@ -110,42 +125,48 @@ impl Actions {
                 generation.set(id);
                 let (tx, rx) = async_channel::bounded(1);
                 thread::spawn(move || {
-                    let _ = tx.send_blocking(local::load().map_err(|e| format!("{e:#}")));
+                    let _ = tx.send_blocking(local::load().map_err(err_text));
                 });
-                glib::spawn_future_local(glib::clone!(@strong local_view, @strong covers, @strong ev_tx, @strong play_local, @strong window, @strong generation => async move {
-                    let Ok(result) = rx.recv().await else { return };
-                    if generation.get() != id {
-                        return; // une demande plus récente est en route
+                glib::spawn_future_local(glib::clone!(
+                    @strong local_view, @strong covers, @strong ev_tx, @strong play_local, @strong window, @strong generation
+                    => async move {
+                        let Ok(result) = rx.recv().await else { return };
+                        if generation.get() != id {
+                            return; // une demande plus récente est en route
+                        }
+                        match result {
+                            Ok(db) => fill_local_playlists(&local_view, &db, &ev_tx, &covers, &play_local, &window),
+                            Err(e) => local_view.status.set_label(&format!("Erreur : {e}")),
+                        }
                     }
-                    match result {
-                        Ok(db) => fill_local_playlists(&local_view, &db, &ev_tx, &covers, &play_local, &window),
-                        Err(e) => local_view.status.set_label(&format!("Erreur : {e}")),
-                    }
-                }));
+                ));
             }))
         };
-        let request: Rc<dyn Fn(ListKind, bool)> = Rc::new(glib::clone!(@strong state, @strong ev_tx, @strong col_view, @strong wish_view => move |kind, full| {
-            let lv = if kind == ListKind::Collection { &col_view } else { &wish_view };
-            if lv.syncing.get() {
-                return;
-            }
-            let (Some(id), Some(fan)) = (state.identity.borrow().clone(), state.fan.borrow().clone()) else { return };
-            lv.syncing.set(true);
-            lv.refresh_btn.set_sensitive(false);
-            update_status(lv);
-            let ev_tx = ev_tx.clone();
-            thread::spawn(move || {
-                // Relâche `syncing` et le bouton d'actualisation même si le thread panique (voir `guard`).
-                let mut done = DoneGuard::new(&ev_tx, Err(INTERNAL_ERROR.to_string()), move |result| Event::SyncDone { kind, result });
-                let now = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
-                let acc = Account::new(&id);
-                let ev2 = ev_tx.clone();
-                let result = library::sync(&acc, kind, fan.id, full, now, Duration::from_millis(150), &mut |msg| {
-                    let _ = ev2.send_blocking(Event::ListMsg { kind, msg });
+        let request: Rc<dyn Fn(ListKind, bool)> = Rc::new(glib::clone!(
+            @strong state, @strong ev_tx, @strong col_view, @strong wish_view
+            => move |kind, full| {
+                let lv = if kind == ListKind::Collection { &col_view } else { &wish_view };
+                if lv.syncing.get() {
+                    return;
+                }
+                let (Some(id), Some(fan)) = (state.identity.borrow().clone(), state.fan.borrow().clone()) else { return };
+                lv.syncing.set(true);
+                lv.refresh_btn.set_sensitive(false);
+                update_status(lv);
+                let ev_tx = ev_tx.clone();
+                thread::spawn(move || {
+                    // Relâche `syncing` et le bouton d'actualisation même si le thread panique (voir `guard`).
+                    let mut done = DoneGuard::new(&ev_tx, Err(INTERNAL_ERROR.to_string()), move |result| Event::SyncDone { kind, result });
+                    let now = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+                    let acc = Account::new(&id);
+                    let ev2 = ev_tx.clone();
+                    let result = library::sync(&acc, kind, fan.id, full, now, Duration::from_millis(150), &mut |msg| {
+                        let _ = ev2.send_blocking(Event::ListMsg { kind, msg });
+                    });
+                    *done = result.map_err(err_text);
                 });
-                *done = result.map_err(|e| format!("{e:#}"));
-            });
-        }));
+            }
+        ));
         let request_playlists: Rc<dyn Fn(bool)> = Rc::new(glib::clone!(@strong state, @strong ev_tx, @strong pl_view => move |append| {
             if pl_view.syncing.get() {
                 return;
@@ -162,7 +183,7 @@ impl Actions {
             thread::spawn(move || {
                 let mut done = DoneGuard::new(&ev_tx, Err(INTERNAL_ERROR.to_string()), move |page| Event::Playlists { page, append });
                 let acc = Account::new(&id);
-                *done = acc.playlists(fan.id, cursor.as_deref(), 50).map(|(p, _)| p).map_err(|e| format!("{e:#}"));
+                *done = acc.playlists(fan.id, cursor.as_deref(), 50).map(|(p, _)| p).map_err(err_text);
             });
         }));
         let request_discover: Rc<dyn Fn(u32, bool)> = Rc::new(glib::clone!(@strong ev_tx, @strong xv => move |page, append| {
@@ -181,8 +202,7 @@ impl Actions {
             };
             let loc = if place != 0 { String::new() } else { xv.loc.text().trim().to_string() };
             let days = p.window_days;
-            let ev_tx = ev_tx.clone();
-            thread::spawn(move || {
+            spawn_event(&ev_tx, move || {
                 // Filtres lieu/période appliqués côté client (le serveur ignore `l=`,
                 // et `w` n'accepte que 0/90/365) : si actifs, on balaie plusieurs pages.
                 let filtering = !loc.trim().is_empty() || days > 0;
@@ -213,21 +233,20 @@ impl Actions {
                 }
                 let next = page + fetched; // prochaine page à charger avec « Charger plus »
                 let result = match err {
-                    Some(e) => Err(format!("{e:#}")),
+                    Some(e) => Err(err_text(e)),
                     None => Ok((rows, total)),
                 };
-                let _ = ev_tx.send_blocking(Event::Explorer { mode: XMode::Discover, page: next, result, append, artist: false });
+                Event::Explorer { mode: XMode::Discover, page: next, result, append, artist: false }
             });
         }));
         let request_search: Rc<dyn Fn(String)> = Rc::new(glib::clone!(@strong ev_tx, @strong xv => move |q: String| {
-            let ev_tx = ev_tx.clone();
             // Filtre Tout / Artistes / Albums / Morceaux : demandé au serveur (plus de résultats du genre voulu
             // qu'en filtrant localement une recherche « tout »).
             let filter = match xv.kind_mode.get() {
                 c @ ('a' | 't' | 'b') => c.to_string(),
                 _ => String::new(),
             };
-            thread::spawn(move || {
+            spawn_event(&ev_tx, move || {
                 let r = discover::search(&q, &filter).map(|hits| {
                     let rows: Vec<XRow> = hits
                         .into_iter()
@@ -242,20 +261,13 @@ impl Actions {
                     let total = rows.len() as u64;
                     (rows, total)
                 });
-                let _ = ev_tx.send_blocking(Event::Explorer {
-                    mode: XMode::Search,
-                    page: 0,
-                    result: r.map_err(|e| format!("{e:#}")),
-                    append: false,
-                    artist: false,
-                });
+                Event::Explorer { mode: XMode::Search, page: 0, result: r.map_err(err_text), append: false, artist: false }
             });
         }));
         let request_artist: Rc<dyn Fn(String, String)> = {
             let ev_tx = ev_tx.clone();
             Rc::new(move |url: String, name: String| {
-                let ev_tx = ev_tx.clone();
-                thread::spawn(move || {
+                spawn_event(&ev_tx, move || {
                     let r = discover::artist_albums(&url, &name).map(|hits| {
                         let rows: Vec<XRow> = hits
                             .into_iter()
@@ -270,13 +282,7 @@ impl Actions {
                         let total = rows.len() as u64;
                         (rows, total)
                     });
-                    let _ = ev_tx.send_blocking(Event::Explorer {
-                        mode: XMode::Search,
-                        page: 0,
-                        result: r.map_err(|e| format!("{e:#}")),
-                        append: false,
-                        artist: true,
-                    });
+                    Event::Explorer { mode: XMode::Search, page: 0, result: r.map_err(err_text), append: false, artist: true }
                 });
             })
         };
@@ -285,6 +291,7 @@ impl Actions {
             load_artist,
             enqueue,
             load_playlist,
+            load_playlist_tracks,
             rebuild_albums,
             rebuild_playlists,
             request,
@@ -324,7 +331,7 @@ fn fetch_albums(
             Ok(a) => albums.push(a),
             Err(e) => {
                 failed += 1;
-                last_err = Some(format!("{e:#}"));
+                last_err = Some(err_text(e));
             }
         }
     }

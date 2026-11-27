@@ -82,6 +82,20 @@ pub(crate) struct State {
 
 pub(crate) const PLACEHOLDER_ICON: &str = "audio-x-generic-symbolic";
 
+/// Texte d'erreur affiché à l'utilisateur : le message et sa chaîne de causes (`{e:#}`). S'emploie tel quel : `.map_err(err_text)`.
+pub(crate) fn err_text(e: anyhow::Error) -> String {
+    format!("{e:#}")
+}
+
+/// Exécute `work` dans un thread de fond (réseau, disque, trousseau : jamais dans le fil GTK) puis envoie à l'interface
+/// l'événement qu'il renvoie. Pour une tâche qui doit relâcher un verrou même en cas de panique, voir `DoneGuard`.
+pub(crate) fn spawn_event(ev_tx: &async_channel::Sender<Event>, work: impl FnOnce() -> Event + Send + 'static) {
+    let ev_tx = ev_tx.clone();
+    thread::spawn(move || {
+        let _ = ev_tx.send_blocking(work());
+    });
+}
+
 pub(crate) fn kind_label(k: &str) -> &'static str {
     match k {
         "t" => "morceau",

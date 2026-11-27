@@ -122,11 +122,10 @@ async fn on_now(ui: &Ui, mpris: &Option<MprisPlayer>, idx: usize) {
             if au != *header_url.borrow() {
                 *header_url.borrow_mut() = au.clone();
                 let identity = state.identity.borrow().clone();
-                let ev_tx = ev_tx.clone();
-                thread::spawn(move || {
+                spawn_event(&ev_tx, move || {
                     // Cache disque : instantané si déjà vu, sinon réseau + mise en cache.
-                    let r = infocache::album_info(&au, identity.as_deref()).map_err(|e| format!("{e:#}"));
-                    let _ = ev_tx.send_blocking(Event::AlbumInfo { url: au, result: r });
+                    let r = infocache::album_info(&au, identity.as_deref()).map_err(err_text);
+                    Event::AlbumInfo { url: au, result: r }
                 });
             }
         }

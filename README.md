@@ -129,7 +129,9 @@ Test MPRIS : `playerctl -p io.github.bandoxyde status` · `playerctl -p io.githu
     « Déjà dans ta collection ». Elle suit le chargement de la collection (qui peut arriver après l'album).
 - **Playlists** : visibles une fois connecté. Liste les playlists du compte **privées et publiques**
   (badge « privée »/« publique », recherche, « Charger plus » pour la pagination).
-  Un clic charge la playlist dans le lecteur : l'en-tête affiche d'abord la playlist (pochette,
+  Chaque playlist **se déplie** (flèche) pour lister ses pistes (titre, artiste, durée, pochette) : elles sont lues sur la page de la
+  playlist au premier dépliage seulement, puis gardées jusqu'au rechargement de la liste ; en cas d'échec, un clic sur la ligne d'erreur réessaie.
+  Un clic sur une playlist (ou sur l'une de ses pistes) charge la playlist dans le lecteur : l'en-tête affiche d'abord la playlist (pochette,
   titre, nombre de pistes, durée), puis **dès qu'une piste démarre, il reprend les infos complètes
   de son album** (pochette, date de sortie, tags, « À propos », crédits, lien Bandcamp) — les mêmes
   qu'en lecture d'album direct ; la file d'attente reste celle de la playlist. La barre du bas

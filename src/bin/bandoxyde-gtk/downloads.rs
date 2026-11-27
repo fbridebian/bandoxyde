@@ -87,7 +87,7 @@ pub(crate) fn start_single_download(url: String, ui: &Ui, skip_if_present: bool)
             let (album, dir) = download_one(&url, identity.as_deref(), &root, |_| {})?;
             Ok(format!("« {} » téléchargé : {} ({} piste(s) mp3)", album.info.title, dir.display(), album.tracks.len()))
         })();
-        *done = r.map_err(|e| format!("{e:#}"));
+        *done = r.map_err(err_text);
     });
 }
 
@@ -197,7 +197,7 @@ fn run_batch(urls: Vec<String>, identity: Option<String>, root: PathBuf, stop: A
                 summary.downloaded += 1;
             }
             Err(e) => {
-                let msg = format!("{e:#}");
+                let msg = err_text(e);
                 eprintln!("[batch] {url} : {msg}");
                 summary.failed += 1;
                 if !is_permanent_page_error(&msg) {

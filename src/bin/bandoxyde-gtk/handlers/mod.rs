@@ -21,7 +21,7 @@ pub(crate) async fn handle_event(ui: &Ui, act: &Actions, mpris: &Option<MprisPla
         }
         Event::Tracks(_) | Event::Queue(_) | Event::AlbumInfo { .. } => on_album(ui, ev),
         Event::ShowLogin | Event::NoAccount | Event::Account(_) => on_account(ui, act, ev),
-        Event::ListMsg { .. } | Event::SyncDone { .. } | Event::Playlists { .. } => on_lists(ui, ev),
+        Event::ListMsg { .. } | Event::SyncDone { .. } | Event::Playlists { .. } | Event::PlaylistTracks { .. } => on_lists(ui, ev),
         Event::Location(..) | Event::LocationsDone { .. } | Event::Tags(..) | Event::TagsDone { .. } => on_bg_reads(ui, ev),
         Event::Error(_)
         | Event::Info(_)

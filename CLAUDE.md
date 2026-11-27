@@ -20,7 +20,9 @@ Lecteur Bandcamp pour Linux : client terminal `bandoxyde` et interface GTK4/liba
 - Tout est en français : commentaires, doc comments, messages de l'interface (tutoiement), README. Typographie française (« », …).
 - Dans le binaire GTK : `pub(crate)`, et `use crate::prelude::*;` (`prelude.rs` est la liste unique des imports communs). Un nouveau
   module = `mod x;` dans `main.rs` + `pub(crate) use crate::x::*;` dans `prelude.rs`, dans l'ordre alphabétique (rustfmt les trie).
-- Erreurs : `anyhow`, affichées à l'utilisateur avec `format!("{e:#}")`.
+- Erreurs : `anyhow`, affichées à l'utilisateur avec `err_text` (`common.rs`, = `format!("{e:#}")`) : `.map_err(err_text)`.
+- Travail de fond qui n'envoie qu'un événement à la fin : `spawn_event(&ev_tx, move || -> Event { … })` (`common.rs`), pas de
+  `thread::spawn` + `send_blocking` écrits à la main. Si le thread doit relâcher un verrou même en cas de panique : `DoneGuard`.
 - Fermetures GTK : capture par `glib::clone!(@strong a, @strong b => move |…| …)` (syntaxe de glib 0.19 ; le `#[strong]` est celui de
   glib ≥ 0.20), jamais par un `let (a, b) = (a.clone(), b.clone());` avant la fermeture. `@strong` seulement : c'est un clone ordinaire,
   alors que `@weak` ignorerait la fermeture une fois le widget détruit. `clone!` ne prend que des variables possédées : pas de champ

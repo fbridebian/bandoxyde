@@ -69,13 +69,13 @@ pub(crate) fn toggle_wishlist(ui: &Ui, url: String, title: String) -> bool {
     };
     if ui.wish_view.has_url(&url) {
         // Déjà dans les souhaits : on l'en retire.
-        thread::spawn(move || {
+        spawn_event(&ev_tx, move || {
             let r = bandoxyde::collect::remove_from_wishlist(&url, &identity, fan.id).map(|()| {
                 // Cache disque à jour : la synchro incrémentale ne détecte pas les retraits.
                 let _ = library::remove_cached(ListKind::Wishlist, fan.id, &url);
                 title
             });
-            let _ = ev_tx.send_blocking(Event::Wishlisted { added: false, url, result: r.map_err(|e| format!("{e:#}")) });
+            Event::Wishlisted { added: false, url, result: r.map_err(err_text) }
         });
         return true;
     }
@@ -84,9 +84,9 @@ pub(crate) fn toggle_wishlist(ui: &Ui, url: String, title: String) -> bool {
         let _ = ev_tx.try_send(Event::Info("Cet album est déjà dans ta collection.".into()));
         return false;
     }
-    thread::spawn(move || {
+    spawn_event(&ev_tx, move || {
         let r = bandoxyde::collect::add_to_wishlist(&url, &identity, fan.id).map(|()| title);
-        let _ = ev_tx.send_blocking(Event::Wishlisted { added: true, url, result: r.map_err(|e| format!("{e:#}")) });
+        Event::Wishlisted { added: true, url, result: r.map_err(err_text) }
     });
     true
 }
@@ -118,7 +118,7 @@ fn with_artist_urls(name: String, url: String, ev_tx: async_channel::Sender<Even
         move || {
             let result = discover::artist_albums(&url, &name)
                 .map(|hits| hits.into_iter().filter(|h| matches!(h.kind, 'a' | 't')).map(|h| h.url).collect::<Vec<_>>())
-                .map_err(|e| format!("{e:#}"));
+                .map_err(err_text);
             let _ = tx.send_blocking(result);
         }
     });
@@ -156,83 +156,176 @@ pub(crate) fn make_row_menu(ui: &Ui, act: &Actions) -> MenuFn {
         match target {
             RowTarget::Album { url, title } => {
                 menu_item(&pop, &col, "Lire", glib::clone!(@strong load_url, @strong url => move || load_url(url.clone())));
-                menu_item(&pop, &col, "Ajouter à la file", glib::clone!(@strong enqueue, @strong url, @strong title => move || {
-                    enqueue(title.clone(), vec![url.clone()])
-                }));
-                menu_item(&pop, &col, "Ajouter à une playlist locale…", glib::clone!(@strong more, @strong ev_tx, @strong state, @strong url => move || {
-                    show_add_popover(&more, vec![url.clone()], &url, &ev_tx, &state)
-                }));
+                menu_item(
+                    &pop,
+                    &col,
+                    "Ajouter à la file",
+                    glib::clone!(@strong enqueue, @strong url, @strong title => move || {
+                        enqueue(title.clone(), vec![url.clone()])
+                    }),
+                );
+                menu_item(
+                    &pop,
+                    &col,
+                    "Ajouter à une playlist locale…",
+                    glib::clone!(
+                        @strong more, @strong ev_tx, @strong state, @strong url
+                        => move || {
+                            show_add_popover(&more, vec![url.clone()], &url, &ev_tx, &state)
+                        }
+                    ),
+                );
                 if local::page_kind(&url).is_some() {
                     // ♥ : ajoute aux souhaits Bandcamp, ou retire s'il y est déjà. Grisé pour un album déjà possédé.
                     let wished = ui.wish_view.has_url(&url);
                     let owned = !wished && ui.col_view.has_url(&url);
                     let label = if wished { "Retirer des souhaits" } else { "Ajouter aux souhaits" };
-                    let b = menu_item(&pop, &col, label, glib::clone!(@strong ui, @strong url, @strong title => move || {
-                        toggle_wishlist(&ui, url.clone(), title.clone());
-                    }));
+                    let b = menu_item(
+                        &pop,
+                        &col,
+                        label,
+                        glib::clone!(@strong ui, @strong url, @strong title => move || {
+                            toggle_wishlist(&ui, url.clone(), title.clone());
+                        }),
+                    );
                     if owned {
                         b.set_sensitive(false);
                         b.set_tooltip_text(Some("Déjà dans ta collection"));
                     }
                 }
-                menu_item(&pop, &col, "Télécharger (mp3)", glib::clone!(@strong ui, @strong url => move || {
-                    start_single_download(url.clone(), &ui, true)
-                }));
-                menu_item(&pop, &col, "Ouvrir sur Bandcamp", glib::clone!(@strong window, @strong ev_tx => move || {
-                    open_in_browser(&window, &url, &ev_tx)
-                }));
+                menu_item(
+                    &pop,
+                    &col,
+                    "Télécharger (mp3)",
+                    glib::clone!(@strong ui, @strong url => move || {
+                        start_single_download(url.clone(), &ui, true)
+                    }),
+                );
+                menu_item(
+                    &pop,
+                    &col,
+                    "Ouvrir sur Bandcamp",
+                    glib::clone!(@strong window, @strong ev_tx => move || {
+                        open_in_browser(&window, &url, &ev_tx)
+                    }),
+                );
             }
             RowTarget::Artist { name, urls } => {
-                menu_item(&pop, &col, "Lire tous les albums", glib::clone!(@strong load_artist, @strong name, @strong urls => move || {
-                    load_artist(name.clone(), urls.clone())
-                }));
-                menu_item(&pop, &col, "Ajouter à la file", glib::clone!(@strong enqueue, @strong name, @strong urls => move || {
-                    enqueue(name.clone(), urls.clone())
-                }));
+                menu_item(
+                    &pop,
+                    &col,
+                    "Lire tous les albums",
+                    glib::clone!(@strong load_artist, @strong name, @strong urls => move || {
+                        load_artist(name.clone(), urls.clone())
+                    }),
+                );
+                menu_item(
+                    &pop,
+                    &col,
+                    "Ajouter à la file",
+                    glib::clone!(@strong enqueue, @strong name, @strong urls => move || {
+                        enqueue(name.clone(), urls.clone())
+                    }),
+                );
                 let label = format!("{} album(s) de {name}", urls.len());
-                menu_item(&pop, &col, "Ajouter à une playlist locale…", glib::clone!(@strong more, @strong ev_tx, @strong state, @strong urls => move || {
-                    show_add_popover(&more, urls.clone(), &label, &ev_tx, &state)
-                }));
-                menu_item(&pop, &col, "Télécharger tous les albums (mp3)", glib::clone!(@strong ui, @strong urls => move || {
-                    start_batch_download(urls.clone(), &ui)
-                }));
+                menu_item(
+                    &pop,
+                    &col,
+                    "Ajouter à une playlist locale…",
+                    glib::clone!(
+                        @strong more, @strong ev_tx, @strong state, @strong urls
+                        => move || {
+                            show_add_popover(&more, urls.clone(), &label, &ev_tx, &state)
+                        }
+                    ),
+                );
+                menu_item(
+                    &pop,
+                    &col,
+                    "Télécharger tous les albums (mp3)",
+                    glib::clone!(@strong ui, @strong urls => move || {
+                        start_batch_download(urls.clone(), &ui)
+                    }),
+                );
                 let page = urls.first().map(|u| bandcamp::origin_of(u)).unwrap_or_default();
-                menu_item(&pop, &col, "Ouvrir sur Bandcamp", glib::clone!(@strong window, @strong ev_tx => move || {
-                    open_in_browser(&window, &page, &ev_tx)
-                }));
+                menu_item(
+                    &pop,
+                    &col,
+                    "Ouvrir sur Bandcamp",
+                    glib::clone!(@strong window, @strong ev_tx => move || {
+                        open_in_browser(&window, &page, &ev_tx)
+                    }),
+                );
             }
             RowTarget::RemoteArtist { name, url } => {
-                menu_item(&pop, &col, "Lire tous les albums", glib::clone!(@strong load_artist, @strong ev_tx, @strong name, @strong url => move || {
-                    with_artist_urls(
-                        name.clone(),
-                        url.clone(),
-                        ev_tx.clone(),
-                        glib::clone!(@strong load_artist, @strong name => move |urls| load_artist(name, urls)),
-                    );
-                }));
-                menu_item(&pop, &col, "Ajouter à la file", glib::clone!(@strong enqueue, @strong ev_tx, @strong name, @strong url => move || {
-                    with_artist_urls(
-                        name.clone(),
-                        url.clone(),
-                        ev_tx.clone(),
-                        glib::clone!(@strong enqueue, @strong name => move |urls| enqueue(name, urls)),
-                    );
-                }));
-                menu_item(&pop, &col, "Ajouter à une playlist locale…", glib::clone!(@strong more, @strong ev_tx, @strong state, @strong name, @strong url => move || {
-                    let show = glib::clone!(@strong more, @strong ev_tx, @strong state, @strong name => move |urls: Vec<String>| {
-                        let label = format!("{} album(s) de {name}", urls.len());
-                        show_add_popover(&more, urls, &label, &ev_tx, &state);
-                    });
-                    with_artist_urls(name.clone(), url.clone(), ev_tx.clone(), show);
-                }));
-                menu_item(&pop, &col, "Télécharger tous les albums (mp3)", glib::clone!(@strong ui, @strong ev_tx, @strong name, @strong url => move || {
-                    let ui = ui.clone();
-                    with_artist_urls(name.clone(), url.clone(), ev_tx.clone(), move |urls| start_batch_download(urls, &ui));
-                }));
+                menu_item(
+                    &pop,
+                    &col,
+                    "Lire tous les albums",
+                    glib::clone!(
+                        @strong load_artist, @strong ev_tx, @strong name, @strong url
+                        => move || {
+                            with_artist_urls(
+                                name.clone(),
+                                url.clone(),
+                                ev_tx.clone(),
+                                glib::clone!(@strong load_artist, @strong name => move |urls| load_artist(name, urls)),
+                            );
+                        }
+                    ),
+                );
+                menu_item(
+                    &pop,
+                    &col,
+                    "Ajouter à la file",
+                    glib::clone!(
+                        @strong enqueue, @strong ev_tx, @strong name, @strong url
+                        => move || {
+                            with_artist_urls(
+                                name.clone(),
+                                url.clone(),
+                                ev_tx.clone(),
+                                glib::clone!(@strong enqueue, @strong name => move |urls| enqueue(name, urls)),
+                            );
+                        }
+                    ),
+                );
+                menu_item(
+                    &pop,
+                    &col,
+                    "Ajouter à une playlist locale…",
+                    glib::clone!(
+                        @strong more, @strong ev_tx, @strong state, @strong name, @strong url
+                        => move || {
+                            let show = glib::clone!(@strong more, @strong ev_tx, @strong state, @strong name => move |urls: Vec<String>| {
+                                let label = format!("{} album(s) de {name}", urls.len());
+                                show_add_popover(&more, urls, &label, &ev_tx, &state);
+                            });
+                            with_artist_urls(name.clone(), url.clone(), ev_tx.clone(), show);
+                        }
+                    ),
+                );
+                menu_item(
+                    &pop,
+                    &col,
+                    "Télécharger tous les albums (mp3)",
+                    glib::clone!(
+                        @strong ui, @strong ev_tx, @strong name, @strong url
+                        => move || {
+                            let ui = ui.clone();
+                            with_artist_urls(name.clone(), url.clone(), ev_tx.clone(), move |urls| start_batch_download(urls, &ui));
+                        }
+                    ),
+                );
                 let page = bandcamp::origin_of(&url);
-                menu_item(&pop, &col, "Ouvrir sur Bandcamp", glib::clone!(@strong window, @strong ev_tx => move || {
-                    open_in_browser(&window, &page, &ev_tx)
-                }));
+                menu_item(
+                    &pop,
+                    &col,
+                    "Ouvrir sur Bandcamp",
+                    glib::clone!(@strong window, @strong ev_tx => move || {
+                        open_in_browser(&window, &page, &ev_tx)
+                    }),
+                );
             }
         }
         pop.set_child(Some(&col));

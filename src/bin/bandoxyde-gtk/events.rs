@@ -58,6 +58,11 @@ pub(crate) enum Event {
         page: Result<PlaylistPage, String>,
         append: bool,
     },
+    /// Pistes d'une playlist du compte dépliée dans l'onglet Playlists (lues sur la page de la playlist, au premier dépliage).
+    PlaylistTracks {
+        url: String,
+        result: Result<Vec<Track>, String>,
+    },
     /// Infos complètes de l'album de la piste en cours (lecture de playlist) :
     /// ne met à jour que l'en-tête, pas la file d'attente.
     AlbumInfo {
