@@ -10,7 +10,7 @@ Mets cette liste à jour si tu ajoutes, renommes ou supprimes un module.
 - `src/collect.rs` : ajout aux souhaits Bandcamp (`collect_item_cb`) et retrait (`uncollect_item_cb`) : identifiants de la page + crumb, testé sans réseau
 - `src/playlists.rs` : liste (`api/fan_collection/1/playlists`, cookie requis pour les privées) + détail
   (`PlaylistPage[data-blob]` → pistes avec `streamUrl`, pochette et album par piste)
-- `src/local.rs`  : playlists locales (JSON 0600 dans `~/.config/bandoxyde/`, entrées = URL de pages)
+- `src/local.rs`  : playlists locales (JSON 0600 dans `~/.config/bandoxyde/`, entrées = URL de pages ; `album_urls` : albums à télécharger)
 - `src/config.rs`  : configuration persistante (`~/.config/bandoxyde/config.json`, 0600) — dossier de téléchargement par défaut
 - `src/offline/` : téléchargement mp3 hors ligne (`~/.local/share/bandoxyde/music` par défaut, surchargeable) + index
   + relecture depuis le disque quand une URL a déjà été téléchargée — `paths.rs` (dossiers, noms sûrs), `index.rs` (`index.json` et sa copie
@@ -19,14 +19,14 @@ Mets cette liste à jour si tu ajoutes, renommes ou supprimes un module.
 - `src/discover.rs` : recherche globale (`bcsearch_public_api/1/autocomplete_elastic`) + discover
   (`discover/1/discover_web`, repli sur `discover/2/get`) + recherche de lieux (`location/1/geoname_search`)
   de Bandcamp, sans cookie ; période filtrée côté client, lieu côté serveur (suggestion) ou côté client (texte)
-- `src/infocache.rs` : cache disque des infos d'album (`~/.cache/bandoxyde/albums/`, fraîcheur 7 jours)
+- `src/infocache.rs` : cache disque des infos d'album (`~/.cache/bandoxyde/albums/`, fraîcheur `FRESH_SECS`)
 - `src/player.rs`  : lecteur + file d'attente (rodio/symphonia), indépendant de l'interface — enchaînement gapless via `Sink::append` + sondage `Player::poll`
 - `src/sequence.rs` : ordre de lecture pur (suivant/précédent, aléatoire en sac, répétition, candidates à essayer en cas d'erreur, ajout de pistes en fin de file : `extend`)
 - `src/tags.rs` : tags des albums (lecture sur la page de l'élément, cache disque) pour le filtre « Tag » de Collection/Souhaits
 - `src/locations.rs` : lieu des artistes (lecture sur la page de l'artiste, cache disque) pour le filtre « Lieu » de Collection/Souhaits
 - `src/account.rs`, `src/library.rs`, `src/covers.rs`, `src/secrets.rs` : compte (cookie), cache + synchronisation des listes, pochettes, trousseau
 - `src/lock.rs`    : `lock_or_recover`, prise de verrou `Mutex` unique du noyau (reprise des données si un thread a paniqué en le tenant, avec trace sur stderr)
-- `src/fsutil.rs`  : utilitaires fichiers internes (dossiers XDG, écriture atomique en 0600, `load_json` / `save_json`, éviction des caches : ménage toutes les 50 écritures, `now_secs` : heure Unix, réexportée par `lib.rs`)
+- `src/fsutil.rs`  : utilitaires fichiers internes (dossiers XDG, écriture atomique en 0600, `load_json` / `save_json`, éviction des caches : ménage toutes les `EVICT_EVERY` écritures, `now_secs` : heure Unix, réexportée par `lib.rs`)
 - `src/lib.rs`     : crate `bandoxyde`, noyau partagé par le client terminal et l'interface graphique
 - `src/main.rs`    : client terminal (binaire `bandoxyde`)
 - `data/` : fichier `.desktop` et icône SVG · `scripts/smoke-gui.sh` : test de fumée de l'interface
@@ -36,5 +36,5 @@ Mets cette liste à jour si tu ajoutes, renommes ou supprimes un module.
   - `audio.rs` (thread audio : `handle_cmd` / `on_tick` passent par le trait `Playback`, testés avec un faux lecteur) · `events.rs` (`Cmd` / `Event`) · `common.rs` · `prelude.rs`
   - `guard.rs` : `DoneGuard`, garde RAII qui envoie l'événement de fin d'un thread de fond même s'il panique (verrous `downloading`, `syncing`, `busy`)
   - `list_menu.rs` : menu contextuel des lignes de Collection / Souhaits / Explorer (clic droit, ⋮) et `toggle_wishlist` (♥) · `Cmd::Enqueue` / `Event::Queue` : ajout à la file
-  - `downloads.rs` : tous les téléchargements mp3 de l'interface (album seul, lot en tâche de fond, choix du dossier ; verrou `downloading`) · `Event::DownloadDone` / `Event::BatchProgress` / `Event::BatchDone`
+  - `downloads.rs` : tous les téléchargements mp3 de l'interface (album seul, lot en tâche de fond, albums d'une playlist, choix du dossier ; verrou `downloading`) · `Event::DownloadDone` / `Event::BatchProgress` / `Event::BatchDone` / `Event::PlaylistAlbums`
   - une page par module : `collection/` (`view.rs` : `ListView` et page ; `filters.rs` : filtres texte / lieu / tag (`entry_matches`, testé) ; `tree.rs` : regroupement par artiste (`group_by_artist`, testé) ; `rows.rs` : lignes ; `workers.rs` : lecteurs de fond des lieux et des tags), `playlists_page.rs`, `local_page.rs`, `explorer.rs`, `info_header.rs`, `dialogs.rs`, `cover_cache.rs`

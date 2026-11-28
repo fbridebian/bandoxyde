@@ -1,6 +1,6 @@
 //! Cache disque des infos d'album (`~/.cache/bandoxyde/albums/`) : en lecture de playlist,
 //! l'en-tête reprend les infos de l'album de chaque piste — le cache rend ce chargement
-//! instantané (la première fois seule, on attend le réseau). Une entrée périmée (> 7 jours)
+//! instantané (la première fois seule, on attend le réseau). Une entrée périmée (plus vieille que `FRESH_SECS`)
 //! est servie tout de suite et rafraîchie en arrière-plan.
 
 use crate::bandcamp::{self, AlbumInfo};
@@ -12,6 +12,7 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
 
+/// Âge au-delà duquel une entrée est périmée (servie tout de suite, puis rafraîchie en arrière-plan).
 const FRESH_SECS: u64 = 7 * 86_400;
 /// Nombre maximal d'entrées gardées sur disque (au-delà, les plus anciennes partent).
 const MAX_ENTRIES: usize = 2000;

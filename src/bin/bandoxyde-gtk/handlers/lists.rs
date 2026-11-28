@@ -105,7 +105,7 @@ pub(super) fn on_lists(ui: &Ui, ev: Event) {
                     if !offline_prefetched.replace(true) {
                         if let (Some(id), Some(fan)) = (identity(state), state.fan.borrow().clone()) {
                             thread::spawn(move || {
-                                let _ = library::prefetch_offline(Some(&id), fan.id, 100);
+                                let _ = library::prefetch_offline(Some(&id), fan.id, library::DEFAULT_PREFETCH_MAX);
                             });
                         }
                     }
@@ -137,6 +137,10 @@ pub(super) fn on_lists(ui: &Ui, ev: Event) {
             update_playlist_status(pl_view);
         }
         Event::PlaylistTracks { url, result } => pl_view.fill_tracks(&url, result),
+        Event::PlaylistAlbums(result) => match result {
+            Ok((title, urls)) => download_playlist_albums(ui, &format!("la playlist « {title} »"), urls),
+            Err(msg) => toasts.add_toast(toast(&msg)),
+        },
         _ => {}
     }
 }

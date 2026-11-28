@@ -131,6 +131,7 @@ Test MPRIS : `playerctl -p io.github.bandoxyde status` · `playerctl -p io.githu
   (badge « privée »/« publique », recherche, « Charger plus » pour la pagination).
   Chaque playlist **se déplie** (flèche) pour lister ses pistes (titre, artiste, durée, pochette) : elles sont lues sur la page de la
   playlist au premier dépliage seulement, puis gardées jusqu'au rechargement de la liste ; en cas d'échec, un clic sur la ligne d'erreur réessaie.
+  Le bouton ⤓ d'une playlist **télécharge les albums de ses pistes** (voir « Hors ligne »).
   Un clic sur une playlist (ou sur l'une de ses pistes) charge la playlist dans le lecteur : l'en-tête affiche d'abord la playlist (pochette,
   titre, nombre de pistes, durée), puis **dès qu'une piste démarre, il reprend les infos complètes
   de son album** (pochette, date de sortie, tags, « À propos », crédits, lien Bandcamp) — les mêmes
@@ -144,7 +145,7 @@ Test MPRIS : `playerctl -p io.github.bandoxyde status` · `playerctl -p io.githu
   Le bouton 📂 (album ou artiste) **ouvre le dossier dans le gestionnaire de fichiers** (pour un artiste : le dossier qui contient ses albums). Le bouton 🗑 d'un artiste **supprime du disque tous ses albums téléchargés** après confirmation (même garde-fous que ci-dessous ; son dossier est retiré s'il est alors vide ; un album refusé ou en échec n'empêche pas les autres, le bilan l'indique).
   Le bouton 🗑 d'un album le **supprime du disque** (dossier, mp3, pochette et entrées de l'index) après confirmation ; la suppression est refusée si le dossier n'est pas dans un des dossiers de téléchargement connus ou n'a pas d'`album.json`.
   **Playlists locales** : chaque playlist (ligne dépliable) liste ses
-  entrées avec pochette ; boutons ▶ (lire), ✏ (renommer), 🗑 (supprimer la playlist ou une entrée),
+  entrées avec pochette ; boutons ▶ (lire), ⤓ (télécharger les albums de la playlist, voir « Hors ligne »), ✏ (renommer), 🗑 (supprimer la playlist ou une entrée),
   ↑/↓ (déplacer la playlist, ou une entrée, d'un cran), et champ
   en haut pour en créer une. En CLI : `local move <nom> <url|n°> <haut|bas>` et `local move-pl <nom> <haut|bas>`. Pour ajouter quelque chose : bouton « + » dans l'en-tête de l'album
   chargé (ajoute l'**album**) ou « + » dans la barre du bas (ajoute le **morceau** en cours) →
@@ -156,7 +157,7 @@ Test MPRIS : `playerctl -p io.github.bandoxyde status` · `playerctl -p io.githu
   chaque ligne a un bouton **▶** comme dans Collection / Souhaits (sur un artiste : lit tous ses albums, après lecture de la liste de ses sorties) ;
   une barre **Tout / Artistes / Albums / Morceaux** filtre la recherche (le genre est demandé au serveur ; dans la vue d'un artiste, filtre local
   Tout / Albums / Morceaux) ;
-  debounce 300 ms ; **un clic sur un artiste affiche la liste de ses sorties** (albums + singles, grille `#music-grid`
+  debounce `SEARCH_DEBOUNCE` (`wiring.rs`) ; **un clic sur un artiste affiche la liste de ses sorties** (albums + singles, grille `#music-grid`
   de sa page `/music`, ou repli par recherche filtrée sur le nom du band si la page redirige)) ;
   sinon discover avec filtres
   genre / tri (nouveautés, best-sellers) / tag(s) / **lieu** / **période** et « Charger plus ».
@@ -168,33 +169,33 @@ Test MPRIS : `playerctl -p io.github.bandoxyde status` · `playerctl -p io.githu
   filtre sur le texte, côté client (champ `location` de chaque résultat). Sans `discover_web`, le filtre par
   suggestion n'est pas disponible (l'ancienne API ne sait pas filtrer par lieu) : une erreur s'affiche.
   **Période** : filtrée côté client sur la date de sortie de chaque résultat ; quand un filtre côté client est
-  actif, l'appli balaie automatiquement jusqu'à 5 pages pour afficher des résultats significatifs.
+  actif, l'appli balaie automatiquement jusqu'à `MAX_AUTO_PAGES` pages (`explorer.rs`) pour afficher des résultats significatifs.
   Le **nom de l'artiste est cliquable dans l'en-tête du lecteur** : cela ouvre l'onglet Explorer avec la liste
   de ses albums. Un clic sur un résultat le charge dans le lecteur (hors ligne s'il a déjà été téléchargé).
 - **Collection** et **Souhaits** : visibles une fois connecté (menu en haut à gauche, entrée « Se connecter », ou bouton « Se connecter » dans l'onglet).
   - Les listes sont gardées sur disque (`~/.cache/bandoxyde/library/`, droits 0600) : affichage instantané au lancement,
-    puis seules les nouveautés sont récupérées (pages de 100, repli automatique à 20 si Bandcamp refuse).
-  - Resynchronisation complète automatique après 7 jours (collection) ou 1 jour (souhaits, qui perdent des éléments
-    quand on achète), ou à la demande avec le bouton ↻.
+    puis seules les nouveautés sont récupérées (pages de `PAGE_SIZE`, repli automatique sur `FALLBACK_PAGE_SIZE` si Bandcamp refuse, voir `library.rs`).
+  - Resynchronisation complète automatique après `COLLECTION_MAX_AGE_SECS` (collection) ou `WISHLIST_MAX_AGE_SECS` (souhaits, qui perdent des éléments
+    quand on achète), voir `library.rs`, ou à la demande avec le bouton ↻.
   - Recherche sur **toute** la liste, sans tenir compte des accents ni de la casse, mots dans n'importe quel ordre.
   - **Filtres dans un popover** : la barre de Collection / Souhaits ne garde que la recherche et ↻ ; **Tag**, **Lieu** et l'**ordre des
     artistes** sont derrière le bouton entonnoir (un point s'affiche dessus tant qu'un tag ou un lieu est actif ; « Effacer tag et lieu »
     dans le popover, Entrée dans un champ le referme). Les filtres restent combinés avec la recherche. Les champs Tag et Lieu
-    s'appliquent 250 ms après la dernière frappe (un seul refiltrage, et la lecture réseau ne démarre qu'à ce moment-là).
+    s'appliquent `FILTER_DEBOUNCE` après la dernière frappe (`collection/filters.rs` ; un seul refiltrage, et la lecture réseau ne démarre qu'à ce moment-là).
   - **Filtre par lieu** : champ « Lieu… » du popover (texte libre, mêmes règles : accents/casse ignorés, mots dans
     n'importe quel ordre, ex. `france`, `berlin germany`), combiné avec la recherche. Bandcamp ne donne pas le lieu dans les listes :
-    il est lu sur la page de chaque artiste (une requête par artiste, ~1 par seconde, en arrière-plan, sans cookie), **seulement
+    il est lu sur la page de chaque artiste (une requête par artiste, espacées de `BG_READ_PAUSE` (`collection/workers.rs`), en arrière-plan, sans cookie), **seulement
     quand le champ est utilisé** et uniquement pour les artistes de la liste filtrée, puis gardé dans `~/.cache/bandoxyde/locations.json`
     (droits 0600, supprimé à la déconnexion). Tant que la lecture n'est pas finie, la barre d'état indique « lieux lus : N/M artistes »
     et les artistes encore inconnus ne correspondent pas.
   - **Filtre par tag** : champ « Tag… » du popover (mêmes règles : accents/casse ignorés, mots dans n'importe quel ordre, ex. `ambient`,
     `drone field`), combiné avec la recherche et le lieu. Les tags ne sont pas non plus dans les listes : ils sont lus sur la page de
-    chaque album (une requête par élément, ~1 par seconde, en arrière-plan, sans cookie), **seulement quand le champ est utilisé** et
+    chaque album (une requête par élément, espacées de `BG_READ_PAUSE`, en arrière-plan, sans cookie), **seulement quand le champ est utilisé** et
     uniquement pour les éléments de la liste filtrée — c'est donc long la première fois sur une grosse collection (Bandcamp peut
-    imposer des pauses de 1 min, voir plus bas). Gardés dans `~/.cache/bandoxyde/tags.json` (droits 0600, supprimé à la déconnexion) ;
+    imposer des pauses, voir « Anti-429 »). Gardés dans `~/.cache/bandoxyde/tags.json` (droits 0600, supprimé à la déconnexion) ;
     la barre d'état indique « tags lus : N/M ».
   - Liste virtualisée : seules les lignes visibles sont construites ; les pochettes ne se téléchargent que pour elles
-    (cache disque `~/.cache/bandoxyde/covers`, 60 textures en mémoire au maximum, ~30 Mo au pire).
+    (cache disque `~/.cache/bandoxyde/covers`, textures en mémoire plafonnées par `MAX_TEXTURES` dans `cover_cache.rs`).
   - Rangés **par artiste**, comme les albums locaux : une ligne dépliable par artiste (pochette de son élément le plus récent,
     nombre d'éléments), ses albums dessous. Les artistes sont classés par leur **dernier achat / souhait** (le plus récent en tête),
     les éléments d'un artiste du plus récent au plus ancien. Un filtre (recherche, lieu ou tag) déplie les artistes retenus ; en
@@ -202,7 +203,7 @@ Test MPRIS : `playerctl -p io.github.bandoxyde status` · `playerctl -p io.githu
   - **Ordre des artistes** : menu du popover de filtres — « Dernier ajout » (par défaut, l'artiste du dernier achat / souhait
     en tête) ou « A → Z » ; choix mémorisé séparément pour Collection et Souhaits (`~/.config/bandoxyde/config.json`).
   - Le bouton ▶ d'un artiste lit **tous ses albums** à la suite, dans l'ordre affiché, sous son nom : chaque album vient du disque
-    s'il est téléchargé, sinon de Bandcamp (une requête par album, espacées de 0,3 s ; un toast signale le chargement et les
+    s'il est téléchargé, sinon de Bandcamp (une requête par album, espacées de `ALBUM_FETCH_PAUSE` (`actions.rs`) ; un toast signale le chargement et les
     albums qui n'ont pas pu être lus).
   - Un clic sur un album charge l'album dans le lecteur.
   - **Menu contextuel** (clic droit sur une ligne, ou bouton ⋮ à son extrémité), sans charger l'album dans le lecteur :
@@ -213,7 +214,7 @@ Test MPRIS : `playerctl -p io.github.bandoxyde status` · `playerctl -p io.githu
       *Télécharger (mp3)* (dans le dossier de téléchargement, en arrière-plan, un seul téléchargement à la fois ; un album déjà présent
       n'est pas retéléchargé) · *Ouvrir sur Bandcamp* (navigateur par défaut) ;
     - sur un **artiste** : *Lire tous les albums* · *Ajouter à la file* (tous ses albums) · *Ajouter à une playlist locale…* (tous ses albums,
-      une requête espacée de 0,3 s par album) · *Télécharger tous les albums (mp3)* (téléchargement en lot, voir « Hors ligne ») ·
+      une requête par album, espacées de `ALBUM_FETCH_PAUSE`) · *Télécharger tous les albums (mp3)* (téléchargement en lot, voir « Hors ligne ») ·
       *Ouvrir sur Bandcamp* (page de l'artiste).
     Les pistes ajoutées sont numérotées à la suite dans l'onglet Lecteur ; en lecture aléatoire, elles rejoignent le cycle en cours
     à des places tirées au hasard.
@@ -234,15 +235,17 @@ Test MPRIS : `playerctl -p io.github.bandoxyde status` · `playerctl -p io.githu
   « À propos », crédits), et un index `<dossier>/index.json` associe les URL de page (album et chaque
   morceau) au dossier.
 - **Téléchargement en lot, en tâche de fond** : *Télécharger tous les albums (mp3)* dans le menu d'un artiste (Collection et Souhaits),
-  ou le bouton ⤓ de la barre de la Collection (liste affichée, filtres compris). Les albums sont téléchargés **un par un** dans le dossier
+  ou le bouton ⤓ de la barre de la Collection (liste affichée, filtres compris), ou le bouton ⤓ d'une **playlist** (locale ou du compte : un album par
+  album cité, une seule fois même si plusieurs de ses morceaux y figurent ; pour un morceau, c'est son album d'origine qui est téléchargé, ou la
+  page du morceau quand elle n'indique pas d'album ; une playlist du compte est d'abord lue sur sa page, une requête). Une confirmation précède le lot. Les albums sont téléchargés **un par un** dans le dossier
   de téléchargement (menu d'un artiste ou bouton ⤓), sans bloquer l'interface ; un **bandeau en haut de la fenêtre** indique l'avancement (« Téléchargement 12/87 : Artiste – Album »)
   et porte un bouton **Annuler** (effectif à la fin de l'album en cours). Règles :
   - un album déjà présent dans le dossier (index des téléchargements) est **ignoré**, donc on peut relancer un lot interrompu pour le
     reprendre là où il s'était arrêté ; un album n'est jamais laissé tronqué (écriture dans un dossier `.part`, mise en place à la fin) ;
   - un seul téléchargement à la fois : tant qu'un lot tourne, un autre téléchargement est refusé (message dans l'interface) ;
-  - ~1 s de pause entre deux albums (en plus de la limitation de débit habituelle, voir « Anti-429 ») ;
+  - pause `BATCH_ALBUM_PAUSE` entre deux albums (`downloads.rs` ; en plus de la limitation de débit habituelle, voir « Anti-429 ») ;
   - une page définitivement inaccessible (album retiré, 404…) est comptée « en échec » mais **n'interrompt pas** le lot ; après
-    **5 échecs de suite** d'un autre type (réseau coupé, limitation de débit), le lot s'arrête et le message indique la dernière cause ;
+    `BATCH_MAX_FAILS` **échecs de suite** d'un autre type (réseau coupé, limitation de débit), le lot s'arrête et le message indique la dernière cause ;
   - à la fin, un message résume : téléchargés, déjà présents, en échec (le détail de chaque échec est écrit dans le terminal, lignes
     `[batch] <url> : <erreur>`) ; l'onglet Local › Albums locaux est mis à jour.
   Comme pour le téléchargement d'un album, ce sont les flux mp3 de Bandcamp (voir ci-dessus) qui sont enregistrés.
@@ -254,7 +257,7 @@ Test MPRIS : `playerctl -p io.github.bandoxyde status` · `playerctl -p io.githu
   ou si l'adresse de flux a expiré.
 - **Cache hors-ligne du compte connecté** : les listes (collection/souhaits/playlists) sont déjà en cache disque
   et restent consultables sans connexion ; après chaque synchro réussie, l'appli pré-télécharge en arrière-plan
-  les infos d'album et les pochettes (jusqu'à 100 éléments par liste, une fois par session). En CLI :
+  les infos d'album et les pochettes (jusqu'à `DEFAULT_PREFETCH_MAX` éléments par liste, une fois par session). En CLI :
   `bandoxyde offline [--max N]`.
 
 ## Compte Bandcamp en ligne de commande
@@ -311,18 +314,18 @@ sur disque, et la déconnexion est implicite à la fermeture.
 Pendant la lecture, `pw-top` (PipeWire) montre la fréquence réellement utilisée par le flux.
 
 ## Performances et robustesse
-- Agents HTTP partagés (pool de connexions réutilisées) avec timeout de 30 s sur les pages/API. Les flux audio n'ont **pas de plafond global** (un morceau long doit pouvoir durer) mais des timeouts de connexion (10 s) et d'inactivité par lecture (30 s) : un flux bloqué échoue vite, un flux lent mais vivant réussit.
-- **Anti-429** : limitation de débit côté client (300 ms minimum entre deux requêtes vers bandcamp.com) et retries automatiques sur HTTP 429/503 sur les pages, API JSON et formulaires. Après un **429**, l'appli attend **1 minute** au moins (davantage si `Retry-After` l'exige, jusqu'à 10 min), affiche un message dans l'interface (« Bandcamp limite les requêtes, nouvelle tentative dans 1 min ») et abandonne après 3 nouvelles tentatives. Après un 503 : `Retry-After` plafonné à 30 s, sinon backoff 2^n, 6 tentatives max. Pendant une pause, **toutes** les requêtes bandcamp.com sont suspendues : Bandcamp limite aussi le volume (≈100 pages HTML d'affilée avant 429, mesuré), cette pause laisse le compteur se remplir au lieu d'enchaîner les échecs. Le pré-téléchargement hors-ligne (arrière-plan, après synchro) est allégé et espacé (100 éléments par liste, ~1 s entre chaque) pour ne pas saturer.
+- Agents HTTP partagés (pool de connexions réutilisées) avec un délai global `REQUEST_TIMEOUT` sur les pages/API (`bandcamp/http.rs`). Les flux audio n'ont **pas de plafond global** (un morceau long doit pouvoir durer) mais des timeouts de connexion (`STREAM_CONNECT_TIMEOUT`) et d'inactivité par lecture (`STREAM_IO_TIMEOUT`) : un flux bloqué échoue vite, un flux lent mais vivant réussit.
+- **Anti-429** : limitation de débit côté client (intervalle minimal `MIN_REQ_INTERVAL` entre deux requêtes vers bandcamp.com) et retries automatiques sur HTTP 429/503 sur les pages, API JSON et formulaires. Après un **429**, l'appli attend au moins `RATE_LIMIT_WAIT` (davantage si `Retry-After` l'exige, plafonné à `RETRY_AFTER_MAX_429_SECS`), affiche un message dans l'interface (« Bandcamp limite les requêtes, nouvelle tentative dans N min ») et abandonne après `MAX_429_RETRIES` nouvelles tentatives. Après un 503 : `Retry-After` plafonné à `RETRY_AFTER_MAX_503_SECS`, sinon backoff 2^n, `MAX_503_RETRIES` tentatives max. Pendant une pause, **toutes** les requêtes bandcamp.com sont suspendues : Bandcamp limite aussi le volume (≈100 pages HTML d'affilée avant 429, mesuré), cette pause laisse le compteur se remplir au lieu d'enchaîner les échecs. Le pré-téléchargement hors-ligne (arrière-plan, après synchro) est allégé et espacé (`DEFAULT_PREFETCH_MAX` éléments par liste, pause `PREFETCH_PAUSE` entre chaque, voir `library.rs`) pour ne pas saturer.
 - Si le téléchargement d'une piste échoue (URL signée expirée…), la lecture en cours n'est pas interrompue. Si l'album est téléchargé, la piste est lue depuis le disque ; sinon l'appli relit la page
   d'origine de la piste (une seule fois) pour obtenir une adresse fraîche, avec ton cookie si tu es connecté. Si cela échoue aussi, la
   piste est **sautée** (signalée) et la suivante est essayée : le saut fonctionne dans tous les modes (normal, aléatoire, répétition).
-- Infos d'album mises en cache sur disque (`~/.cache/bandoxyde/albums/`, fraîcheur 7 jours, entrées périmées rafraîchies en arrière-plan) : en lecture de playlist, l'en-tête reprend les infos de l'album de la piste **instantanément** dès la deuxième lecture.
-- La piste suivante est pré-téléchargée en arrière-plan (3 tentatives max par piste, un seul téléchargement à la fois par piste). Les octets
+- Infos d'album mises en cache sur disque (`~/.cache/bandoxyde/albums/`, fraîcheur `FRESH_SECS` dans `infocache.rs`, entrées périmées rafraîchies en arrière-plan) : en lecture de playlist, l'en-tête reprend les infos de l'album de la piste **instantanément** dès la deuxième lecture.
+- La piste suivante est pré-téléchargée en arrière-plan (`MAX_PREFETCH_TRIES` tentatives max par piste dans `player.rs`, un seul téléchargement à la fois par piste). Les octets
   sont repérés par l'**identité de la piste** (son flux ou son fichier), jamais par sa position dans la file : changer d'album ne peut donc pas
   faire jouer la piste d'un autre album. Les infos d'album des pistes à venir sont pré-chargées dans le même cache, sans bloquer l'interface.
-- **Lecture gapless** : à moins de 3 s de la fin d'une piste, la suivante (déjà pré-téléchargée) est ajoutée à la suite dans le même sink rodio — aucun blanc entre les pistes quand leur format est identique à la sortie (cas général : mp3 44,1 kHz stéréo). Sinon (fréquence/canaux différents), repli sur le remplacement de sink habituel. Désactivable avec la variable d'environnement `BANDOXYDE_NOGAPLESS=1`.
-- Lecture d'une playlist locale : les pages de ses entrées sont rechargées en parallèle borné (4 threads).
-- Caches disque plafonnés : pochettes ~1500 fichiers (éviction des **moins récemment utilisées** : chaque lecture depuis le cache rafraîchit la date du fichier), infos d'album ~2000 (éviction des plus anciennes). Le ménage ne se fait que toutes les 50 écritures (et à la première de chaque lancement) : le plafond peut être dépassé de 49 fichiers au plus entre deux ménages. Textures en mémoire : 60 max (~30 Mo).
+- **Lecture gapless** : à moins de `GAPLESS_AHEAD_SECS` (`player.rs`) de la fin d'une piste, la suivante (déjà pré-téléchargée) est ajoutée à la suite dans le même sink rodio — aucun blanc entre les pistes quand leur format est identique à la sortie (cas général : mp3 44,1 kHz stéréo). Sinon (fréquence/canaux différents), repli sur le remplacement de sink habituel. Désactivable avec la variable d'environnement `BANDOXYDE_NOGAPLESS=1`.
+- Lecture d'une playlist locale : les pages de ses entrées sont rechargées en parallèle borné (`LOAD_THREADS` threads, `local.rs`).
+- Caches disque plafonnés : pochettes `MAX_COVER_FILES` fichiers dans `covers.rs` (éviction des **moins récemment utilisées** : chaque lecture depuis le cache rafraîchit la date du fichier), infos d'album `MAX_ENTRIES` dans `infocache.rs` (éviction des plus anciennes). Le ménage ne se fait que toutes les `EVICT_EVERY` écritures, valeur de `fsutil.rs` (et à la première de chaque lancement) : le plafond peut être dépassé de `EVICT_EVERY − 1` fichiers au plus entre deux ménages. Textures en mémoire : `MAX_TEXTURES`.
 - Écritures de caches atomiques (tmp unique + rename) en 0600 ; les pochettes ne sont mises en cache que si les octets ressemblent à une image (magic JPEG/PNG/GIF/WebP), et une pochette en échec peut être réessayée plus tard.
 - Un cache disque illisible ou édité à la main ne fait jamais planter l'appli (repli propre).
 - Release : `lto`, `strip`, `opt-level = 3`, `codegen-units = 1`.

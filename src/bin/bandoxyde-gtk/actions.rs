@@ -3,6 +3,10 @@
 
 use crate::prelude::*;
 
+/// Pause entre deux albums lus un à un sur Bandcamp (file d'un artiste, ajout à une playlist locale), en plus de la cadence
+/// minimale des requêtes (`MIN_REQ_INTERVAL`, `bandcamp/http.rs`).
+pub(crate) const ALBUM_FETCH_PAUSE: Duration = Duration::from_millis(300);
+
 #[derive(Clone)]
 pub(crate) struct Actions {
     pub(crate) load_url: Rc<dyn Fn(String)>,
@@ -13,6 +17,8 @@ pub(crate) struct Actions {
     pub(crate) load_playlist: Rc<dyn Fn(String)>,
     /// Lit les pistes d'une playlist du compte dépliée dans l'onglet Playlists (une requête par playlist, au premier dépliage).
     pub(crate) load_playlist_tracks: Rc<dyn Fn(String)>,
+    /// Télécharge les albums d'une playlist du compte (adresse de la playlist) : lecture de la page, confirmation, puis lot.
+    pub(crate) download_playlist: Rc<dyn Fn(String)>,
     /// Relit les albums téléchargés (section « Albums locaux » de l'onglet Local).
     pub(crate) rebuild_albums: Rc<dyn Fn()>,
     /// Relit les playlists locales (section « Playlists locales » de l'onglet Local).
@@ -28,14 +34,16 @@ impl Actions {
     /// Assemble toutes les actions (une fonction `make_*` chacune) à partir des widgets de `ui`.
     pub(crate) fn new(ui: &Ui) -> Actions {
         let play_local = make_play_local(ui);
+        let download_albums = make_download_albums(ui);
         Actions {
             load_url: make_load_url(ui),
             load_artist: make_load_artist(ui),
             enqueue: make_enqueue(ui),
             load_playlist: make_load_playlist(ui),
             load_playlist_tracks: make_load_playlist_tracks(ui),
+            download_playlist: make_download_playlist(ui),
             rebuild_albums: make_rebuild_albums(ui),
-            rebuild_playlists: make_rebuild_playlists(ui, &play_local),
+            rebuild_playlists: make_rebuild_playlists(ui, &play_local, &download_albums),
             request: make_request(ui),
             request_playlists: make_request_playlists(ui),
             request_discover: make_request_discover(ui),
@@ -118,6 +126,29 @@ fn make_load_playlist_tracks(ui: &Ui) -> Rc<dyn Fn(String)> {
     })
 }
 
+/// Albums d'une playlist du compte à télécharger : la page de la playlist est lue dans un thread (une requête, avec le cookie
+/// pour les privées), puis `Event::PlaylistAlbums` ouvre la confirmation.
+fn make_download_playlist(ui: &Ui) -> Rc<dyn Fn(String)> {
+    let Ui { ev_tx, state, .. } = ui.clone();
+    Rc::new(move |url: String| {
+        let Some(id) = identity(&state) else {
+            let _ = ev_tx.try_send(Event::ShowLogin);
+            return;
+        };
+        let _ = ev_tx.try_send(Event::Info("Lecture de la playlist…".into()));
+        spawn_event(&ev_tx, move || {
+            let r = Account::new(&id).playlist(&url).map(|pl| (pl.title.clone(), pl.album_urls())).map_err(err_text);
+            Event::PlaylistAlbums(r)
+        });
+    })
+}
+
+/// Albums d'une playlist locale à télécharger : les adresses sont déjà connues (`local::album_urls`), seule la confirmation reste.
+fn make_download_albums(ui: &Ui) -> Rc<dyn Fn(String, Vec<String>)> {
+    let ui = ui.clone();
+    Rc::new(move |name: String, urls: Vec<String>| download_playlist_albums(&ui, &format!("la playlist locale « {name} »"), urls))
+}
+
 /// Lit une playlist locale (par son nom) comme un album.
 fn make_play_local(ui: &Ui) -> Rc<dyn Fn(String)> {
     let Ui { load_btn, ev_tx, state, .. } = ui.clone();
@@ -143,10 +174,10 @@ fn make_rebuild_albums(ui: &Ui) -> Rc<dyn Fn()> {
 /// Playlists locales : le fichier JSON est lu dans un thread, les lignes sont reconstruites au retour
 /// (voir `fill_local_playlists` : playlists ouvertes mémorisées, entrées construites au dépliage).
 /// Un compteur de génération écarte une lecture périmée si deux demandes se suivent de près.
-fn make_rebuild_playlists(ui: &Ui, play_local: &Rc<dyn Fn(String)>) -> Rc<dyn Fn()> {
+fn make_rebuild_playlists(ui: &Ui, play_local: &Rc<dyn Fn(String)>, download_albums: &Rc<dyn Fn(String, Vec<String>)>) -> Rc<dyn Fn()> {
     let generation = Rc::new(Cell::new(0_u32));
     let Ui { local_view, covers, ev_tx, window, .. } = ui.clone();
-    let play_local = play_local.clone();
+    let (play_local, download_albums) = (play_local.clone(), download_albums.clone());
     Rc::new(move || {
         let id = generation.get().wrapping_add(1);
         generation.set(id);
@@ -155,14 +186,15 @@ fn make_rebuild_playlists(ui: &Ui, play_local: &Rc<dyn Fn(String)>) -> Rc<dyn Fn
             let _ = tx.send_blocking(local::load().map_err(err_text));
         });
         glib::spawn_future_local(glib::clone!(
-            @strong local_view, @strong covers, @strong ev_tx, @strong play_local, @strong window, @strong generation
+            @strong local_view, @strong covers, @strong ev_tx, @strong play_local, @strong download_albums, @strong window,
+            @strong generation
             => async move {
                 let Ok(result) = rx.recv().await else { return };
                 if generation.get() != id {
                     return; // une demande plus récente est en route
                 }
                 match result {
-                    Ok(db) => fill_local_playlists(&local_view, &db, &ev_tx, &covers, &play_local, &window),
+                    Ok(db) => fill_local_playlists(&local_view, &db, &ev_tx, &covers, &play_local, &download_albums, &window),
                     Err(e) => local_view.status.set_label(&format!("Erreur : {e}")),
                 }
             }
@@ -320,7 +352,7 @@ fn fetch_discover(params: DiscoverParams, loc: &str, append: bool) -> Event {
 }
 
 /// Charge les albums `urls` (depuis le disque s'ils sont téléchargés, sinon depuis Bandcamp : une requête par album,
-/// espacées de 0,3 s ; ceux qui échouent sont sautés) et les envoie, réunis en une seule file sous `name`, dans l'événement
+/// espacées de `ALBUM_FETCH_PAUSE` ; ceux qui échouent sont sautés) et les envoie, réunis en une seule file sous `name`, dans l'événement
 /// construit par `wrap` (`Event::Tracks` pour lire, `Event::Queue` pour ajouter à la file). Un seul album : tel quel.
 fn fetch_albums(
     name: &str,
@@ -340,7 +372,7 @@ fn fetch_albums(
             continue;
         }
         if fetched {
-            thread::sleep(Duration::from_millis(300)); // discret avec Bandcamp
+            thread::sleep(ALBUM_FETCH_PAUSE); // discret avec Bandcamp
         }
         fetched = true;
         match bandcamp::fetch_album_auth(url, identity) {

@@ -71,10 +71,16 @@ fn throttle() {
     }
 }
 
-/// Pause imposée après un 429 (trop de requêtes) : 1 minute, ou plus si le serveur l'exige (Retry-After).
+/// Pause minimale imposée après un 429 (trop de requêtes) ; plus si le serveur l'exige (`Retry-After`, plafonné à `RETRY_AFTER_MAX_429_SECS`).
 const RATE_LIMIT_WAIT: Duration = Duration::from_secs(60);
 /// Nombre maximal de nouvelles tentatives après des 429 successifs.
 const MAX_429_RETRIES: u32 = 3;
+/// Nombre maximal de nouvelles tentatives après des 503 successifs.
+const MAX_503_RETRIES: u32 = 6;
+/// Plafond (en secondes) du `Retry-After` honoré après un 429.
+const RETRY_AFTER_MAX_429_SECS: u64 = 600;
+/// Plafond (en secondes) du `Retry-After` honoré après un 503.
+const RETRY_AFTER_MAX_503_SECS: u64 = 30;
 
 /// Rappel appelé quand une pause « trop de requêtes » (429) commence : l'interface y affiche un message.
 type RateLimitHook = Box<dyn Fn(Duration) + Send + Sync>;
@@ -92,14 +98,16 @@ fn notify_rate_limit(wait: Duration) {
     }
 }
 
-/// Attente avant une nouvelle tentative : 429 -> au moins 1 minute (Retry-After s'il est plus long) ;
-/// 503 -> Retry-After (plafonné à 30 s) sinon backoff 2^n s.
+/// Attente avant une nouvelle tentative : 429 -> au moins `RATE_LIMIT_WAIT` (`Retry-After` s'il est plus long, plafonné) ;
+/// 503 -> `Retry-After` (plafonné à `RETRY_AFTER_MAX_503_SECS`) sinon backoff 2^n s.
 fn retry_wait(code: u16, retry_after: Option<&str>, attempt: u32) -> Duration {
     let header = retry_after.and_then(|s| s.trim().parse::<u64>().ok());
     if code == 429 {
-        return RATE_LIMIT_WAIT.max(Duration::from_secs(header.unwrap_or(0).min(600)));
+        return RATE_LIMIT_WAIT.max(Duration::from_secs(header.unwrap_or(0).min(RETRY_AFTER_MAX_429_SECS)));
     }
-    header.map(|s| Duration::from_secs(s.min(30))).unwrap_or_else(|| Duration::from_secs((1u64 << attempt.min(4)).min(16)))
+    header
+        .map(|s| Duration::from_secs(s.min(RETRY_AFTER_MAX_503_SECS)))
+        .unwrap_or_else(|| Duration::from_secs((1u64 << attempt.min(4)).min(16)))
 }
 
 /// Exécute `f` (qui reconstruit la requête à chaque essai) avec retry sur 429/503.
@@ -127,7 +135,7 @@ pub(crate) fn call_with_retry(
                     notify_rate_limit(wait);
                 }
                 drop(resp);
-                if attempt > if code == 429 { MAX_429_RETRIES } else { 6 } {
+                if attempt > if code == 429 { MAX_429_RETRIES } else { MAX_503_RETRIES } {
                     bail!("trop de requêtes (HTTP {code}), réessaie plus tard");
                 }
                 eprintln!("[http] {code} reçu, nouvelle tentative dans {wait:?}");
@@ -148,30 +156,36 @@ pub(crate) fn call_with_retry(
     }
 }
 
+/// Délai global des requêtes de pages et d'API (sans délai, une requête peut bloquer indéfiniment).
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+/// Flux audio : délai de connexion.
+const STREAM_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+/// Flux audio : délai d'inactivité par lecture ou écriture.
+const STREAM_IO_TIMEOUT: Duration = Duration::from_secs(30);
+
 static AGENT_NOREDIR: OnceLock<ureq::Agent> = OnceLock::new();
 static AGENT_STREAM: OnceLock<ureq::Agent> = OnceLock::new();
 
-/// Agent HTTP partagé pour les pages et l'API : pool de connexions réutilisées + timeout 30 s
-/// (sans timeout, une requête peut bloquer indéfiniment).
+/// Agent HTTP partagé pour les pages et l'API : pool de connexions réutilisées + délai global `REQUEST_TIMEOUT`.
 pub fn agent() -> &'static ureq::Agent {
-    AGENT.get_or_init(|| ureq::AgentBuilder::new().timeout(Duration::from_secs(30)).build())
+    AGENT.get_or_init(|| ureq::AgentBuilder::new().timeout(REQUEST_TIMEOUT).build())
 }
 
 /// Agent sans redirection : elles sont suivies à la main pour garder le contrôle du cookie.
 pub(crate) fn agent_noredir() -> &'static ureq::Agent {
-    AGENT_NOREDIR.get_or_init(|| ureq::AgentBuilder::new().redirects(0).timeout(Duration::from_secs(30)).build())
+    AGENT_NOREDIR.get_or_init(|| ureq::AgentBuilder::new().redirects(0).timeout(REQUEST_TIMEOUT).build())
 }
 
 /// Agent pour les flux audio (gros transferts) : PAS de plafond global (un morceau
 /// long doit pouvoir dépasser quelques minutes), mais timeouts de connexion et
-/// d'inactivité par lecture — un flux bloqué échoue en ≤ 30 s au lieu de planter.
+/// d'inactivité par lecture — un flux bloqué échoue vite (`STREAM_CONNECT_TIMEOUT`, `STREAM_IO_TIMEOUT`) au lieu de planter.
 /// (`timeout()` d'ureq serait une deadline globale incluant la lecture du corps.)
 fn agent_stream() -> &'static ureq::Agent {
     AGENT_STREAM.get_or_init(|| {
         ureq::AgentBuilder::new()
-            .timeout_connect(Duration::from_secs(10))
-            .timeout_read(Duration::from_secs(30))
-            .timeout_write(Duration::from_secs(30))
+            .timeout_connect(STREAM_CONNECT_TIMEOUT)
+            .timeout_read(STREAM_IO_TIMEOUT)
+            .timeout_write(STREAM_IO_TIMEOUT)
             .build()
     })
 }

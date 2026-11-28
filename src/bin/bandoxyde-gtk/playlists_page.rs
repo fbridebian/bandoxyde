@@ -5,6 +5,9 @@ use crate::prelude::*;
 /// Action qui lit les pistes d'une playlist dépliée (adresse de la playlist). Posée après coup par `wire_playlists`.
 pub(crate) type TrackLoader = Rc<RefCell<Option<Rc<dyn Fn(String)>>>>;
 
+/// Action qui télécharge les albums d'une playlist du compte (adresse de la playlist). Posée après coup par `wire_playlists`.
+pub(crate) type PlaylistDownloader = Rc<RefCell<Option<Rc<dyn Fn(String)>>>>;
+
 /// Page « Playlists » : playlists du compte connecté (privées + publiques), comme la collection. Une playlist se déplie
 /// pour lister ses pistes, lues sur sa page Bandcamp au premier dépliage.
 pub(crate) struct PlaylistView {
@@ -28,6 +31,7 @@ pub(crate) struct PlaylistView {
     /// Playlists dont les pistes ont été demandées (une requête par playlist). Retirée en cas d'échec : on peut réessayer.
     pub(crate) requested: RefCell<HashSet<String>>,
     pub(crate) load_tracks: TrackLoader,
+    pub(crate) download_playlist: PlaylistDownloader,
 }
 
 /// Élément du store des playlists : la playlist et son titre passé par `fold`, calculé une seule fois à l'insertion
@@ -137,10 +141,24 @@ pub(crate) fn build_playlist_page(covers: Rc<CoverCache>, on_login: impl Fn() + 
     let tree = build_tree_model(&filtered, &children);
     let selection = gtk::NoSelection::new(Some(tree.clone()));
     let load_tracks: TrackLoader = Rc::new(RefCell::new(None));
+    let download_playlist: PlaylistDownloader = Rc::new(RefCell::new(None));
 
     let view = gtk::ListView::new(Some(selection), Some(build_node_factory(covers, load_tracks.clone())));
     view.set_single_click_activate(true);
     view.set_show_separators(true);
+    // Le bouton ⤓ d'une ligne de playlist déclenche `playlists.download` avec l'adresse de la playlist pour paramètre
+    // (posée à chaque liaison de la ligne, voir `RowParts::show`) : les lignes sont recyclées, aucune adresse n'est capturée.
+    let actions = gtk::gio::SimpleActionGroup::new();
+    let download = gtk::gio::SimpleAction::new("download", Some(glib::VariantTy::STRING));
+    download.connect_activate(glib::clone!(@strong download_playlist => move |_, param| {
+        let Some(url) = param.and_then(|p| p.get::<String>()) else { return };
+        let hook = download_playlist.borrow().clone();
+        if let Some(hook) = hook {
+            hook(url);
+        }
+    }));
+    actions.add_action(&download);
+    view.insert_action_group("playlists", Some(&actions));
 
     let PlaylistControls { content, search, refresh_btn, more_btn, status } = build_controls(&view);
     let root = gtk::Stack::new();
@@ -165,6 +183,7 @@ pub(crate) fn build_playlist_page(covers: Rc<CoverCache>, on_login: impl Fn() + 
         children,
         requested: RefCell::new(HashSet::new()),
         load_tracks,
+        download_playlist,
     });
     pv.search.connect_search_changed(glib::clone!(@strong pv => move |s| {
         *pv.query.borrow_mut() = library::fold(s.text().trim());
@@ -232,6 +251,8 @@ struct RowParts {
     title: gtk::Label,
     sub: gtk::Label,
     play: gtk::Image,
+    /// Télécharger les albums de la playlist (visible sur les lignes de playlist seulement).
+    dl: gtk::Button,
 }
 
 impl RowParts {
@@ -241,14 +262,15 @@ impl RowParts {
         let img = row.first_child().and_downcast::<gtk::Image>()?;
         let txt = img.next_sibling().and_downcast::<gtk::Box>()?;
         let play = txt.next_sibling().and_downcast::<gtk::Image>()?;
+        let dl = play.next_sibling().and_downcast::<gtk::Button>()?;
         let title = txt.first_child().and_downcast::<gtk::Label>()?;
         let sub = title.next_sibling().and_downcast::<gtk::Label>()?;
-        Some(RowParts { img, title, sub, play })
+        Some(RowParts { img, title, sub, play, dl })
     }
 
     /// Affiche `node` dans la ligne. Renvoie l'adresse de la playlist à lire si c'est la ligne provisoire « Chargement… ».
     fn show(&self, node: &PlNode, covers: &CoverCache) -> Option<String> {
-        let RowParts { img, title, sub, play } = self;
+        let RowParts { img, title, sub, play, dl } = self;
         match node {
             PlNode::Playlist(p) => {
                 let vis = if p.is_private { "privée" } else { "publique" };
@@ -256,6 +278,8 @@ impl RowParts {
                 sub.set_label(&format!("{} piste(s) · {}", p.num_tracks, vis));
                 img.set_pixel_size(48);
                 play.set_visible(true);
+                dl.set_visible(true);
+                dl.set_action_target_value(Some(&p.url.to_variant()));
                 covers.show(img, p.art_url.as_deref());
                 None
             }
@@ -265,6 +289,7 @@ impl RowParts {
                 sub.set_label(&if t.artist.is_empty() { duration } else { format!("{} · {duration}", t.artist) });
                 img.set_pixel_size(40);
                 play.set_visible(true);
+                dl.set_visible(false);
                 covers.show(img, t.art_url.as_deref());
                 None
             }
@@ -273,6 +298,7 @@ impl RowParts {
                 sub.set_label("");
                 img.set_pixel_size(40);
                 play.set_visible(false);
+                dl.set_visible(false);
                 covers.show(img, None);
                 Some(url.clone())
             }
@@ -281,6 +307,7 @@ impl RowParts {
                 sub.set_label("Clique pour réessayer.");
                 img.set_pixel_size(40);
                 play.set_visible(false);
+                dl.set_visible(false);
                 covers.show(img, None);
                 None
             }
@@ -288,7 +315,7 @@ impl RowParts {
     }
 }
 
-/// Widget vide d'une ligne : pochette, titre + sous-titre, icône de lecture, dans un `TreeExpander`.
+/// Widget vide d'une ligne : pochette, titre + sous-titre, icône de lecture, bouton ⤓, dans un `TreeExpander`.
 fn build_row_widget() -> gtk::TreeExpander {
     let img = gtk::Image::from_icon_name(PLACEHOLDER_ICON);
     img.set_pixel_size(48);
@@ -303,6 +330,11 @@ fn build_row_widget() -> gtk::TreeExpander {
     txt.append(&sub);
     let play = gtk::Image::from_icon_name("media-playback-start-symbolic");
     play.add_css_class("dim-label");
+    let dl = gtk::Button::from_icon_name("folder-download-symbolic");
+    dl.add_css_class("flat");
+    dl.set_valign(gtk::Align::Center);
+    dl.set_tooltip_text(Some("Télécharger les albums de cette playlist (mp3)"));
+    dl.set_action_name(Some("playlists.download"));
     let row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
     row.set_margin_top(6);
     row.set_margin_bottom(6);
@@ -311,6 +343,7 @@ fn build_row_widget() -> gtk::TreeExpander {
     row.append(&img);
     row.append(&txt);
     row.append(&play);
+    row.append(&dl);
     let expander = gtk::TreeExpander::new();
     expander.set_child(Some(&row));
     expander

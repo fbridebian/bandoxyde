@@ -4,6 +4,13 @@
 use crate::prelude::*;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+/// Pause entre deux lectures de fond (lieux, tags) : tâche d'arrière-plan, on reste discret avec Bandcamp.
+const BG_READ_PAUSE: Duration = Duration::from_millis(700);
+/// Échecs de suite (réseau coupé, limitation de débit) après lesquels un lecteur de fond s'arrête.
+const BG_MAX_FAILS: u32 = 5;
+/// Nombre de lectures entre deux sauvegardes du cache disque.
+const SAVE_EVERY: u32 = 25;
+
 /// État d'un lecteur de fond (lieux d'artistes ou tags d'éléments) : un seul thread à la fois, arrêtable.
 pub(crate) struct BgRead {
     /// Clés dont la lecture a échoué pendant cette session (pas de nouvel essai automatique).
@@ -115,7 +122,7 @@ fn sync_bg_read(
 }
 
 /// Lance (ou arrête) la lecture en arrière-plan des lieux d'artistes, selon les champs « Lieu » remplis.
-/// Seuls les artistes des listes filtrées par lieu sont lus (une requête par artiste, ~1 par seconde,
+/// Seuls les artistes des listes filtrées par lieu sont lus (une requête par artiste, espacées de `BG_READ_PAUSE`,
 /// résultat gardé sur disque).
 pub(crate) fn sync_locations(col: &ListView, wish: &ListView, ev_tx: &async_channel::Sender<Event>) {
     let locs = &col.locs; // table partagée par les deux listes
@@ -150,7 +157,7 @@ pub(super) fn tag_progress(lv: &ListView) -> (usize, usize, usize) {
 }
 
 /// Lance (ou arrête) la lecture en arrière-plan des tags, selon les champs « Tag » remplis.
-/// Seuls les éléments des listes filtrées par tag sont lus (une page par élément, ~1 par seconde,
+/// Seuls les éléments des listes filtrées par tag sont lus (une page par élément, espacées de `BG_READ_PAUSE`,
 /// résultat gardé sur disque).
 pub(crate) fn sync_tags(col: &ListView, wish: &ListView, ev_tx: &async_channel::Sender<Event>) {
     let locs = &col.locs;
@@ -174,9 +181,9 @@ pub(crate) fn is_permanent_page_error(msg: &str) -> bool {
 }
 
 /// Boucle commune des lecteurs de fond : lit chaque clé de `todo` (`fetch`), l'ajoute au cache disque `cache`
-/// (`to_cache`, sauvegardé toutes les 25 lectures par `save`) et envoie le résultat à l'interface (`item_event`).
-/// S'arrête sur demande (`stop`) ou après 5 échecs de suite (réseau coupé, limitation de débit) ; un échec pour lequel
-/// `counts_as_failure` est faux (page définitivement inaccessible) n'est pas une panne. Une pause de 700 ms sépare deux
+/// (`to_cache`, sauvegardé par `save` toutes les `SAVE_EVERY` lectures) et envoie le résultat à l'interface (`item_event`).
+/// S'arrête sur demande (`stop`) ou après `BG_MAX_FAILS` échecs de suite (réseau coupé, limitation de débit) ; un échec pour lequel
+/// `counts_as_failure` est faux (page définitivement inaccessible) n'est pas une panne. Une pause de `BG_READ_PAUSE` sépare deux
 /// lectures, pour rester discret avec Bandcamp. Renvoie (arrêt sur échecs, dernière erreur comptée).
 ///
 /// Arrêt demandé (champ vidé, déconnexion) : pas d'écriture finale, un cache ne doit pas réapparaître après la déconnexion.
@@ -205,7 +212,7 @@ fn run_bg_worker<T, V>(
                 fails = 0;
                 cache.insert(key.clone(), to_cache(&t));
                 dirty += 1;
-                if dirty >= 25 {
+                if dirty >= SAVE_EVERY {
                     let _ = save(&cache);
                     dirty = 0;
                 }
@@ -221,13 +228,13 @@ fn run_bg_worker<T, V>(
                     last_error = Some(msg.clone());
                 }
                 let _ = ev_tx.send_blocking(item_event(key, Err(msg)));
-                if fails >= 5 {
+                if fails >= BG_MAX_FAILS {
                     aborted = true;
                     break;
                 }
             }
         }
-        thread::sleep(Duration::from_millis(700));
+        thread::sleep(BG_READ_PAUSE);
     }
     if dirty > 0 && !stopped {
         let _ = save(&cache);

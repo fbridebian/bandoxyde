@@ -100,7 +100,7 @@ fn regroup(lv: &ListView) {
     let entries: Vec<glib::BoxedAnyObject> = list_entries(&lv.filtered).collect();
 
     // Signature du contenu, calculée par référence (sans cloner les éléments) : les relances sans changement
-    // (lecture des tags/lieux toutes les 700 ms, synchro sans nouveauté) s'arrêtent ici. Même contenu qu'au dernier
+    // (lecture des tags/lieux à la cadence de `BG_READ_PAUSE`, synchro sans nouveauté) s'arrêtent ici. Même contenu qu'au dernier
     // passage : on ne touche à rien, ce qui évite de replier les artistes et de remonter la liste.
     let mut hasher = DefaultHasher::new();
     filter_active.hash(&mut hasher);

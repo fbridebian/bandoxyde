@@ -45,6 +45,9 @@ mets-la à jour si tu ajoutes, renommes ou supprimes un module.
   `let Ui { a, b, .. } = ui.clone();`, puis `clone!` ou `move`. `clone!` ne prend que des variables possédées : pas de champ
   (`xv.loc` : lie-le d'abord à une variable) ni de référence (`ui: &Ui` : fais d'abord `let ui = ui.clone();`).
 - `BANDOXYDE_DEBUG=1` active des traces de diagnostic (lecteur).
+- Valeurs réglables (délais, plafonds, nombres de tentatives, tailles de cache) : une constante nommée dans le code, **jamais** recopiée en
+  chiffres dans le README, `CLAUDE.md`, `ARCHITECTURE.md` ni dans un commentaire d'un autre endroit. Écris « voir `NOM` dans `fichier.rs` » :
+  si la valeur change, la doc ne ment pas. Un chiffre qui découle d'une mesure (par exemple « ≈100 pages avant 429 ») reste permis, avec sa source.
 
 ## Carte rapide : besoin → fichier
 | Besoin | Où |
@@ -54,7 +57,7 @@ mets-la à jour si tu ajoutes, renommes ou supprimes un module.
 | Câblage des signaux, raccourcis clavier, onglets Ctrl+1…6 | `wiring.rs` (`wire_*`, `TABS`, `tab_fields`) ; appels dans `main.rs` |
 | Chargement en arrière-plan déclenché par l'interface | `actions.rs` (`make_*`, `Actions::new`) |
 | Messages du thread audio ou des tâches de fond | `events.rs` (`Cmd` / `Event`) ; `handlers/` (`handle_event` aiguille) |
-| Téléchargements mp3 (album, lot, dossier) | `downloads.rs` |
+| Téléchargements mp3 (album, lot, playlist, dossier) | `downloads.rs` ; liste d'albums d'une playlist : `local::album_urls`, `Playlist::album_urls` |
 | Menu contextuel des lignes (clic droit, ⋮), ♥ | `list_menu.rs` |
 | Filtres texte / lieu / tag ; lecture des lieux et tags en fond | `collection/filters.rs` ; `collection/workers.rs` |
 | Regroupement par artiste | `collection/tree.rs` |
@@ -78,7 +81,7 @@ mets-la à jour si tu ajoutes, renommes ou supprimes un module.
   le résultat (`*garde = résultat`) et ne renvoie pas toi-même l'événement de fin : la garde l'envoie à sa destruction.
 - Nouvel événement : variante dans `events.rs` **et** ligne dans le `match` exhaustif de `handlers::handle_event`, sinon ça ne compile pas.
 - Le `Player` (rodio) n'est pas `Send` : il vit dans le thread audio (`audio.rs`) ; l'interface lui parle par `Cmd` / `Event`.
-- **Téléchargements** : tout est dans `downloads.rs` (album seul, lot, choix du dossier). `Ui::downloading` est le verrou
+- **Téléchargements** : tout est dans `downloads.rs` (album seul, lot, albums d'une playlist : `download_playlist_albums`, choix du dossier). `Ui::downloading` est le verrou
   (un seul téléchargement à la fois) : pris par `try_lock`, relâché par le gestionnaire de `Event::DownloadDone` / `Event::BatchDone`.
   Le dossier est toujours `config::download_dir()` : l'interface ne propose pas de dossier par téléchargement (la CLI accepte un
   argument `[dossier]`).
@@ -100,9 +103,9 @@ mets-la à jour si tu ajoutes, renommes ou supprimes un module.
   `pub use` du `mod.rs`.
 
 ## Réseau et données
-- Limitation de débit côté client (300 ms minimum entre deux requêtes vers bandcamp.com, attente après un 429) et 1 s entre deux
-  albums d'un lot : ne les contourne pas.
-- Pochettes en échec : cache négatif de 5 minutes dans `cover_cache.rs` (`FAILED_RETRY_DELAY`), pour ne pas les retélécharger à chaque
+- Limitation de débit côté client (`MIN_REQ_INTERVAL` entre deux requêtes vers bandcamp.com et `RATE_LIMIT_WAIT` après un 429, dans
+  `bandcamp/http.rs`) et pause `BATCH_ALBUM_PAUSE` entre deux albums d'un lot (`downloads.rs`) : ne les contourne pas.
+- Pochettes en échec : cache négatif de durée `FAILED_RETRY_DELAY` dans `cover_cache.rs`, pour ne pas les retélécharger à chaque
   défilement. Ne le contourne pas en vidant `requested` ailleurs que dans `CoverCache`.
 - Le cookie de compte n'est envoyé qu'aux domaines bandcamp.com. Les fichiers de configuration et de cache s'écrivent par
   `fsutil` (écriture atomique, droits 0600).

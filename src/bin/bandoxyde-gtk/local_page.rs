@@ -502,16 +502,17 @@ fn move_playlist_button(name: &str, ev_tx: &async_channel::Sender<Event>, dir: l
     })
 }
 
-/// Boutons d'une ligne de playlist : lire, supprimer, renommer, monter, descendre.
+/// Boutons d'une ligne de playlist : lire, télécharger les albums, supprimer, renommer, monter, descendre.
 fn add_playlist_actions(
     row: &adw::ExpanderRow,
-    name: &str,
+    pl: &local::LocalPlaylist,
     ev_tx: &async_channel::Sender<Event>,
     play_local: &Rc<dyn Fn(String)>,
+    download_albums: &Rc<dyn Fn(String, Vec<String>)>,
     window: &adw::ApplicationWindow,
 ) {
-    let name = name.to_string();
-    let (play_local, ev_tx, window) = (play_local.clone(), ev_tx.clone(), window.clone());
+    let name = pl.name.clone();
+    let (play_local, download_albums, ev_tx, window) = (play_local.clone(), download_albums.clone(), ev_tx.clone(), window.clone());
     row.add_suffix(&flat_button(
         "media-playback-start-symbolic",
         "Lire cette playlist",
@@ -522,6 +523,14 @@ fn add_playlist_actions(
             }
         ),
     ));
+    let albums = local::album_urls(&pl.entries);
+    let download = flat_button(
+        "folder-download-symbolic",
+        "Télécharger les albums de cette playlist (mp3)",
+        glib::clone!(@strong download_albums, @strong name, @strong albums => move || download_albums(name.clone(), albums.clone())),
+    );
+    download.set_sensitive(!albums.is_empty());
+    row.add_suffix(&download);
     row.add_suffix(&flat_button(
         "user-trash-symbolic",
         "Supprimer cette playlist",
@@ -559,11 +568,12 @@ fn playlist_row(
     ev_tx: &async_channel::Sender<Event>,
     covers: &Rc<CoverCache>,
     play_local: &Rc<dyn Fn(String)>,
+    download_albums: &Rc<dyn Fn(String, Vec<String>)>,
     window: &adw::ApplicationWindow,
 ) -> adw::ExpanderRow {
     let row =
         adw::ExpanderRow::builder().title(glib::markup_escape_text(&pl.name)).subtitle(format!("{} entrée(s)", pl.entries.len())).build();
-    add_playlist_actions(&row, &pl.name, ev_tx, play_local, window);
+    add_playlist_actions(&row, pl, ev_tx, play_local, download_albums, window);
     let built = Cell::new(false);
     let entries = pl.entries.clone();
     let name = pl.name.clone();
@@ -578,7 +588,7 @@ fn playlist_row(
     row
 }
 
-/// Remplit « Playlists locales » : une ligne dépliable par playlist (▶ lire, renommer, monter, descendre, corbeille).
+/// Remplit « Playlists locales » : une ligne dépliable par playlist (▶ lire, ⤓ télécharger les albums, renommer, monter, descendre, corbeille).
 /// Les entrées d'une playlist ne sont construites (widgets et pochettes) qu'à son premier dépliage, et les playlists
 /// que l'utilisateur avait ouvertes le restent après la reconstruction.
 pub(crate) fn fill_local_playlists(
@@ -587,6 +597,7 @@ pub(crate) fn fill_local_playlists(
     ev_tx: &async_channel::Sender<Event>,
     covers: &Rc<CoverCache>,
     play_local: &Rc<dyn Fn(String)>,
+    download_albums: &Rc<dyn Fn(String, Vec<String>)>,
     window: &adw::ApplicationWindow,
 ) {
     let open: HashSet<String> = lv.pl_rows.borrow().iter().filter(|(_, r)| r.is_expanded()).map(|(n, _)| n.clone()).collect();
@@ -597,7 +608,7 @@ pub(crate) fn fill_local_playlists(
     lv.status.set_label(&format!("{} playlist(s) · {} entrée(s) — ~/.config/bandoxyde/local_playlists.json", db.playlists.len(), total));
     let mut built_rows = Vec::with_capacity(db.playlists.len());
     for pl in &db.playlists {
-        let row = playlist_row(pl, ev_tx, covers, play_local, window);
+        let row = playlist_row(pl, ev_tx, covers, play_local, download_albums, window);
         lv.list_box.append(&row);
         row.set_expanded(open.contains(&pl.name)); // déclenche la construction des entrées si elle était ouverte
         built_rows.push((pl.name.clone(), row));
@@ -701,7 +712,7 @@ pub(crate) fn add_local_popover_multi(
 }
 
 /// Ajoute les pages `urls` à la playlist locale `name` (créée si absente). Une page : message simple ; plusieurs
-/// (albums d'un artiste) : une requête par page, espacées de 0,3 s, et un bilan.
+/// (albums d'un artiste) : une requête par page, espacées de `ALBUM_FETCH_PAUSE`, et un bilan.
 fn add_urls(name: &str, urls: &[String], identity: Option<&str>) -> anyhow::Result<String> {
     if let [url] = urls {
         let e = local::entry_from_url(url, identity)?;
@@ -711,7 +722,7 @@ fn add_urls(name: &str, urls: &[String], identity: Option<&str>) -> anyhow::Resu
     let (mut added, mut already, mut failed, mut last_err) = (0_usize, 0_usize, 0_usize, None);
     for (i, url) in urls.iter().enumerate() {
         if i > 0 {
-            thread::sleep(Duration::from_millis(300)); // discret avec Bandcamp
+            thread::sleep(ALBUM_FETCH_PAUSE); // discret avec Bandcamp
         }
         match local::entry_from_url(url, identity).and_then(|e| local::add_entry(name, e, true)) {
             Ok(true) => added += 1,

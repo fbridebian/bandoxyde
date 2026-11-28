@@ -124,7 +124,7 @@ pub(crate) fn audio_thread(cmd_rx: mpsc::Receiver<Cmd>, ev_tx: async_channel::Se
     };
 
     loop {
-        match cmd_rx.recv_timeout(Duration::from_millis(250)) {
+        match cmd_rx.recv_timeout(TICK) {
             Ok(cmd) => {
                 if let Err(e) = handle_cmd(&mut player, cmd, &send) {
                     send(Event::Error(format!("{e:#}")));
@@ -202,7 +202,10 @@ fn handle_cmd(player: &mut impl Playback, cmd: Cmd, send: &impl Fn(Event)) -> an
     Ok(())
 }
 
-/// Sondage périodique (toutes les 250 ms sans commande) : piste enchaînée, fin de piste ou position à rafraîchir.
+/// Intervalle du sondage périodique de la boucle audio (délai d'attente d'une commande).
+const TICK: Duration = Duration::from_millis(250);
+
+/// Sondage périodique (à chaque `TICK` sans commande) : piste enchaînée, fin de piste ou position à rafraîchir.
 fn on_tick(player: &mut impl Playback, send: &impl Fn(Event)) {
     match player.poll() {
         // Piste suivante déjà enchaînée en gapless : elle vient de commencer.

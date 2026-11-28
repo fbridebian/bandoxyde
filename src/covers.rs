@@ -10,7 +10,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-/// Nombre maximal de pochettes gardées sur disque (~1500 × ~200 Ko ≈ 300 Mo).
+/// Nombre maximal de pochettes gardées sur disque (~200 Ko par pochette).
 const MAX_COVER_FILES: usize = 1500;
 
 /// Ménage du dossier : une fois toutes les `EVICT_EVERY` écritures seulement (il liste tout le dossier).

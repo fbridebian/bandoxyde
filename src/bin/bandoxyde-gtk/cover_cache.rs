@@ -4,13 +4,15 @@ use crate::prelude::*;
 use std::time::Instant;
 
 /// Textures de pochettes gardées en mémoire (les autres restent sur disque).
-pub(crate) const MAX_TEXTURES: usize = 60; // ~30 Mo de textures au pire (150 ≈ 73 Mo)
+pub(crate) const MAX_TEXTURES: usize = 60; // ~0,5 Mo par texture décodée (mesuré)
 
 /// Délai avant de retenter une pochette en échec (404, image illisible…) : sans lui, chaque rebind de ligne
 /// (défilement) la retéléchargerait.
 const FAILED_RETRY_DELAY: Duration = Duration::from_secs(5 * 60);
 /// Au-delà, les échecs expirés sont purgés à l'insertion suivante (la table ne grossit pas indéfiniment).
 const FAILED_PRUNE_AT: usize = 512;
+/// Threads de téléchargement de pochettes.
+const COVER_WORKERS: usize = 3;
 
 /// Cache négatif : URL de pochette en échec et instant de l'échec. L'horloge est passée en paramètre (tests).
 #[derive(Default)]
@@ -140,16 +142,16 @@ impl CoverCache {
     }
 }
 
-/// Démarre les 3 threads de téléchargement de pochettes ; leurs résultats reviennent par `ev_tx`
+/// Démarre les `COVER_WORKERS` threads de téléchargement de pochettes ; leurs résultats reviennent par `ev_tx`
 /// (téléchargés en arrière-plan, décodés ensuite par la boucle d'événements).
 pub(crate) fn start_workers(ev_tx: &async_channel::Sender<Event>) -> Rc<CoverCache> {
     let ev_tx = ev_tx.clone();
     let (cover_tx, cover_rx) = mpsc::channel::<String>();
     let cover_rx = Arc::new(Mutex::new(cover_rx));
-    for _ in 0..3 {
+    for _ in 0..COVER_WORKERS {
         thread::spawn(glib::clone!(@strong cover_rx, @strong ev_tx => move || loop {
             // Le verrou n'est tenu que le temps d'attendre une URL : s'il restait pris pendant `covers::fetch`,
-            // les 3 threads se relaieraient et un seul téléchargerait à la fois.
+            // les threads se relaieraient et un seul téléchargerait à la fois.
             let url = {
                 let Ok(guard) = cover_rx.lock() else { break };
                 let Ok(url) = guard.recv() else { break };

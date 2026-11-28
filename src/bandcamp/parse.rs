@@ -5,7 +5,7 @@ use super::html::extract_attr;
 use super::http::join_location;
 use anyhow::{anyhow, Context, Result};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -76,6 +76,24 @@ pub fn page_album_url(html: &str, page_url: &str) -> Option<String> {
         .filter(|u| u.starts_with('/') || u.starts_with("http"))
         .map(|u| join_location(page_url, u))
         .filter(|u| u.starts_with("https://"))
+}
+
+/// Identité d'une page Bandcamp : l'adresse sans `?requête`, sans `#fragment` et sans `/` final.
+fn page_key(url: &str) -> &str {
+    let end = url.find(['?', '#']).unwrap_or(url.len());
+    url[..end].trim_end_matches('/')
+}
+
+/// Adresses de pages sans doublon, sous leur forme canonique (voir `page_key`), dans l'ordre du premier passage ; les adresses vides
+/// sont écartées. Sert à ne télécharger qu'une fois un album cité par plusieurs morceaux.
+pub fn unique_page_urls<I: IntoIterator<Item = String>>(urls: I) -> Vec<String> {
+    let mut seen = HashSet::new();
+    urls.into_iter()
+        .filter_map(|u| {
+            let key = page_key(&u).to_string();
+            (!key.is_empty() && seen.insert(key.clone())).then_some(key)
+        })
+        .collect()
 }
 
 /// Date de sortie.
@@ -366,6 +384,19 @@ pub fn parse_album(html: &str, page_url: &str) -> Result<Album> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unique_page_urls_drops_duplicates_and_noise() {
+        let urls = [
+            "https://a.bandcamp.com/album/x",
+            "https://a.bandcamp.com/album/x/",
+            "https://a.bandcamp.com/album/x?from=embed",
+            "",
+            "https://b.bandcamp.com/track/y#t",
+        ];
+        let got = unique_page_urls(urls.iter().map(|s| s.to_string()));
+        assert_eq!(got, ["https://a.bandcamp.com/album/x", "https://b.bandcamp.com/track/y"]);
+    }
 
     fn parse_tracks(html: &str) -> Result<Vec<Track>> {
         parse_album(html, "").map(|a| a.tracks)

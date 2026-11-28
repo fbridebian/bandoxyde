@@ -135,6 +135,11 @@ pub fn parse_playlist_page(html: &str, page_url: &str) -> Result<Playlist> {
 }
 
 impl Playlist {
+    /// Pages des albums à télécharger : l'album d'origine de chaque piste (ou la page de la piste si elle n'en a pas), sans doublon.
+    pub fn album_urls(&self) -> Vec<String> {
+        bandcamp::unique_page_urls(self.tracks.iter().filter_map(|t| t.album_url.clone().or_else(|| t.url.clone())))
+    }
+
     /// Vue « album » pour le lecteur : l'en-tête affiche la playlist (titre, pochette,
     /// nombre de pistes), chaque piste garde sa propre pochette dans `Track::art_url`.
     pub fn into_album(self) -> Album {
@@ -230,6 +235,12 @@ mod tests {
         assert_eq!(t.quality, "mp3-128");
         assert_eq!(t.art_url.as_deref(), Some("https://f4.bcbits.com/img/a3967595550_9.jpg"));
         assert_eq!(t.album_url.as_deref(), Some("https://zzward.bandcamp.com/album/x"));
+    }
+
+    #[test]
+    fn album_urls_of_a_playlist() {
+        let pl = parse_playlist_page(PAGE, "https://bandcamp.com/dan2bit/playlist/red-hat-signers").unwrap();
+        assert_eq!(pl.album_urls(), ["https://zzward.bandcamp.com/album/x"]);
     }
 
     #[test]

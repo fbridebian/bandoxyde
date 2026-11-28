@@ -651,7 +651,7 @@ fn main() -> Result<()> {
                 .position(|a| a == "--max" || a == "--count")
                 .and_then(|i| args.get(i + 1))
                 .and_then(|n| n.parse().ok())
-                .unwrap_or(100);
+                .unwrap_or(library::DEFAULT_PREFETCH_MAX);
             offline_cmd(max)
         }
         Some(url) => play(url.to_string()),

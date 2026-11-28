@@ -63,6 +63,8 @@ pub(crate) enum Event {
         url: String,
         result: Result<Vec<Track>, String>,
     },
+    /// Albums d'une playlist du compte (titre, adresses des pages), lus pour la télécharger : l'interface demande confirmation.
+    PlaylistAlbums(Result<(String, Vec<String>), String>),
     /// Infos complètes de l'album de la piste en cours (lecture de playlist) :
     /// ne met à jour que l'en-tête, pas la file d'attente.
     AlbumInfo {

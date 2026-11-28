@@ -5,6 +5,9 @@
 
 use crate::prelude::*;
 
+/// Délai de frappe avant de lancer la recherche de l'Explorer.
+const SEARCH_DEBOUNCE: Duration = Duration::from_millis(300);
+
 /// Champ d'URL et bouton « Charger ».
 pub(crate) fn wire_header(ui: &Ui, act: &Actions) {
     let Ui { entry, load_btn, .. } = ui.clone();
@@ -88,8 +91,9 @@ pub(crate) fn wire_lists(ui: &Ui, act: &Actions) {
 /// Playlists du compte : actualisation, pagination, clic sur une ligne.
 pub(crate) fn wire_playlists(ui: &Ui, act: &Actions) {
     let Ui { pl_view, .. } = ui.clone();
-    let Actions { load_playlist, load_playlist_tracks, request_playlists, .. } = act.clone();
+    let Actions { load_playlist, load_playlist_tracks, request_playlists, download_playlist, .. } = act.clone();
     *pl_view.load_tracks.borrow_mut() = Some(load_playlist_tracks);
+    *pl_view.download_playlist.borrow_mut() = Some(download_playlist);
     pl_view.refresh_btn.connect_clicked(glib::clone!(@strong request_playlists => move |_| request_playlists(false)));
     pl_view.more_btn.connect_clicked(glib::clone!(@strong request_playlists => move |_| request_playlists(true)));
     // Clic sur une playlist (ou sur une de ses pistes) : charge la playlist dans le lecteur. Sur une erreur de lecture : réessaie.
@@ -208,7 +212,7 @@ pub(crate) fn wire_volume(ui: &Ui) {
 pub(crate) fn wire_progress(ui: &Ui) {
     let Ui { elapsed, progress, seeking, tx, .. } = ui.clone();
     // --- Barre de progression : `change_value` ne se déclenche que sur action de
-    // l'utilisateur. On temporise (200 ms) pour ne chercher qu'une fois quand on glisse.
+    // l'utilisateur. On temporise pour ne chercher qu'une fois quand on glisse.
     let seek_gen = Rc::new(Cell::new(0_u32));
     progress.connect_change_value(glib::clone!(@strong tx, @strong seeking, @strong seek_gen, @strong elapsed => move |scale, _, value| {
         let value = value.clamp(0.0, scale.adjustment().upper());
@@ -386,14 +390,14 @@ fn wire_explorer_search(ui: &Ui, act: &Actions) {
     }
     // --- Onglet Explorer : recherche globale + discover (requêtes en arrière-plan)
     // Artiste : liste de ses sorties (grille #music-grid : /album/ + /track/).
-    // Recherche : debounce 300 ms ; champ vide = retour au discover.
+    // Recherche : debounce `SEARCH_DEBOUNCE` ; champ vide = retour au discover.
     xv.search.connect_search_changed(glib::clone!(
         @strong search_gen, @strong request_search, @strong request_discover, @strong artist_guard
         => move |s| {
             let id = search_gen.get().wrapping_add(1);
             search_gen.set(id);
             let text = s.text().to_string();
-            glib::timeout_add_local_once(Duration::from_millis(300), glib::clone!(
+            glib::timeout_add_local_once(SEARCH_DEBOUNCE, glib::clone!(
                 @strong search_gen, @strong request_search, @strong request_discover, @strong artist_guard
                 => move || {
                     if search_gen.get() != id {
@@ -428,7 +432,7 @@ fn wire_explorer_filters(ui: &Ui, act: &Actions) {
         xv.loc_pop.popdown();
         request_discover(0, false);
     }));
-    // Champ « Lieu » : la frappe propose des villes (recherche de lieux, debounce 350 ms) ; en choisir une filtre côté
+    // Champ « Lieu » : la frappe propose des villes (recherche de lieux, avec debounce) ; en choisir une filtre côté
     // serveur par son identifiant. Entrée sans choix = filtre sur le texte, côté client, comme avant.
     let loc_debounce = Debounce::default();
     xv.loc.connect_changed(glib::clone!(@strong xv, @strong ev_tx, @strong request_discover => move |e| {
@@ -461,7 +465,7 @@ fn wire_explorer_filters(ui: &Ui, act: &Actions) {
         xv.loc_pop.popdown();
         request_discover(0, false);
     }));
-    // Tag : changement de texte (même sans Entrée) = relance avec debounce 500 ms.
+    // Tag : changement de texte (même sans Entrée) = relance avec debounce.
     let tag_debounce = Debounce::default();
     xv.tag.connect_changed(glib::clone!(@strong request_discover => move |_| {
         tag_debounce.call(Duration::from_millis(500), glib::clone!(@strong request_discover => move || request_discover(0, false)));

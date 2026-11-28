@@ -16,6 +16,14 @@ use std::time::Duration;
 /// Taille de page demandée (repli à 20 si Bandcamp la refuse).
 const PAGE_SIZE: u32 = 100;
 const FALLBACK_PAGE_SIZE: u32 = 20;
+/// Âge maximal du cache de la collection avant une resynchronisation complète automatique.
+const COLLECTION_MAX_AGE_SECS: u64 = 7 * 86_400;
+/// Idem pour les souhaits, qui perdent des éléments quand on les achète : on les revérifie plus souvent.
+const WISHLIST_MAX_AGE_SECS: u64 = 86_400;
+/// Pause entre deux éléments du pré-téléchargement hors ligne (tâche d'arrière-plan : on espace pour ne jamais saturer Bandcamp).
+const PREFETCH_PAUSE: Duration = Duration::from_millis(700);
+/// Éléments par liste pré-téléchargés par défaut (appli et `bandoxyde offline`).
+pub const DEFAULT_PREFETCH_MAX: usize = 100;
 
 /// Opération à appliquer à la liste affichée.
 #[derive(Debug, Clone)]
@@ -122,7 +130,7 @@ pub fn prefetch_offline(identity: Option<&str>, fan_id: i64, max: usize) -> Resu
             if reseau {
                 // Bandcamp limite le volume de pages HTML (~100 requêtes avant 429) :
                 // tâche d'arrière-plan, on espace pour ne jamais saturer.
-                std::thread::sleep(Duration::from_millis(700));
+                std::thread::sleep(PREFETCH_PAUSE);
             }
             n += 1;
         }
@@ -194,8 +202,8 @@ pub fn sync(
         emit(Msg::Replace(c.items.clone())); // affichage immédiat
     }
     let max_age: u64 = match kind {
-        ListKind::Collection => 7 * 86_400,
-        ListKind::Wishlist => 86_400,
+        ListKind::Collection => COLLECTION_MAX_AGE_SECS,
+        ListKind::Wishlist => WISHLIST_MAX_AGE_SECS,
     };
     let mut size = PAGE_SIZE;
     let mut token: Option<String> = None;
@@ -391,7 +399,7 @@ mod tests {
             assert!(msgs.iter().any(|x| matches!(x, Msg::Replace(v) if v.len() == 402)));
             assert_eq!(load(ListKind::Collection, 7).unwrap().items.len(), 402);
 
-            // 6. Cache trop vieux (> 7 jours) : resynchronisation complète automatique.
+            // 6. Cache plus vieux que `COLLECTION_MAX_AGE_SECS` : resynchronisation complète automatique.
             m.calls.set(0);
             run(&m, false, 5_000 + 8 * 86_400);
             assert!(m.calls.get() >= 5);

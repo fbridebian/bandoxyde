@@ -13,6 +13,9 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
 
+/// Threads qui rechargent en parallèle les pages d'une playlist locale.
+const LOAD_THREADS: usize = 4;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum EntryKind {
@@ -45,6 +48,15 @@ pub fn page_kind(url: &str) -> Option<EntryKind> {
     } else {
         None
     }
+}
+
+/// Pages d'albums à télécharger pour les `entries` d'une playlist locale : l'album d'une entrée « album », l'album d'origine d'un
+/// morceau (`album_url`, ou la page du morceau quand elle n'en donne pas), sans doublon.
+pub fn album_urls(entries: &[LocalEntry]) -> Vec<String> {
+    bandcamp::unique_page_urls(entries.iter().map(|e| match (e.kind, &e.album_url) {
+        (EntryKind::Track, Some(album)) => album.clone(),
+        _ => e.url.clone(),
+    }))
 }
 
 /// Un élément ajouté : une page Bandcamp + un aperçu (titre/artiste/pochette) pour l'affichage.
@@ -396,8 +408,8 @@ fn load_as_album_in(base: &Path, name: &str, identity: Option<&str>) -> Result<A
     let pl = get_in(base, name)?;
     let entries = pl.entries.clone();
     let id = identity.map(str::to_string);
-    // Pages rechargées en parallèle borné (4 threads ; l'agent HTTP partagé est thread-safe).
-    let n_threads = 4.min(entries.len().max(1));
+    // Pages rechargées en parallèle borné (`LOAD_THREADS` ; l'agent HTTP partagé est thread-safe).
+    let n_threads = LOAD_THREADS.min(entries.len().max(1));
     let chunk = entries.len().div_ceil(n_threads).max(1);
     let mut results: Vec<Result<Album>> = entries.iter().map(|_| Err(anyhow!("entrée non traitée"))).collect();
     std::thread::scope(|s| {
@@ -448,6 +460,15 @@ mod tests {
             album_url: None,
             added_at: 0,
         }
+    }
+
+    #[test]
+    fn album_urls_prefers_the_album_of_a_track() {
+        let album = entry("https://a.bandcamp.com/album/x");
+        let in_album = LocalEntry { album_url: Some("https://a.bandcamp.com/album/x".into()), ..entry("https://a.bandcamp.com/track/t1") };
+        let single = entry("https://b.bandcamp.com/track/s");
+        let got = album_urls(&[album, in_album, single]);
+        assert_eq!(got, ["https://a.bandcamp.com/album/x", "https://b.bandcamp.com/track/s"]);
     }
 
     /// Plusieurs threads ajoutent en même temps : aucune entrée ne doit se perdre (cycle lire/modifier/écrire verrouillé).

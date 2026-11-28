@@ -3,6 +3,7 @@
 //! - un lot en tâche de fond (tous les albums d'un artiste, ou toute la liste affichée de la Collection) :
 //!   `start_batch_download`, un album à la fois avec un bandeau de progression et un bouton « Annuler » ; les albums
 //!   déjà présents sur le disque sont ignorés. Progression par `Event::BatchProgress`, fin par `Event::BatchDone` ;
+//! - les albums d'une playlist, locale ou du compte : `download_playlist_albums` (confirmation, puis le même lot) ;
 //! - le choix du dossier de téléchargement : `choose_download_dir`.
 //!
 //! Un seul téléchargement (seul ou lot) à la fois : `Ui::downloading` sert de verrou, pris par `try_lock` et relâché par
@@ -12,6 +13,12 @@
 use crate::prelude::*;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
+
+/// Pause entre deux albums d'un lot, en plus de la cadence minimale des requêtes (`MIN_REQ_INTERVAL`, `bandcamp/http.rs`) :
+/// Bandcamp limite aussi le volume de requêtes.
+const BATCH_ALBUM_PAUSE: Duration = Duration::from_secs(1);
+/// Échecs de suite (hors page définitivement inaccessible) après lesquels un lot s'arrête.
+const BATCH_MAX_FAILS: u32 = 5;
 
 /// Bilan d'un téléchargement en lot, envoyé à l'interface à la fin (`Event::BatchDone`).
 pub(crate) struct BatchSummary {
@@ -149,7 +156,34 @@ pub(crate) fn download_displayed(ui: &Ui, lv: &ListView) {
         urls.len(),
         bandoxyde::config::download_dir().display()
     );
-    let dialog = adw::MessageDialog::builder().transient_for(&ui.window).heading("Télécharger la liste ?").body(body).build();
+    confirm_batch(ui, "Télécharger la liste ?", &body, urls);
+}
+
+/// Télécharge, après confirmation, les albums d'une playlist (locale ou du compte). `what` la désigne dans le message
+/// (« la playlist « X » ») ; `urls` : pages d'albums sans doublon (`local::album_urls`, `Playlist::album_urls`).
+pub(crate) fn download_playlist_albums(ui: &Ui, what: &str, urls: Vec<String>) {
+    if urls.is_empty() {
+        let _ = ui.ev_tx.try_send(Event::Info("Aucun album à télécharger dans cette playlist.".into()));
+        return;
+    }
+    if ui.downloading.get() {
+        let _ = ui.ev_tx.try_send(Event::Info("Un téléchargement est déjà en cours.".into()));
+        return;
+    }
+    let body = format!(
+        "Les {} album(s) de {what} seront téléchargés en mp3 (les flux de Bandcamp), un par un, en arrière-plan, \
+         dans le dossier de téléchargement ({}). \
+         Les albums déjà présents dans ce dossier sont ignorés. Cela peut être long, et Bandcamp peut imposer des pauses. \
+         Tu peux annuler à tout moment depuis le bandeau en haut de la fenêtre.",
+        urls.len(),
+        bandoxyde::config::download_dir().display()
+    );
+    confirm_batch(ui, "Télécharger les albums de la playlist ?", &body, urls);
+}
+
+/// Boîte de confirmation d'un téléchargement en lot : « Télécharger » lance `start_batch_download` sur `urls`.
+fn confirm_batch(ui: &Ui, heading: &str, body: &str, urls: Vec<String>) {
+    let dialog = adw::MessageDialog::builder().transient_for(&ui.window).heading(heading).body(body).build();
     dialog.add_responses(&[("cancel", "Annuler"), ("download", "Télécharger")]);
     dialog.set_response_appearance("download", adw::ResponseAppearance::Suggested);
     dialog.set_default_response(Some("cancel"));
@@ -164,7 +198,7 @@ pub(crate) fn download_displayed(ui: &Ui, lv: &ListView) {
 }
 
 /// Thread de fond : télécharge les albums l'un après l'autre. S'arrête sur demande (`stop`, vérifié entre deux
-/// albums) ou après 5 échecs de suite ; une page définitivement inaccessible (404, album retiré…) ne compte pas
+/// albums) ou après `BATCH_MAX_FAILS` échecs de suite ; une page définitivement inaccessible (404, album retiré…) ne compte pas
 /// comme une panne.
 fn run_batch(urls: Vec<String>, identity: Option<String>, root: PathBuf, stop: Arc<AtomicBool>, ev_tx: async_channel::Sender<Event>) {
     let total = urls.len();
@@ -204,13 +238,13 @@ fn run_batch(urls: Vec<String>, identity: Option<String>, root: PathBuf, stop: A
                     fails += 1;
                     last_error = Some(msg);
                 }
-                if fails >= 5 {
+                if fails >= BATCH_MAX_FAILS {
                     aborted = last_error.take();
                     break;
                 }
             }
         }
-        thread::sleep(Duration::from_millis(1000)); // discret : Bandcamp limite le volume de requêtes
+        thread::sleep(BATCH_ALBUM_PAUSE); // discret : Bandcamp limite le volume de requêtes
     }
     summary.aborted = aborted; // fin normale : le bilan est envoyé à la destruction de `summary`
 }

@@ -15,7 +15,7 @@ use std::time::Duration;
 pub use crate::sequence::RepeatMode;
 
 /// Nombre maximal de tentatives de pré-téléchargement par piste : évite de marteler
-/// une URL morte (souvent expirée) à chaque tick (~250 ms) de la boucle d'interface.
+/// une URL morte (souvent expirée) à chaque tick de la boucle d'interface.
 const MAX_PREFETCH_TRIES: u32 = 3;
 
 /// La boucle d'interface relance `prefetch_next` tant que la piste n'est pas prête :
@@ -25,7 +25,7 @@ fn retry_prefetch(tries: u32) -> bool {
 }
 
 /// Seuil (en secondes avant la fin) à partir duquel on enchaîne la piste suivante dans le
-/// même sink (gapless) : la boucle d'interface sonde toutes les ~250 ms, la marge est large.
+/// même sink (gapless) : la boucle d'interface sonde souvent, la marge est large.
 const GAPLESS_AHEAD_SECS: f64 = 3.0;
 
 /// Résultat du sondage périodique de la boucle d'interface (`Player::poll`).
@@ -537,7 +537,7 @@ impl Player {
         self.volume
     }
 
-    /// Sondage périodique (~250 ms) de la boucle d'interface :
+    /// Sondage périodique de la boucle d'interface :
     /// détecte le démarrage de la piste enchaînée en gapless et les fins de piste.
     pub fn poll(&mut self) -> Poll {
         if self.sink.is_none() {
