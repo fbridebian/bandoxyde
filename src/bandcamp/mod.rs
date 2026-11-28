@@ -7,19 +7,20 @@
 //! `http.rs` ou `parse.rs` doit être ajouté à la liste `pub use` correspondante, sinon il reste invisible hors du module) :
 //! - `http.rs` : agents `ureq`, cadence des requêtes et nouvelles tentatives 429/503 (`call_with_retry`, `set_rate_limit_hook`),
 //!   garde-fous sur l'hôte du cookie (`is_bandcamp_host`, `is_cookie_target`), `fetch_page`, `get_json`, `post_json`, `download` ;
-//! - `parse.rs` : extraction du balisage (`extract_attr`, `extract_attr_after`), types `Track` / `Album` / `AlbumInfo` / `Release`,
+//! - `html.rs` : mini-outils HTML (`extract_attr`, `extract_attr_after`, `inner_html`, `text_content`, décodage des entités) ;
+//! - `parse.rs` : analyse des pages d'album, types `Track` / `Album` / `AlbumInfo` / `Release`,
 //!   `parse_album`, `parse_album_info`, `parse_release`, `page_album_url`, `describe_keys` ;
 //! - ici : `fetch_tracks`, `fetch_tracks_auth`, `fetch_album_auth`, `fetch_album_info_auth`, `inspect` (réseau + analyse).
 
+mod html;
 mod http;
 mod parse;
 
+pub use html::{extract_attr, extract_attr_after};
+pub(crate) use html::{inner_html, text_content};
 pub use http::{agent, download, fetch_page, get_json, is_bandcamp_host, origin_of, post_json, set_rate_limit_hook};
 pub(crate) use http::{agent_noredir, call_with_retry, is_cookie_target, join_location, USER_AGENT};
-pub use parse::{
-    describe_keys, extract_attr, extract_attr_after, page_album_url, parse_album, parse_album_info, parse_release, Album, AlbumInfo,
-    Release, Track,
-};
+pub use parse::{describe_keys, page_album_url, parse_album, parse_album_info, parse_release, Album, AlbumInfo, Release, Track};
 
 use anyhow::Result;
 

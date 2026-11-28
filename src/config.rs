@@ -4,7 +4,6 @@
 
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
-use std::fs;
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -39,8 +38,7 @@ pub fn load() -> Config {
 
 /// Lit la configuration dans `base` ; fichier absent ou illisible : valeurs par défaut.
 pub(crate) fn load_in(base: &Path) -> Config {
-    let Ok(raw) = fs::read(path_in(base)) else { return Config::default() };
-    serde_json::from_slice(&raw).unwrap_or_default()
+    crate::fsutil::load_json(&path_in(base)).unwrap_or_default()
 }
 
 /// Enregistre la configuration dans le dossier de configuration de l'utilisateur.
@@ -51,8 +49,7 @@ pub fn save(c: &Config) -> Result<()> {
 
 /// Comme `save`, dans le dossier `base` indiqué.
 pub(crate) fn save_in(base: &Path, c: &Config) -> Result<()> {
-    crate::fsutil::save_private(&path_in(base), &serde_json::to_vec(c)?)?; // dossier 0700, fichier 0600, atomique
-    Ok(())
+    crate::fsutil::save_json(&path_in(base), c) // dossier 0700, fichier 0600, atomique
 }
 
 /// Répertoire de téléchargement effectif : celui enregistré, sinon le défaut de l'appli.
@@ -82,6 +79,7 @@ pub fn set_sort_az(wishlist: bool, az: bool) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
 
     #[test]
     fn config_roundtrip() {

@@ -36,6 +36,8 @@ impl DoneGuard<()> {
     }
 }
 
+// `state` n'est `None` que pendant `drop` : personne ne peut déréférencer la garde à ce moment-là, l'invariant ne peut pas être violé.
+#[allow(clippy::expect_used)]
 impl<S> Deref for DoneGuard<S> {
     type Target = S;
     fn deref(&self) -> &S {
@@ -43,6 +45,7 @@ impl<S> Deref for DoneGuard<S> {
     }
 }
 
+#[allow(clippy::expect_used)] // même invariant que `Deref`
 impl<S> DerefMut for DoneGuard<S> {
     fn deref_mut(&mut self) -> &mut S {
         self.state.as_mut().expect("état présent hors `drop`")

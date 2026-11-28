@@ -479,6 +479,105 @@ fn rename_playlist_dialog(window: &adw::ApplicationWindow, ev_tx: &async_channel
     d.present();
 }
 
+/// Bouton ↑ / ↓ d'une ligne de playlist ; `moved` (« montée », « descendue ») complète le message de succès.
+fn move_playlist_button(name: &str, ev_tx: &async_channel::Sender<Event>, dir: local::MoveDir, moved: &'static str) -> gtk::Button {
+    let (icon, tooltip) = match dir {
+        local::MoveDir::Up => ("go-up-symbolic", "Monter cette playlist"),
+        local::MoveDir::Down => ("go-down-symbolic", "Descendre cette playlist"),
+    };
+    let name = name.to_string();
+    let ev_tx = ev_tx.clone();
+    flat_button(icon, tooltip, move || {
+        run_local(
+            &ev_tx,
+            glib::clone!(@strong name => move || local::move_playlist(&name, dir)),
+            glib::clone!(@strong name => move |pos| {
+                if pos.is_some() {
+                    format!("« {name} » {moved}")
+                } else {
+                    format!("Playlist « {name} » introuvable : liste actualisée")
+                }
+            }),
+        );
+    })
+}
+
+/// Boutons d'une ligne de playlist : lire, supprimer, renommer, monter, descendre.
+fn add_playlist_actions(
+    row: &adw::ExpanderRow,
+    name: &str,
+    ev_tx: &async_channel::Sender<Event>,
+    play_local: &Rc<dyn Fn(String)>,
+    window: &adw::ApplicationWindow,
+) {
+    let name = name.to_string();
+    let (play_local, ev_tx, window) = (play_local.clone(), ev_tx.clone(), window.clone());
+    row.add_suffix(&flat_button(
+        "media-playback-start-symbolic",
+        "Lire cette playlist",
+        glib::clone!(
+            @strong play_local, @strong name
+            => move || {
+                play_local(name.clone())
+            }
+        ),
+    ));
+    row.add_suffix(&flat_button(
+        "user-trash-symbolic",
+        "Supprimer cette playlist",
+        glib::clone!(@strong ev_tx, @strong name => move || {
+            run_local(
+                &ev_tx,
+                glib::clone!(@strong name => move || local::remove_playlist(&name)),
+                glib::clone!(@strong name => move |removed| {
+                    if removed {
+                        format!("Playlist « {name} » supprimée")
+                    } else {
+                        format!("Playlist « {name} » introuvable : liste actualisée")
+                    }
+                }),
+            );
+        }),
+    ));
+    row.add_suffix(&flat_button(
+        "document-edit-symbolic",
+        "Renommer cette playlist",
+        glib::clone!(
+            @strong ev_tx, @strong window, @strong name
+            => move || {
+                rename_playlist_dialog(&window, &ev_tx, &name)
+            }
+        ),
+    ));
+    row.add_suffix(&move_playlist_button(&name, &ev_tx, local::MoveDir::Up, "montée"));
+    row.add_suffix(&move_playlist_button(&name, &ev_tx, local::MoveDir::Down, "descendue"));
+}
+
+/// Ligne dépliable d'une playlist : titre, boutons d'action, et entrées construites au premier dépliage seulement.
+fn playlist_row(
+    pl: &local::LocalPlaylist,
+    ev_tx: &async_channel::Sender<Event>,
+    covers: &Rc<CoverCache>,
+    play_local: &Rc<dyn Fn(String)>,
+    window: &adw::ApplicationWindow,
+) -> adw::ExpanderRow {
+    let row =
+        adw::ExpanderRow::builder().title(glib::markup_escape_text(&pl.name)).subtitle(format!("{} entrée(s)", pl.entries.len())).build();
+    add_playlist_actions(&row, &pl.name, ev_tx, play_local, window);
+    let built = Cell::new(false);
+    let entries = pl.entries.clone();
+    let name = pl.name.clone();
+    let (ev_tx, covers) = (ev_tx.clone(), covers.clone());
+    row.connect_expanded_notify(move |r| {
+        if r.is_expanded() && !built.replace(true) {
+            for e in &entries {
+                r.add_row(&playlist_entry_row(&name, e, &ev_tx, &covers));
+            }
+        }
+    });
+    row
+}
+
 /// Remplit « Playlists locales » : une ligne dépliable par playlist (▶ lire, renommer, monter, descendre, corbeille).
 /// Les entrées d'une playlist ne sont construites (widgets et pochettes) qu'à son premier dépliage, et les playlists
 /// que l'utilisateur avait ouvertes le restent après la reconstruction.
@@ -498,95 +597,10 @@ pub(crate) fn fill_local_playlists(
     lv.status.set_label(&format!("{} playlist(s) · {} entrée(s) — ~/.config/bandoxyde/local_playlists.json", db.playlists.len(), total));
     let mut built_rows = Vec::with_capacity(db.playlists.len());
     for pl in &db.playlists {
-        let row = adw::ExpanderRow::builder()
-            .title(glib::markup_escape_text(&pl.name))
-            .subtitle(format!("{} entrée(s)", pl.entries.len()))
-            .build();
-        let name = pl.name.clone();
-        row.add_suffix(&flat_button(
-            "media-playback-start-symbolic",
-            "Lire cette playlist",
-            glib::clone!(
-                @strong play_local, @strong name
-                => move || {
-                    play_local(name.clone())
-                }
-            ),
-        ));
-        row.add_suffix(&flat_button(
-            "user-trash-symbolic",
-            "Supprimer cette playlist",
-            glib::clone!(@strong ev_tx, @strong name => move || {
-                run_local(
-                    &ev_tx,
-                    glib::clone!(@strong name => move || local::remove_playlist(&name)),
-                    glib::clone!(@strong name => move |removed| {
-                        if removed {
-                            format!("Playlist « {name} » supprimée")
-                        } else {
-                            format!("Playlist « {name} » introuvable : liste actualisée")
-                        }
-                    }),
-                );
-            }),
-        ));
-        row.add_suffix(&flat_button(
-            "document-edit-symbolic",
-            "Renommer cette playlist",
-            glib::clone!(
-                @strong ev_tx, @strong window, @strong name
-                => move || {
-                    rename_playlist_dialog(&window, &ev_tx, &name)
-                }
-            ),
-        ));
-        row.add_suffix(&flat_button(
-            "go-up-symbolic",
-            "Monter cette playlist",
-            glib::clone!(@strong ev_tx, @strong name => move || {
-                run_local(
-                    &ev_tx,
-                    glib::clone!(@strong name => move || local::move_playlist(&name, local::MoveDir::Up)),
-                    glib::clone!(@strong name => move |pos| {
-                        if pos.is_some() {
-                            format!("« {name} » montée")
-                        } else {
-                            format!("Playlist « {name} » introuvable : liste actualisée")
-                        }
-                    }),
-                );
-            }),
-        ));
-        row.add_suffix(&flat_button(
-            "go-down-symbolic",
-            "Descendre cette playlist",
-            glib::clone!(@strong ev_tx, @strong name => move || {
-                run_local(
-                    &ev_tx,
-                    glib::clone!(@strong name => move || local::move_playlist(&name, local::MoveDir::Down)),
-                    glib::clone!(@strong name => move |pos| {
-                        if pos.is_some() {
-                            format!("« {name} » descendue")
-                        } else {
-                            format!("Playlist « {name} » introuvable : liste actualisée")
-                        }
-                    }),
-                );
-            }),
-        ));
-        // Entrées : construites au premier dépliage seulement.
-        let built = Cell::new(false);
-        let entries = pl.entries.clone();
-        row.connect_expanded_notify(glib::clone!(@strong name, @strong ev_tx, @strong covers => move |r| {
-            if r.is_expanded() && !built.replace(true) {
-                for e in &entries {
-                    r.add_row(&playlist_entry_row(&name, e, &ev_tx, &covers));
-                }
-            }
-        }));
+        let row = playlist_row(pl, ev_tx, covers, play_local, window);
         lv.list_box.append(&row);
-        row.set_expanded(open.contains(&name)); // déclenche la construction des entrées si elle était ouverte
-        built_rows.push((name, row));
+        row.set_expanded(open.contains(&pl.name)); // déclenche la construction des entrées si elle était ouverte
+        built_rows.push((pl.name.clone(), row));
     }
     *lv.pl_rows.borrow_mut() = built_rows;
 }

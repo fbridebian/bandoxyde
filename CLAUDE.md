@@ -14,8 +14,12 @@ mets-la à jour si tu ajoutes, renommes ou supprimes un module.
 
 - Prérequis : Rust ≥ 1.88, en-têtes ALSA, GTK ≥ 4.12, libadwaita ≥ 1.4, libdbus, `pkg-config`. Sans l'interface :
   `--no-default-features` (le binaire GTK exige la feature `gui`, voir `Cargo.toml`).
-- Seules exceptions aux avertissements : `#![allow(clippy::result_large_err)]` dans `lib.rs` (`ureq::Error` pèse ~270 octets et ce type vient de la
-  dépendance) et `#[allow(clippy::too_many_arguments)]` sur la boucle de lecture de `collection/workers.rs`. N'en ajoute pas d'autre : corrige le code.
+- Les lints sont dans `Cargo.toml` (`[lints]`) et `clippy.toml` : `cargo clippy --all-targets` suffit, sans drapeau. `unsafe_code`, `clippy::unwrap_used`
+  et `clippy::expect_used` sont refusés (permis dans les tests) : propage l'erreur avec `?` / `context`, ou reformule pour que le cas ne se présente pas.
+- Seules exceptions : `#![allow(clippy::result_large_err)]` dans `lib.rs` (`ureq::Error` pèse ~270 octets et ce type vient de la dépendance),
+  `#[allow(clippy::too_many_arguments)]` sur la boucle de lecture de `collection/workers.rs`, `#[allow(unsafe_code)]` sur l'appel à `flock` de `fsutil.rs`
+  (seul `unsafe` du projet) et `#[allow(clippy::expect_used)]` sur les `Deref` de `DoneGuard` (`guard.rs`, état présent sauf pendant `drop`).
+  N'en ajoute pas d'autre : corrige le code.
 - Ne modifie pas `Cargo.lock` à la main.
 - Si l'environnement ne peut pas compiler (bibliothèques GTK absentes, pas de Rust), dis-le : ne présente pas un code non compilé
   comme vérifié. `cargo fmt --check` fonctionne sans compiler.

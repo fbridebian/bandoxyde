@@ -1,0 +1,3 @@
+# `unwrap` / `expect` restent permis dans les tests : un échec y est le comportement voulu.
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true

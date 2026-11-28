@@ -56,22 +56,40 @@ fn track_key(t: &Track) -> String {
     }
 }
 
+/// Octets d'une piste, partagés entre le lecteur, le tampon de pré-téléchargement et le décodeur sans jamais être recopiés :
+/// le `Vec<u8>` lu ou téléchargé est simplement placé dans un `Arc` (alors que `Arc<[u8]>::from(Vec<u8>)` recopie tout le tampon).
+#[derive(Clone)]
+struct AudioBytes(Arc<Vec<u8>>);
+
+impl From<Vec<u8>> for AudioBytes {
+    fn from(v: Vec<u8>) -> Self {
+        Self(Arc::new(v))
+    }
+}
+
+impl AsRef<[u8]> for AudioBytes {
+    /// Permet `Cursor::new(bytes)`, donc `Decoder::new` sans copie.
+    fn as_ref(&self) -> &[u8] {
+        &self.0
+    }
+}
+
 /// Pré-téléchargement de la piste suivante. Tout est repéré par la CLÉ de la piste, jamais par son
 /// index : des octets téléchargés pour l'ancienne file ne peuvent donc pas être joués à la place d'une
 /// piste de la nouvelle (ni fausser ses compteurs d'échecs).
 #[derive(Default)]
 struct Prefetch {
-    slot: Mutex<Option<(String, Arc<[u8]>)>>,
+    slot: Mutex<Option<(String, AudioBytes)>>,
     fails: Mutex<HashMap<String, u32>>,
     inflight: Mutex<HashSet<String>>,
 }
 
 impl Prefetch {
-    fn put(&self, key: String, bytes: Arc<[u8]>) {
+    fn put(&self, key: String, bytes: AudioBytes) {
         *lock_or_recover(&self.slot) = Some((key, bytes));
     }
     /// Prend les octets si, et seulement si, ils sont ceux de `key` (sinon le tampon reste intact).
-    fn take_for(&self, key: &str) -> Option<Arc<[u8]>> {
+    fn take_for(&self, key: &str) -> Option<AudioBytes> {
         let mut g = lock_or_recover(&self.slot);
         if g.as_ref().is_some_and(|(k, _)| k == key) {
             g.take().map(|(_, b)| b)
@@ -79,7 +97,7 @@ impl Prefetch {
             None
         }
     }
-    fn peek_for(&self, key: &str) -> Option<Arc<[u8]>> {
+    fn peek_for(&self, key: &str) -> Option<AudioBytes> {
         let g = lock_or_recover(&self.slot);
         g.as_ref().filter(|(k, _)| k == key).map(|(_, b)| b.clone())
     }
@@ -123,7 +141,7 @@ fn pick_fresh<'a>(list: &'a [Track], wanted: &Track) -> Option<&'a Track> {
 /// Les adresses de flux sont signées et finissent par expirer. Si le téléchargement échoue, on relit
 /// la page d'origine (une seule fois) pour obtenir une adresse fraîche. Renvoie aussi cette nouvelle
 /// adresse quand elle a dû être renouvelée, pour que l'appelant la garde.
-fn track_bytes(t: &Track, identity: Option<&str>) -> Result<(Arc<[u8]>, Option<String>)> {
+fn track_bytes(t: &Track, identity: Option<&str>) -> Result<(AudioBytes, Option<String>)> {
     if let Some(p) = &t.local_file {
         let bytes = std::fs::read(p).with_context(|| format!("lecture de {} impossible", p.display()))?;
         return Ok((bytes.into(), None));
@@ -169,7 +187,7 @@ pub struct Player {
     current: usize,
     volume: f32,
     /// Données de la piste en cours, gardées pour pouvoir se déplacer sans retélécharger.
-    bytes: Option<Arc<[u8]>>,
+    bytes: Option<AudioBytes>,
     /// Piste suivante pré-téléchargée : évite le blanc entre deux pistes (voir `Prefetch`).
     prefetch: Arc<Prefetch>,
     /// Titres des pistes sautées par `next_skipping_errors` (flux illisible), vidés par `drain_skipped`.
@@ -182,7 +200,7 @@ pub struct Player {
     identity: Option<String>,
     /// Piste suivante déjà ajoutée au sink en cours (gapless) : (index, octets).
     /// Elle devient la piste en cours quand `sink.len()` retombe à 1.
-    appended: Option<(usize, Arc<[u8]>)>,
+    appended: Option<(usize, AudioBytes)>,
     /// Enchaînement gapless activé (désactivable avec BANDOXYDE_NOGAPLESS).
     gapless: bool,
 }
@@ -292,7 +310,7 @@ impl Player {
         // Octets déjà pré-téléchargés pour CETTE piste : démarrage immédiat.
         // Le téléchargement a lieu AVANT d'arrêter l'ancien morceau : si l'URL a expiré,
         // la lecture en cours continue au lieu de s'interrompre en silence.
-        let bytes: Arc<[u8]> = match self.prefetch.take_for(&track_key(&track)) {
+        let bytes: AudioBytes = match self.prefetch.take_for(&track_key(&track)) {
             Some(b) => b,
             None => {
                 let (b, fresh) = track_bytes(&track, self.identity.as_deref())?;
@@ -527,9 +545,8 @@ impl Player {
         }
         let len = self.sink.as_ref().map_or(0, |s| s.len());
         if self.appended.is_some() {
-            if len == 1 {
-                // La source en file est devenue la source en cours (len est passé de 2 à 1).
-                let (i, bytes) = self.appended.take().unwrap();
+            // La source en file est devenue la source en cours (len est passé de 2 à 1).
+            if let Some((i, bytes)) = self.appended.take_if(|_| len == 1) {
                 self.current = i;
                 self.bytes = Some(bytes);
                 self.base = Duration::ZERO;
@@ -607,8 +624,17 @@ mod tests {
         }
     }
 
-    fn bytes(tag: u8) -> Arc<[u8]> {
+    fn bytes(tag: u8) -> AudioBytes {
         vec![tag; 4].into()
+    }
+
+    #[test]
+    fn octets_partages_sans_copie() {
+        let v = vec![7_u8; 1024];
+        let ptr = v.as_ptr();
+        let b = AudioBytes::from(v);
+        assert_eq!(b.as_ref().as_ptr(), ptr, "la conversion ne doit pas recopier le tampon");
+        assert_eq!(b.clone().as_ref().as_ptr(), ptr, "le clone partage le même tampon");
     }
 
     #[test]
@@ -642,8 +668,8 @@ mod tests {
         // Le tampon est resté intact pour la bonne piste.
         let mine = track_key(&track(2, "A2", "https://a/2"));
         assert!(p.has(&mine));
-        assert_eq!(&p.peek_for(&mine).unwrap()[..], &[1, 1, 1, 1]);
-        assert_eq!(&p.take_for(&mine).unwrap()[..], &[1, 1, 1, 1]);
+        assert_eq!(p.peek_for(&mine).unwrap().as_ref(), &[1, 1, 1, 1]);
+        assert_eq!(p.take_for(&mine).unwrap().as_ref(), &[1, 1, 1, 1]);
         assert!(p.take_for(&mine).is_none(), "les octets ne se prennent qu'une fois");
     }
 

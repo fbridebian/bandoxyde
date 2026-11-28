@@ -1,6 +1,7 @@
 //! Analyse d'une page Bandcamp (album ou morceau) : extraction de `data-tralbum`, du JSON-LD et des balises `<meta>`,
 //! types `Track` / `Album` / `AlbumInfo`. Aucun accès réseau ici (voir `http.rs`).
 
+use super::html::extract_attr;
 use super::http::join_location;
 use anyhow::{anyhow, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -63,45 +64,6 @@ struct TrackInfo {
     duration: Option<f64>,
     title_link: Option<String>,
     file: Option<HashMap<String, String>>,
-}
-
-/// Extrait la valeur d'un attribut HTML (entre guillemets doubles) et décode
-/// les entités courantes. Suffisant pour `data-tralbum`, dont le JSON est échappé.
-pub fn extract_attr(html: &str, name: &str) -> Option<String> {
-    let needle = format!("{name}=\"");
-    let start = html.find(&needle)? + needle.len();
-    let len = html[start..].find('"')?;
-    Some(decode_entities(&html[start..start + len]))
-}
-
-/// Décode `&quot;`, `&#39;`, `&lt;`, `&gt;` et `&amp;` en une seule passe (une entité décodée n'est jamais
-/// redécodée : `&amp;quot;` donne `&quot;`). `data-tralbum` pèse souvent plusieurs centaines de Ko.
-fn decode_entities(raw: &str) -> String {
-    const ENTITIES: [(&str, char); 5] = [("&quot;", '"'), ("&#39;", '\''), ("&lt;", '<'), ("&gt;", '>'), ("&amp;", '&')];
-    let mut out = String::with_capacity(raw.len());
-    let mut rest = raw;
-    while let Some(i) = rest.find('&') {
-        out.push_str(&rest[..i]);
-        rest = &rest[i..];
-        match ENTITIES.iter().find(|(e, _)| rest.starts_with(e)) {
-            Some((e, c)) => {
-                out.push(*c);
-                rest = &rest[e.len()..];
-            }
-            None => {
-                out.push('&');
-                rest = &rest[1..];
-            }
-        }
-    }
-    out.push_str(rest);
-    out
-}
-
-/// Comme `extract_attr`, mais en cherchant après `anchor` (ex. `id="PlaylistPage"`).
-pub fn extract_attr_after(html: &str, anchor: &str, name: &str) -> Option<String> {
-    let pos = html.find(anchor)?;
-    extract_attr(&html[pos..], name)
 }
 
 /// URL de l'album indiquée à la racine de `data-tralbum` (présente sur les pages
@@ -407,15 +369,6 @@ mod tests {
 
     fn parse_tracks(html: &str) -> Result<Vec<Track>> {
         parse_album(html, "").map(|a| a.tracks)
-    }
-
-    #[test]
-    fn entites_decodees_en_une_passe() {
-        assert_eq!(decode_entities("sans entite"), "sans entite");
-        assert_eq!(decode_entities("&quot;a&quot; &lt;b&gt; &#39;c&#39; &amp; d"), "\"a\" <b> 'c' & d");
-        assert_eq!(decode_entities("&amp;quot;"), "&quot;"); // pas de double décodage
-        assert_eq!(decode_entities("a & b &inconnu; &"), "a & b &inconnu; &");
-        assert_eq!(decode_entities("é&amp;ü"), "é&ü");
     }
 
     #[test]

@@ -3,6 +3,7 @@ name = "bandoxyde"
 version = "0.1.0"
 edition = "2021"
 description = "Bandoxyde : lecteur Bandcamp léger et natif (GTK4/libadwaita, MPRIS, mode hors ligne)"
+license = "0BSD"
 # Version minimale effective avec le Cargo.lock fourni (format 4) : la dépendance la plus exigeante déclare 1.88.
 rust-version = "1.88"
 
@@ -32,6 +33,15 @@ unicode-normalization = "0.1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 ureq = "2"
+
+# Règles vérifiées par un simple `cargo clippy --all-targets` (aucun drapeau à passer).
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+unwrap_used = "deny"
+expect_used = "deny"
 
 [profile.release]
 lto = true

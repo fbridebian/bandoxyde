@@ -1,7 +1,9 @@
 //! Utilitaires partagés par les modules de persistance : dossiers XDG de l'appli, écriture atomique
-//! privée (0600), plafonnement d'un dossier de cache et horloge en secondes Unix.
+//! privée (0600), lecture / écriture JSON, plafonnement d'un dossier de cache et horloge en secondes Unix.
 
 use crate::lock::lock_or_recover;
+use anyhow::Result;
+use serde::{de::DeserializeOwned, Serialize};
 use std::fs;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
@@ -17,6 +19,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 /// du processus reste en place (comme avant).
 static STORE_LOCK: Mutex<()> = Mutex::new(());
 
+// Seul recours à `unsafe` du projet (`unsafe_code = "deny"` dans `Cargo.toml`) : `flock(2)` n'a pas d'équivalent stable dans la bibliothèque
+// standard (`File::lock` date de Rust 1.89, le projet vise 1.88).
+#[allow(unsafe_code)]
 extern "C" {
     fn flock(fd: std::os::raw::c_int, operation: std::os::raw::c_int) -> std::os::raw::c_int;
 }
@@ -30,19 +35,28 @@ pub(crate) struct StoreGuard {
     _file: Option<fs::File>,
 }
 
+/// Prend le verrou exclusif `flock` sur `file` (bloquant) ; `Err` avec l'erreur du système si le verrou n'est pas disponible.
+#[allow(unsafe_code)]
+fn flock_exclusive(file: &fs::File) -> std::io::Result<()> {
+    use std::os::fd::AsRawFd;
+    // SAFETY : `file` est un descripteur valide pendant tout l'appel.
+    if unsafe { flock(file.as_raw_fd(), LOCK_EX) } == 0 {
+        Ok(())
+    } else {
+        Err(std::io::Error::last_os_error())
+    }
+}
+
 /// Ouvre (en le créant au besoin) le fichier de verrou et attend d'obtenir le verrou exclusif.
 fn lock_file() -> Option<fs::File> {
-    use std::os::fd::AsRawFd;
     let path = config_base()?.join("bandoxyde").join("store.lock");
     fs::DirBuilder::new().recursive(true).mode(0o700).create(path.parent()?).ok()?;
     let file = fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).mode(0o600).open(&path).ok()?;
     loop {
-        // SAFETY : `file` est un descripteur valide pendant tout l'appel.
-        if unsafe { flock(file.as_raw_fd(), LOCK_EX) } == 0 {
-            return Some(file);
-        }
-        if std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted {
-            return None; // verrou indisponible (système de fichiers sans flock…) : on se contente de celui du processus
+        match flock_exclusive(&file) {
+            Ok(()) => return Some(file),
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(_) => return None, // verrou indisponible (système de fichiers sans flock…) : on se contente de celui du processus
         }
     }
 }
@@ -156,10 +170,36 @@ pub(crate) fn save_private(p: &Path, bytes: &[u8]) -> std::io::Result<()> {
     write_atomic_private(p, bytes)
 }
 
+/// Lit et décode un fichier JSON ; `None` s'il est absent, illisible ou d'un ancien format (l'appelant repart alors de zéro).
+pub(crate) fn load_json<T: DeserializeOwned>(p: &Path) -> Option<T> {
+    serde_json::from_slice(&fs::read(p).ok()?).ok()
+}
+
+/// Écrit `value` en JSON compact par `save_private` (dossier parent créé en 0700, fichier en 0600, écriture atomique).
+pub(crate) fn save_json<T: Serialize + ?Sized>(p: &Path, value: &T) -> Result<()> {
+    save_private(p, &serde_json::to_vec(value)?)?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    #[test]
+    fn json_aller_retour() {
+        use std::collections::HashMap;
+        let d = std::env::temp_dir().join(format!("bandoxyde-test-json-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        let p = d.join("sous").join("x.json");
+        assert_eq!(load_json::<HashMap<String, u32>>(&p), None); // absent
+        let m = HashMap::from([("a".to_string(), 1_u32)]);
+        save_json(&p, &m).unwrap(); // crée le dossier manquant
+        assert_eq!(load_json::<HashMap<String, u32>>(&p), Some(m));
+        fs::write(&p, b"pas du json").unwrap();
+        assert_eq!(load_json::<HashMap<String, u32>>(&p), None); // illisible
+        let _ = fs::remove_dir_all(&d);
+    }
 
     #[test]
     fn hash_stable() {

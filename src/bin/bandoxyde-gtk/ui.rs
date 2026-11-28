@@ -272,92 +272,73 @@ fn build_player_bar(view_stack: &adw::ViewStack) -> PlayerBar {
     }
 }
 
+/// Les six onglets (page « Lecteur » comprise), la pile qui les contient et son sélecteur.
+struct Pages {
+    col_view: Rc<ListView>,
+    wish_view: Rc<ListView>,
+    pl_view: Rc<PlaylistView>,
+    local_view: Rc<LocalView>,
+    xv: Rc<ExplorerView>,
+    view_stack: adw::ViewStack,
+    switcher_box: gtk::Box,
+}
+
+/// Onglets : Lecteur | Collection | Souhaits | Playlists | Local | Explorer (leurs pages, la pile et le sélecteur centré).
+fn build_pages(player_page: &gtk::ScrolledWindow, ev_tx: &async_channel::Sender<Event>, covers: &Rc<CoverCache>) -> Pages {
+    let locs = LocFilter::load(); // lieux d'artistes (cache disque), partagés par Collection et Souhaits
+    let col_view = build_list_page(ListKind::Collection, covers.clone(), locs.clone(), login_requester(ev_tx));
+    let wish_view = build_list_page(ListKind::Wishlist, covers.clone(), locs.clone(), login_requester(ev_tx));
+    let pl_view = build_playlist_page(covers.clone(), login_requester(ev_tx));
+    let local_view = Rc::new(build_local_page());
+    let xv = build_explorer_page(covers.clone());
+    let view_stack = adw::ViewStack::new();
+    view_stack.add_titled_with_icon(player_page, Some("player"), "Lecteur", "media-playback-start-symbolic");
+    view_stack.add_titled_with_icon(&col_view.root, Some("collection"), "Collection", collection_tab_icon());
+    view_stack.add_titled_with_icon(&wish_view.root, Some("wishlist"), "Souhaits", wish_icon(true));
+    view_stack.add_titled_with_icon(&pl_view.root, Some("playlists"), "Playlists", playlists_tab_icon());
+    view_stack.add_titled_with_icon(&local_view.page, Some("local"), "Local", "view-list-symbolic");
+    view_stack.add_titled_with_icon(&xv.page, Some("explorer"), "Explorer", "system-search-symbolic");
+    let switcher = adw::ViewSwitcher::builder().stack(&view_stack).policy(adw::ViewSwitcherPolicy::Wide).build();
+    let switcher_box = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    switcher_box.set_halign(gtk::Align::Center);
+    switcher_box.set_margin_bottom(6);
+    switcher_box.append(&switcher);
+    Pages { col_view, wish_view, pl_view, local_view, xv, view_stack, switcher_box }
+}
+
+/// Fenêtre : en-tête, sélecteur d'onglets, bandeau de téléchargement en lot (renvoyé, car piloté plus tard), contenu et barre de lecture.
+fn build_window(
+    app: &adw::Application,
+    header: &adw::HeaderBar,
+    switcher_box: &gtk::Box,
+    content: &adw::ToastOverlay,
+    player_bar: &gtk::Box,
+) -> (adw::ApplicationWindow, adw::Banner) {
+    let toolbar = adw::ToolbarView::new();
+    toolbar.add_top_bar(header);
+    toolbar.add_top_bar(switcher_box);
+    let batch_banner = adw::Banner::builder().revealed(false).use_markup(false).button_label("Annuler").build();
+    toolbar.add_top_bar(&batch_banner);
+    toolbar.set_content(Some(content));
+    toolbar.add_bottom_bar(player_bar);
+    toolbar.set_bottom_bar_style(adw::ToolbarStyle::Raised);
+    let window =
+        adw::ApplicationWindow::builder().application(app).title(APP_NAME).default_width(620).default_height(700).content(&toolbar).build();
+    (window, batch_banner)
+}
+
 impl Ui {
-    /// Construit la fenêtre et tous ses widgets (aucun câblage : voir `wiring`).
+    /// Construit la fenêtre et tous ses widgets (aucun câblage : voir `wiring`). Les widgets viennent des `build_*` ci-dessus ;
+    /// les états partagés sont initialisés en place dans le littéral : n'ajoute pas de logique ici, ajoute une fonction.
     pub(crate) fn build(app: &adw::Application, cmd_tx: &Sender<Cmd>, ev_tx: &async_channel::Sender<Event>, covers: Rc<CoverCache>) -> Ui {
         let (cmd_tx, ev_tx) = (cmd_tx.clone(), ev_tx.clone());
         let HeaderParts { bar: header, entry, load_btn, account_btn, account_item, account_item_label, dir_item } = build_header();
         let QueuePage { page: player_page, list, album_header, queue_search } = build_queue_page();
+        let Pages { col_view, wish_view, pl_view, local_view, xv, view_stack, switcher_box } = build_pages(&player_page, &ev_tx, &covers);
         let toasts = adw::ToastOverlay::new();
-
-        // --- Onglets : Lecteur | Collection | Souhaits | Playlists | Local | Explorer
-        let state = Rc::new(State::default());
-        let locs = LocFilter::load(); // lieux d'artistes (cache disque), partagés par Collection et Souhaits
-        let col_view = build_list_page(ListKind::Collection, covers.clone(), locs.clone(), login_requester(&ev_tx));
-        let wish_view = build_list_page(ListKind::Wishlist, covers.clone(), locs.clone(), login_requester(&ev_tx));
-        let pl_view = build_playlist_page(covers.clone(), login_requester(&ev_tx));
-        let local_view = Rc::new(build_local_page());
-        let xv = build_explorer_page(covers.clone());
-        let view_stack = adw::ViewStack::new();
-        view_stack.add_titled_with_icon(&player_page, Some("player"), "Lecteur", "media-playback-start-symbolic");
-        view_stack.add_titled_with_icon(&col_view.root, Some("collection"), "Collection", collection_tab_icon());
-        view_stack.add_titled_with_icon(&wish_view.root, Some("wishlist"), "Souhaits", wish_icon(true));
-        view_stack.add_titled_with_icon(&pl_view.root, Some("playlists"), "Playlists", playlists_tab_icon());
-        view_stack.add_titled_with_icon(&local_view.page, Some("local"), "Local", "view-list-symbolic");
-        view_stack.add_titled_with_icon(&xv.page, Some("explorer"), "Explorer", "system-search-symbolic");
-        let switcher = adw::ViewSwitcher::builder().stack(&view_stack).policy(adw::ViewSwitcherPolicy::Wide).build();
-        let switcher_box = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-        switcher_box.set_halign(gtk::Align::Center);
-        switcher_box.set_margin_bottom(6);
-        switcher_box.append(&switcher);
         toasts.set_child(Some(&view_stack));
-
-        // --- Fenêtre : en-tête, onglets, bandeau de téléchargement en lot, barre de lecture
-        let PlayerBar {
-            root: bar,
-            elapsed,
-            total,
-            progress,
-            now_title,
-            now_sub,
-            now_cover,
-            prev_btn,
-            play_btn,
-            next_btn,
-            shuffle_btn,
-            repeat_btn,
-            add_now_btn,
-            mute_btn,
-            volume,
-        } = build_player_bar(&view_stack);
-        let toolbar = adw::ToolbarView::new();
-        toolbar.add_top_bar(&header);
-        toolbar.add_top_bar(&switcher_box);
-        let batch_banner = adw::Banner::builder().revealed(false).use_markup(false).button_label("Annuler").build();
-        toolbar.add_top_bar(&batch_banner);
-        toolbar.set_content(Some(&toasts));
-        toolbar.add_bottom_bar(&bar);
-        toolbar.set_bottom_bar_style(adw::ToolbarStyle::Raised);
-
-        let window = adw::ApplicationWindow::builder()
-            .application(app)
-            .title(APP_NAME)
-            .default_width(620)
-            .default_height(700)
-            .content(&toolbar)
-            .build();
-
-        let tracks: Rc<RefCell<Vec<Track>>> = Rc::new(RefCell::new(vec![]));
-        let rows: Rc<RefCell<Vec<(adw::ActionRow, gtk::Label)>>> = Rc::new(RefCell::new(vec![]));
-        let cur_pos = Rc::new(Cell::new(0.0_f64));
-        let now_idx = Rc::new(Cell::new(0_usize));
-        let album_art: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
-        // URL de la page dont l'en-tête affiche actuellement les infos (album ou playlist).
-        let header_url = Rc::new(RefCell::new(String::new()));
-        let playing = Rc::new(Cell::new(false));
-        // Page album/morceau actuellement chargée (vide si playlist) : cible du « + » de l'en-tête.
-        let current_page_url = Rc::new(RefCell::new(String::new()));
-        // Garde-fou « vue artiste » : une recherche avec le même nom que l'artiste affiché est ignorée.
-        let artist_guard = Rc::new(RefCell::new(String::new()));
-        // Pré-téléchargement hors ligne déjà lancé cette session ?
-        let offline_prefetched = Rc::new(Cell::new(false));
-
-        let x_state: Rc<RefCell<(u32, u64)>> = Rc::new(RefCell::new((0, 0))); // (page discover courante, total serveur)
-        let search_gen = Rc::new(Cell::new(0_u32));
-        let downloading = Rc::new(Cell::new(false));
-        let batch_stop = Arc::new(AtomicBool::new(false));
-        let seeking = Rc::new(Cell::new(false));
-        let tx: Sender<Cmd> = cmd_tx.clone();
+        let bar = build_player_bar(&view_stack);
+        let (window, batch_banner) = build_window(app, &header, &switcher_box, &toasts, &bar.root);
         Ui {
             entry,
             load_btn,
@@ -370,45 +351,49 @@ impl Ui {
             queue_search,
             toasts,
             covers,
-            state,
+            state: Rc::new(State::default()),
             col_view,
             wish_view,
             pl_view,
             local_view,
             xv,
             view_stack,
-            elapsed,
-            total,
-            progress,
-            now_title,
-            now_sub,
-            now_cover,
-            prev_btn,
-            play_btn,
-            next_btn,
-            shuffle_btn,
-            repeat_btn,
-            add_now_btn,
-            mute_btn,
-            volume,
+            elapsed: bar.elapsed,
+            total: bar.total,
+            progress: bar.progress,
+            now_title: bar.now_title,
+            now_sub: bar.now_sub,
+            now_cover: bar.now_cover,
+            prev_btn: bar.prev_btn,
+            play_btn: bar.play_btn,
+            next_btn: bar.next_btn,
+            shuffle_btn: bar.shuffle_btn,
+            repeat_btn: bar.repeat_btn,
+            add_now_btn: bar.add_now_btn,
+            mute_btn: bar.mute_btn,
+            volume: bar.volume,
             window,
-            tracks,
-            rows,
-            cur_pos,
-            now_idx,
-            album_art,
-            header_url,
-            playing,
-            current_page_url,
-            artist_guard,
-            offline_prefetched,
-            x_state,
-            search_gen,
-            downloading,
+            tracks: Rc::new(RefCell::new(vec![])),
+            rows: Rc::new(RefCell::new(vec![])),
+            cur_pos: Rc::new(Cell::new(0.0)),
+            now_idx: Rc::new(Cell::new(0)),
+            album_art: Rc::new(RefCell::new(None)),
+            // URL de la page dont l'en-tête affiche actuellement les infos (album ou playlist).
+            header_url: Rc::new(RefCell::new(String::new())),
+            playing: Rc::new(Cell::new(false)),
+            // Page album/morceau actuellement chargée (vide si playlist) : cible du « + » de l'en-tête.
+            current_page_url: Rc::new(RefCell::new(String::new())),
+            // Garde-fou « vue artiste » : une recherche avec le même nom que l'artiste affiché est ignorée.
+            artist_guard: Rc::new(RefCell::new(String::new())),
+            // Pré-téléchargement hors ligne déjà lancé cette session ?
+            offline_prefetched: Rc::new(Cell::new(false)),
+            x_state: Rc::new(RefCell::new((0, 0))), // (page discover courante, total serveur)
+            search_gen: Rc::new(Cell::new(0)),
+            downloading: Rc::new(Cell::new(false)),
             batch_banner,
-            batch_stop,
-            seeking,
-            tx,
+            batch_stop: Arc::new(AtomicBool::new(false)),
+            seeking: Rc::new(Cell::new(false)),
+            tx: cmd_tx.clone(),
             cmd_tx,
             ev_tx,
         }

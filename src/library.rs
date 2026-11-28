@@ -132,16 +132,14 @@ pub fn prefetch_offline(identity: Option<&str>, fan_id: i64, max: usize) -> Resu
 
 /// Lit le cache disque de la liste `kind` du fan `fan_id` ; `None` s'il est absent ou illisible.
 pub fn load(kind: ListKind, fan_id: i64) -> Option<Cached> {
-    let raw = fs::read(path(kind, fan_id)?).ok()?;
-    serde_json::from_slice(&raw).ok() // fichier illisible ou ancien format : on repart de zéro
+    crate::fsutil::load_json(&path(kind, fan_id)?) // fichier illisible ou ancien format : on repart de zéro
 }
 
 /// Écrit le cache disque de la liste (écriture atomique, droits 0600).
 pub fn save(kind: ListKind, fan_id: i64, cached: &Cached) -> Result<()> {
     let p = path(kind, fan_id).context("dossier de cache introuvable")?;
     // Données personnelles (ta collection) : dossier et fichier réservés à ton utilisateur.
-    crate::fsutil::save_private(&p, &serde_json::to_vec(cached)?)?; // dossier 0700, fichier 0600, atomique
-    Ok(())
+    crate::fsutil::save_json(&p, cached) // dossier 0700, fichier 0600, atomique
 }
 
 /// Retire du cache disque l'élément d'URL `url` (ex. : retiré des souhaits) ; renvoie vrai s'il y était.

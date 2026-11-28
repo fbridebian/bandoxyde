@@ -2,7 +2,7 @@
 //! sous-commandes (info, discover, compte, playlists du compte, playlists locales, téléchargement hors ligne).
 //! La logique vit dans le noyau (`src/lib.rs`) ; ce fichier ne fait que l'interface en ligne de commande.
 
-use anyhow::{bail, Result};
+use anyhow::{anyhow, bail, Result};
 use bandoxyde::{
     account::{Account, ListKind},
     bandcamp, config, discover, infocache, library, local, locations, offline, player, playlists, secrets,
@@ -19,6 +19,20 @@ const HELP: &str = "Commandes : [Entrée/p] pause  n suivant  b précédent  s a
 fn fmt_duration(secs: f64) -> String {
     let s = secs as u64;
     format!("{}:{:02}", s / 60, s % 60)
+}
+
+/// Cookie du compte enregistré, ou une erreur qui indique comment s'identifier.
+fn require_identity() -> Result<String> {
+    secrets::load().ok_or_else(|| anyhow!("aucun cookie enregistré : lance d'abord `bandoxyde login`"))
+}
+
+/// Direction d'un déplacement : `haut` | `up` ou `bas` | `down`.
+fn parse_dir(s: &str) -> Result<local::MoveDir> {
+    match s {
+        "haut" | "up" => Ok(local::MoveDir::Up),
+        "bas" | "down" => Ok(local::MoveDir::Down),
+        _ => bail!("direction attendue : haut|bas"),
+    }
 }
 
 fn announce(p: &Player) {
@@ -60,10 +74,7 @@ fn download_cmd(url: &str, dest: Option<&str>) -> Result<()> {
 
 /// Pré-télécharge pochettes + infos d'album de la collection/souhaits (consultation hors ligne).
 fn offline_cmd(max: usize) -> Result<()> {
-    let identity = match secrets::load() {
-        Some(i) => i,
-        None => bail!("aucun cookie enregistré : lance d'abord `bandoxyde login`"),
-    };
+    let identity = require_identity()?;
     let acc = Account::new(&identity);
     let (fan, _) = acc.fan()?;
     println!("Pré-téléchargement hors ligne pour {} (max {max} éléments par liste) …", fan.username);
@@ -100,10 +111,7 @@ fn play_playlist(url: String) -> Result<()> {
 
 /// Liste les playlists (privées + publiques) du compte connecté.
 fn playlists_cmd(count: u32) -> Result<()> {
-    let identity = match secrets::load() {
-        Some(i) => i,
-        None => bail!("aucun cookie enregistré : lance d'abord `bandoxyde login`"),
-    };
+    let identity = require_identity()?;
     let acc = Account::new(&identity);
     let (fan, _) = acc.fan()?;
     println!("Playlists de {} (fan_id {}) :", fan.username, fan.id);
@@ -186,11 +194,7 @@ fn local_cmd(args: &[String]) -> Result<()> {
             let (Some(name), Some(sel), Some(dir)) = (args.get(1), args.get(2), args.get(3)) else {
                 bail!("usage : bandoxyde local move <nom> <url ou n°> <haut|bas>")
             };
-            let d = match dir.as_str() {
-                "haut" | "up" => local::MoveDir::Up,
-                "bas" | "down" => local::MoveDir::Down,
-                _ => bail!("direction attendue : haut|bas"),
-            };
+            let d = parse_dir(dir)?;
             match local::move_entry(name, sel, d)? {
                 Some(i) => println!("Entrée déplacée en position {}.", i + 1),
                 None => println!("Aucune entrée correspondante dans « {name} »."),
@@ -200,11 +204,7 @@ fn local_cmd(args: &[String]) -> Result<()> {
         "move-pl" => {
             // Déplace une playlist dans la liste : local move-pl <nom> <haut|bas>
             let (Some(name), Some(dir)) = (args.get(1), args.get(2)) else { bail!("usage : bandoxyde local move-pl <nom> <haut|bas>") };
-            let d = match dir.as_str() {
-                "haut" | "up" => local::MoveDir::Up,
-                "bas" | "down" => local::MoveDir::Down,
-                _ => bail!("direction attendue : haut|bas"),
-            };
+            let d = parse_dir(dir)?;
             match local::move_playlist(name, d)? {
                 Some(i) => println!("Playlist « {name} » déplacée en position {}.", i + 1),
                 None => println!("Playlist « {name} » introuvable."),
@@ -534,10 +534,7 @@ fn login(force: bool) -> Result<()> {
 }
 
 fn account(debug: bool, count: u32) -> Result<()> {
-    let identity = match secrets::load() {
-        Some(i) => i,
-        None => bail!("aucun cookie enregistré : lance d'abord `bandoxyde login`"),
-    };
+    let identity = require_identity()?;
     let acc = Account::new(&identity);
     let (fan, raw) = acc.fan()?;
     println!("Compte : {} (fan_id {})", fan.username, fan.id);

@@ -4,7 +4,8 @@ Carte des modules du projet. Pour les conventions de code et les pièges, voir `
 Mets cette liste à jour si tu ajoutes, renommes ou supprimes un module.
 
 - `src/bandcamp/` : accès à Bandcamp (testé : `cargo test`) — `http.rs` (agents `ureq`, cadence des requêtes, nouvelles tentatives 429/503,
-  garde-fous sur l'hôte du cookie, téléchargements) et `parse.rs` (extraction de `data-tralbum`, JSON-LD, `Track` / `Album` / `AlbumInfo`) ;
+  garde-fous sur l'hôte du cookie, téléchargements), `html.rs` (mini-outils HTML partagés : entités, attributs, contenu et texte d'un élément)
+  et `parse.rs` (extraction de `data-tralbum`, JSON-LD, `Track` / `Album` / `AlbumInfo`) ;
   `mod.rs` ré-exporte le tout (`bandcamp::fetch_page`, `bandcamp::Track`…) et assemble réseau + analyse (`fetch_album_auth`…)
 - `src/collect.rs` : ajout aux souhaits Bandcamp (`collect_item_cb`) et retrait (`uncollect_item_cb`) : identifiants de la page + crumb, testé sans réseau
 - `src/playlists.rs` : liste (`api/fan_collection/1/playlists`, cookie requis pour les privées) + détail
@@ -25,14 +26,14 @@ Mets cette liste à jour si tu ajoutes, renommes ou supprimes un module.
 - `src/locations.rs` : lieu des artistes (lecture sur la page de l'artiste, cache disque) pour le filtre « Lieu » de Collection/Souhaits
 - `src/account.rs`, `src/library.rs`, `src/covers.rs`, `src/secrets.rs` : compte (cookie), cache + synchronisation des listes, pochettes, trousseau
 - `src/lock.rs`    : `lock_or_recover`, prise de verrou `Mutex` unique du noyau (reprise des données si un thread a paniqué en le tenant, avec trace sur stderr)
-- `src/fsutil.rs`  : utilitaires fichiers internes (dossiers XDG, écriture atomique en 0600, éviction des caches : ménage toutes les 50 écritures, `now_secs` : heure Unix, réexportée par `lib.rs`)
+- `src/fsutil.rs`  : utilitaires fichiers internes (dossiers XDG, écriture atomique en 0600, `load_json` / `save_json`, éviction des caches : ménage toutes les 50 écritures, `now_secs` : heure Unix, réexportée par `lib.rs`)
 - `src/lib.rs`     : crate `bandoxyde`, noyau partagé par le client terminal et l'interface graphique
 - `src/main.rs`    : client terminal (binaire `bandoxyde`)
 - `data/` : fichier `.desktop` et icône SVG · `scripts/smoke-gui.sh` : test de fumée de l'interface
 - `src/bin/bandoxyde-gtk/` : interface GTK4/libadwaita, découpée par rôle :
-  - `main.rs` (orchestration, ~90 lignes) · `ui.rs` (widgets et états partagés `Ui`, construits par `build_header` / `build_queue_page` / `build_player_bar`) · `actions.rs` (chargements en arrière-plan : une fonction `make_*` par action)
+  - `main.rs` (orchestration, ~90 lignes) · `ui.rs` (widgets et états partagés `Ui`, construits par `build_header` / `build_queue_page` / `build_pages` / `build_player_bar` / `build_window`) · `actions.rs` (chargements en arrière-plan : une fonction `make_*` par action)
   - `wiring.rs` (une fonction `wire_*` par groupe de widgets) · `handlers/` (un gestionnaire par thème d'événement : `playback.rs`, `album.rs`, `account.rs`, `lists.rs`, `misc.rs` ; `mod.rs` aiguille) · `mpris.rs`
-  - `audio.rs` (thread audio) · `events.rs` (`Cmd` / `Event`) · `common.rs` · `prelude.rs`
+  - `audio.rs` (thread audio : `handle_cmd` / `on_tick` passent par le trait `Playback`, testés avec un faux lecteur) · `events.rs` (`Cmd` / `Event`) · `common.rs` · `prelude.rs`
   - `guard.rs` : `DoneGuard`, garde RAII qui envoie l'événement de fin d'un thread de fond même s'il panique (verrous `downloading`, `syncing`, `busy`)
   - `list_menu.rs` : menu contextuel des lignes de Collection / Souhaits / Explorer (clic droit, ⋮) et `toggle_wishlist` (♥) · `Cmd::Enqueue` / `Event::Queue` : ajout à la file
   - `downloads.rs` : tous les téléchargements mp3 de l'interface (album seul, lot en tâche de fond, choix du dossier ; verrou `downloading`) · `Event::DownloadDone` / `Event::BatchProgress` / `Event::BatchDone`

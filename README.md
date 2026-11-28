@@ -341,3 +341,8 @@ La carte des modules (noyau, client terminal, interface GTK) est dans [`ARCHITEC
 `ARCHITECTURE.md` : carte des modules.
 
 Ne modifie pas `Cargo.lock` à la main : il est au format 4 et fixe des versions qui exigent Rust ≥ 1.88.
+
+## Licence
+
+Bandoxyde est publié sous licence [0BSD](LICENSE) (BSD Zero Clause) : utilisation, copie, modification et redistribution libres, à toutes fins,
+sans aucune condition (pas même la mention du copyright). Les dépendances gardent leurs propres licences.

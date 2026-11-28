@@ -4,12 +4,11 @@
 //! est servie tout de suite et rafraîchie en arrière-plan.
 
 use crate::bandcamp::{self, AlbumInfo};
-use crate::fsutil::{evict_oldest, now_secs as now, stable_hash, write_atomic_private, EvictCounter, EVICT_EVERY};
+use crate::fsutil::{evict_oldest, load_json, now_secs as now, save_json, stable_hash, EvictCounter, EVICT_EVERY};
 use crate::lock::lock_or_recover;
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
-use std::fs;
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
 
@@ -34,8 +33,7 @@ fn path_in(base: &std::path::Path, url: &str) -> PathBuf {
 }
 
 fn read_in(base: &std::path::Path, url: &str) -> Option<Entry> {
-    let raw = fs::read(path_in(base, url)).ok()?;
-    serde_json::from_slice(&raw).ok() // fichier illisible ou ancien format : on repart du réseau
+    load_json(&path_in(base, url)) // fichier illisible ou ancien format : on repart du réseau
 }
 
 fn read(url: &str) -> Option<Entry> {
@@ -44,12 +42,9 @@ fn read(url: &str) -> Option<Entry> {
 
 fn write_in(base: &std::path::Path, url: &str, info: &AlbumInfo) -> Result<()> {
     let p = path_in(base, url);
-    if let Some(d) = p.parent() {
-        fs::create_dir_all(d)?;
-    }
     let entry = Entry { at: now(), info: info.clone() };
     // écriture atomique 0600 (tmp unique : deux threads de rafraîchissement peuvent viser la même URL)
-    write_atomic_private(&p, &serde_json::to_vec(&entry)?)?;
+    save_json(&p, &entry)?;
     if let Some(dir) = p.parent().filter(|_| EVICT.tick()) {
         evict_oldest(dir, MAX_ENTRIES); // plafond du cache disque (dépassé d'au plus EVICT_EVERY − 1 entrées)
     }
@@ -138,6 +133,7 @@ pub fn prefetch(url: &str, identity: Option<&str>) {
 mod tests {
     use super::*;
     use crate::bandcamp::Release;
+    use std::fs;
 
     #[test]
     fn in_flight_reservation_is_exclusive_and_released_on_drop() {

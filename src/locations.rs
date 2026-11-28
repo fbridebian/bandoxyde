@@ -6,7 +6,8 @@
 //! (`~/.cache/bandoxyde/locations.json`, droits 0600). Une valeur vide signifie « page lue, aucun
 //! lieu affiché » : on ne la relit pas.
 
-use crate::{bandcamp, fsutil};
+use crate::bandcamp::{self, inner_html, text_content};
+use crate::fsutil;
 use anyhow::{Context, Result};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -19,76 +20,6 @@ pub fn artist_key(item_url: &str) -> Option<String> {
     } else {
         None
     }
-}
-
-fn decode_entities(s: &str) -> String {
-    // `&amp;` en dernier, pour ne pas décoder deux fois.
-    s.replace("&nbsp;", " ")
-        .replace("&quot;", "\"")
-        .replace("&#39;", "'")
-        .replace("&#x27;", "'")
-        .replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&amp;", "&")
-}
-
-/// Balises sans contenu ni balise fermante.
-const VOID_TAGS: &[&str] = &["br", "hr", "img", "input", "meta", "link", "wbr"];
-
-/// Contenu HTML d'un élément : de `start` (juste après le `>` de sa balise ouvrante) jusqu'à sa balise
-/// fermante, en tenant compte des éléments imbriqués. `None` si elle est introuvable (ou trop loin).
-fn inner_html(html: &str, start: usize) -> Option<&str> {
-    let mut depth = 0_i32;
-    let mut i = start;
-    while let Some(off) = html[i..].find('<') {
-        let lt = i + off;
-        if lt - start > 5000 {
-            return None;
-        }
-        let rest = &html[lt + 1..];
-        if rest.starts_with("!--") {
-            i = lt + 1 + rest.find("-->")? + 3;
-            continue;
-        }
-        let gt = lt + 1 + rest.find('>')?;
-        let tag = &html[lt + 1..gt];
-        if tag.starts_with('/') {
-            if depth == 0 {
-                return Some(&html[start..lt]);
-            }
-            depth -= 1;
-        } else {
-            let name = tag.split(|c: char| c.is_whitespace() || c == '/').next().unwrap_or("").to_ascii_lowercase();
-            if !tag.ends_with('/') && !VOID_TAGS.contains(&name.as_str()) {
-                depth += 1;
-            }
-        }
-        i = gt + 1;
-    }
-    None
-}
-
-/// Texte d'un fragment HTML : balises retirées (chacune compte pour une espace), entités décodées,
-/// espaces normalisées. `<span>Lille</span>, <span>France</span>` donne `Lille, France`.
-fn text_of(inner: &str) -> String {
-    let mut out = String::new();
-    let mut rest = inner;
-    while let Some(p) = rest.find('<') {
-        out.push_str(&rest[..p]);
-        out.push(' ');
-        let after = &rest[p..];
-        let end = if after.starts_with("<!--") { after.find("-->").map(|e| e + 3) } else { after.find('>').map(|e| e + 1) };
-        match end {
-            Some(e) => rest = &after[e..],
-            None => return clean(&out),
-        }
-    }
-    out.push_str(rest);
-    clean(&out)
-}
-
-fn clean(s: &str) -> String {
-    decode_entities(s).split_whitespace().collect::<Vec<_>>().join(" ").replace(" ,", ",")
 }
 
 /// Textes des (au plus `max`) éléments de classe `location` non vides, dans l'ordre, sans doublon.
@@ -106,7 +37,7 @@ fn location_elements(html: &str, max: usize) -> Vec<String> {
         }
         let Some(gt) = html[at..].find('>') else { break };
         let Some(inner) = inner_html(html, at + gt + 1) else { continue };
-        let text = text_of(inner);
+        let text = text_content(inner);
         if !text.is_empty() && !out.contains(&text) {
             out.push(text);
         }
@@ -143,14 +74,13 @@ fn path() -> Option<PathBuf> {
 
 /// Cache disque : origine d'artiste → lieu (chaîne vide = aucun lieu sur la page). Illisible = vide.
 pub fn load() -> HashMap<String, String> {
-    path().and_then(|p| std::fs::read(p).ok()).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+    path().and_then(|p| fsutil::load_json(&p)).unwrap_or_default()
 }
 
 /// Écrit le cache disque des lieux d'artistes (écriture atomique, droits 0600).
 pub fn save(map: &HashMap<String, String>) -> Result<()> {
     let p = path().context("dossier de cache introuvable")?;
-    fsutil::save_private(&p, &serde_json::to_vec(map)?)?;
-    Ok(())
+    fsutil::save_json(&p, map)
 }
 
 /// Supprime le cache (à la déconnexion : il révèle les artistes suivis).
