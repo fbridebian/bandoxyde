@@ -14,54 +14,34 @@ use std::time::{SystemTime, UNIX_EPOCH};
 /// Ces fichiers sont modifiés par cycles « lire → modifier → réécrire » : l'écriture atomique évite
 /// la corruption, mais pas la perte d'une mise à jour quand deux threads font le cycle en même temps.
 /// À tenir pendant tout le cycle, jamais pendant une requête réseau, et sans l'imbriquer (non réentrant).
-/// Protège aussi entre processus (le client terminal et l'interface lancés en même temps) : un verrou `flock` sur
+/// Protège aussi entre processus (le client terminal et l'interface lancés en même temps) : un verrou de fichier (`File::lock`) sur
 /// `<config>/bandoxyde/store.lock` s'ajoute au verrou du processus. Si ce fichier ne peut pas être ouvert, seul le verrou
 /// du processus reste en place (comme avant).
 static STORE_LOCK: Mutex<()> = Mutex::new(());
 
-// Seul recours à `unsafe` du projet (`unsafe_code = "deny"` dans `Cargo.toml`) : `flock(2)` n'a pas d'équivalent stable dans la bibliothèque
-// standard (`File::lock` date de Rust 1.89, le projet vise 1.88).
-#[allow(unsafe_code)]
-extern "C" {
-    fn flock(fd: std::os::raw::c_int, operation: std::os::raw::c_int) -> std::os::raw::c_int;
-}
-/// Verrou exclusif (valeur de `LOCK_EX` sous Linux).
-const LOCK_EX: std::os::raw::c_int = 2;
-
 /// Verrou tenu pendant tout un cycle « lire → modifier → réécrire ». Relâché à la destruction : le verrou du processus,
-/// puis la fermeture du fichier, qui libère le `flock`.
+/// puis la fermeture du fichier, qui libère le verrou du fichier.
 pub(crate) struct StoreGuard {
     _process: MutexGuard<'static, ()>,
     _file: Option<fs::File>,
 }
 
-/// Prend le verrou exclusif `flock` sur `file` (bloquant) ; `Err` avec l'erreur du système si le verrou n'est pas disponible.
-#[allow(unsafe_code)]
-fn flock_exclusive(file: &fs::File) -> std::io::Result<()> {
-    use std::os::fd::AsRawFd;
-    // SAFETY : `file` est un descripteur valide pendant tout l'appel.
-    if unsafe { flock(file.as_raw_fd(), LOCK_EX) } == 0 {
-        Ok(())
-    } else {
-        Err(std::io::Error::last_os_error())
-    }
-}
-
-/// Ouvre (en le créant au besoin) le fichier de verrou et attend d'obtenir le verrou exclusif.
+/// Ouvre (en le créant au besoin) le fichier de verrou et attend d'obtenir le verrou exclusif (`File::lock`, bloquant ;
+/// `Err` du système si le verrou n'est pas disponible).
 fn lock_file() -> Option<fs::File> {
     let path = config_base()?.join("bandoxyde").join("store.lock");
     fs::DirBuilder::new().recursive(true).mode(0o700).create(path.parent()?).ok()?;
     let file = fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).mode(0o600).open(&path).ok()?;
     loop {
-        match flock_exclusive(&file) {
+        match file.lock() {
             Ok(()) => return Some(file),
             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
-            Err(_) => return None, // verrou indisponible (système de fichiers sans flock…) : on se contente de celui du processus
+            Err(_) => return None, // verrou indisponible (système de fichiers sans verrou…) : on se contente de celui du processus
         }
     }
 }
 
-/// Prend le verrou d'écriture des fichiers de données (verrou du processus, puis `flock`). À garder pendant tout un cycle
+/// Prend le verrou d'écriture des fichiers de données (verrou du processus, puis verrou du fichier). À garder pendant tout un cycle
 /// lire → modifier → réécrire.
 pub(crate) fn store_lock() -> StoreGuard {
     // Un thread qui a paniqué ne doit pas bloquer à jamais les écritures suivantes : le fichier,
@@ -123,7 +103,7 @@ impl EvictCounter {
 
     /// À appeler après chaque écriture ; vrai quand il faut lancer le ménage.
     pub(crate) fn tick(&self) -> bool {
-        // `checked_rem` plutôt que `% == 0` / `is_multiple_of` (stable seulement depuis Rust 1.90, le projet vise 1.88).
+        // `checked_rem` plutôt que `% == 0` / `is_multiple_of` (stable seulement depuis Rust 1.90, le projet vise 1.89).
         self.n.fetch_add(1, std::sync::atomic::Ordering::Relaxed).checked_rem(self.every) == Some(0)
     }
 }

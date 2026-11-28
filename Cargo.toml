@@ -4,8 +4,9 @@ version = "0.1.0"
 edition = "2021"
 description = "Bandoxyde : lecteur Bandcamp léger et natif (GTK4/libadwaita, MPRIS, mode hors ligne)"
 license = "0BSD"
-# Version minimale effective avec le Cargo.lock fourni (format 4) : la dépendance la plus exigeante déclare 1.88.
-rust-version = "1.88"
+# Version minimale : `File::lock` (verrou inter-processus de `fsutil.rs`, sans `unsafe`) est stable depuis Rust 1.89.
+# Le Cargo.lock fourni (format 4) n'exige pas davantage : la dépendance la plus exigeante déclare 1.88.
+rust-version = "1.89"
 
 [features]
 default = ["gui"]

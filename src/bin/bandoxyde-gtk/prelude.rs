@@ -26,7 +26,7 @@ pub(crate) use crate::collection::*; // ListView, ListEntry, LocFilter, Debounce
 pub(crate) use crate::common::*; // State, identity, err_text, spawn_event, toast, icon_button, fmt_duration…
 pub(crate) use crate::cover_cache::*; // CoverCache
 pub(crate) use crate::dialogs::*; // show_login
-pub(crate) use crate::downloads::*; // start_single_download, start_batch_download, download_displayed, choose_download_dir
+pub(crate) use crate::downloads::*; // start_single_download, start_batch_download, download_displayed, download_playlist_albums…
 pub(crate) use crate::events::*; // Cmd, Event
 pub(crate) use crate::explorer::*; // ExplorerView, build_explorer_page
 pub(crate) use crate::guard::*; // DoneGuard

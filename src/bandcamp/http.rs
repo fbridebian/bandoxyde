@@ -292,6 +292,9 @@ pub fn post_json(url: &str, body: &str) -> Result<String> {
 /// Taille maximale acceptée pour un flux ou une pochette téléchargés en mémoire (garde-fou : un serveur défaillant
 /// ne doit pas pouvoir remplir la RAM). Large : ≈ 4 h de mp3 en 128 kb/s.
 const MAX_DOWNLOAD_BYTES: u64 = 256 << 20;
+/// Plafond (en octets) de la réservation du tampon d'après la taille annoncée : évite les réallocations successives sans se fier
+/// aveuglément à un `Content-Length` démesuré.
+const PREALLOC_MAX_BYTES: u64 = 64 << 20;
 
 /// Lit `r` en entier en refusant plus de `max` octets.
 fn read_capped(r: impl Read, max: u64, capacity_hint: usize) -> Result<Vec<u8>> {
@@ -308,12 +311,12 @@ fn read_capped(r: impl Read, max: u64, capacity_hint: usize) -> Result<Vec<u8>> 
 pub fn download(url: &str) -> Result<Vec<u8>> {
     let resp = call_with_retry(|| agent_stream().get(url).set("User-Agent", USER_AGENT).call(), false)
         .with_context(|| "téléchargement du flux échoué")?;
-    // Taille annoncée (bornée à 64 Mo pour la réservation) : évite les réallocations successives du tampon.
+    // Taille annoncée : sert à réserver le tampon (borné par `PREALLOC_MAX_BYTES`).
     let declared = resp.header("Content-Length").and_then(|v| v.trim().parse::<u64>().ok());
     if declared.is_some_and(|n| n > MAX_DOWNLOAD_BYTES) {
         bail!("fichier distant trop volumineux (plus de {} Mo) : téléchargement abandonné", MAX_DOWNLOAD_BYTES >> 20);
     }
-    let hint = declared.unwrap_or(0).min(64 << 20) as usize;
+    let hint = declared.unwrap_or(0).min(PREALLOC_MAX_BYTES) as usize;
     read_capped(resp.into_reader(), MAX_DOWNLOAD_BYTES, hint)
 }
 
@@ -322,14 +325,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn retry_wait_429_une_minute_minimum() {
-        assert_eq!(retry_wait(429, None, 1), Duration::from_secs(60));
-        assert_eq!(retry_wait(429, Some("5"), 3), Duration::from_secs(60));
-        assert_eq!(retry_wait(429, Some("120"), 1), Duration::from_secs(120));
-        assert_eq!(retry_wait(429, Some("99999"), 1), Duration::from_secs(600));
+    fn retry_wait_429_rate_limit_wait_minimum() {
+        let cap = Duration::from_secs(RETRY_AFTER_MAX_429_SECS);
+        assert_eq!(retry_wait(429, None, 1), RATE_LIMIT_WAIT);
+        // Un Retry-After plus court n'abrège pas la pause ; un Retry-After démesuré est plafonné.
+        assert_eq!(retry_wait(429, Some("5"), 3), RATE_LIMIT_WAIT);
+        assert_eq!(retry_wait(429, Some("99999"), 1), RATE_LIMIT_WAIT.max(cap));
         // 503 : comportement inchangé
         assert_eq!(retry_wait(503, None, 2), Duration::from_secs(4));
-        assert_eq!(retry_wait(503, Some("100"), 1), Duration::from_secs(30));
+        assert_eq!(retry_wait(503, Some("100000"), 1), Duration::from_secs(RETRY_AFTER_MAX_503_SECS));
     }
 
     #[test]

@@ -1,7 +1,7 @@
 //! Thread audio : possède le `Player` (rodio n'est pas `Send`) et traduit commandes ↔ événements.
 //!
 //! La boucle (`audio_thread`) ne fait que recevoir : `handle_cmd` exécute une commande de l'interface, `on_tick` sonde le lecteur
-//! toutes les 250 ms. Les deux ne parlent au lecteur que par le trait `Playback` : les tests (en bas) y branchent un faux lecteur,
+//! à chaque `TICK`. Les deux ne parlent au lecteur que par le trait `Playback` : les tests (en bas) y branchent un faux lecteur,
 //! sans carte son ni GTK.
 
 use crate::prelude::*;

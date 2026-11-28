@@ -5,11 +5,11 @@ exploration, mode hors ligne et MPRIS. Une interface graphique (`bandoxyde-gtk`)
 
 ## Installation
 
-Bandoxyde se compile depuis les sources avec Rust. Il faut : **Rust ≥ 1.88** (imposé par le `Cargo.lock` fourni, au format 4),
+Bandoxyde se compile depuis les sources avec Rust. Il faut : **Rust ≥ 1.89** (`rust-version` de `Cargo.toml` ; le `Cargo.lock` fourni est au format 4),
 les en-têtes de développement de **ALSA**, **GTK ≥ 4.12**, **libadwaita ≥ 1.4** et **libdbus**, ainsi que `pkg-config` et un compilateur C.
 Sans l'interface graphique (client terminal seul) : `cargo build --release --no-default-features`, seuls ALSA et libdbus sont alors nécessaires.
 
-Le principe est le même partout : (1) installer les paquets, (2) vérifier `rustc --version` (≥ 1.88), (3) compiler, (4) copier les binaires
+Le principe est le même partout : (1) installer les paquets, (2) vérifier `rustc --version` (≥ 1.89), (3) compiler, (4) copier les binaires
 et le fichier `.desktop` (voir « Installer les binaires » plus bas).
 
 ### Ubuntu 24.04 LTS
@@ -19,7 +19,7 @@ GTK 4.14 et libadwaita 1.5 sont suffisants, mais le Rust des dépôts (1.75) est
     sudo apt install build-essential pkg-config curl git libasound2-dev libgtk-4-dev libadwaita-1-dev libdbus-1-dev
     curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh     # accepter l'installation par défaut
     . "$HOME/.cargo/env"
-    rustc --version                                                   # doit afficher 1.88 ou plus
+    rustc --version                                                   # doit afficher 1.89 ou plus
     cargo build --release
 
 ### Ubuntu 26.04 LTS
@@ -27,12 +27,12 @@ Le `rustc`/`cargo` des dépôts (1.93) convient, ainsi que GTK 4 et libadwaita 1
 
     sudo apt update
     sudo apt install build-essential pkg-config git rustc cargo libasound2-dev libgtk-4-dev libadwaita-1-dev libdbus-1-dev
-    rustc --version                                                   # doit afficher 1.88 ou plus
+    rustc --version                                                   # doit afficher 1.89 ou plus
     cargo build --release
 
 ### Fedora 44
     sudo dnf install gcc pkgconf-pkg-config git rust cargo alsa-lib-devel gtk4-devel libadwaita-devel dbus-devel
-    rustc --version                                                   # doit afficher 1.88 ou plus (sinon : rustup, comme sur Ubuntu 24.04)
+    rustc --version                                                   # doit afficher 1.89 ou plus (sinon : rustup, comme sur Ubuntu 24.04)
     cargo build --release
 
 ### Arch Linux
@@ -343,7 +343,7 @@ La carte des modules (noyau, client terminal, interface GTK) est dans [`ARCHITEC
 `CLAUDE.md` : consignes pour les agents de code (commandes de vérification, conventions, pièges de l'interface).
 `ARCHITECTURE.md` : carte des modules.
 
-Ne modifie pas `Cargo.lock` à la main : il est au format 4 et fixe des versions qui exigent Rust ≥ 1.88.
+Ne modifie pas `Cargo.lock` à la main : il est au format 4 et fixe les versions de dépendances avec lesquelles le projet est testé.
 
 ## Licence
 
