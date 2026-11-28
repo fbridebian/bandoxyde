@@ -150,13 +150,17 @@ pub(crate) fn build_playlist_page(covers: Rc<CoverCache>, on_login: impl Fn() + 
     // (posée à chaque liaison de la ligne, voir `RowParts::show`) : les lignes sont recyclées, aucune adresse n'est capturée.
     let actions = gtk::gio::SimpleActionGroup::new();
     let download = gtk::gio::SimpleAction::new("download", Some(glib::VariantTy::STRING));
-    download.connect_activate(glib::clone!(@strong download_playlist => move |_, param| {
-        let Some(url) = param.and_then(|p| p.get::<String>()) else { return };
-        let hook = download_playlist.borrow().clone();
-        if let Some(hook) = hook {
-            hook(url);
+    download.connect_activate(glib::clone!(
+        #[strong]
+        download_playlist,
+        move |_, param| {
+            let Some(url) = param.and_then(|p| p.get::<String>()) else { return };
+            let hook = download_playlist.borrow().clone();
+            if let Some(hook) = hook {
+                hook(url);
+            }
         }
-    }));
+    ));
     actions.add_action(&download);
     view.insert_action_group("playlists", Some(&actions));
 
@@ -185,14 +189,18 @@ pub(crate) fn build_playlist_page(covers: Rc<CoverCache>, on_login: impl Fn() + 
         load_tracks,
         download_playlist,
     });
-    pv.search.connect_search_changed(glib::clone!(@strong pv => move |s| {
-        *pv.query.borrow_mut() = library::fold(s.text().trim());
-        pv.filter.changed(gtk::FilterChange::Different);
-        if pv.filtered.n_items() > 0 {
-            pv.view.scroll_to(0, gtk::ListScrollFlags::NONE, None);
+    pv.search.connect_search_changed(glib::clone!(
+        #[strong]
+        pv,
+        move |s| {
+            *pv.query.borrow_mut() = library::fold(s.text().trim());
+            pv.filter.changed(gtk::FilterChange::Different);
+            if pv.filtered.n_items() > 0 {
+                pv.view.scroll_to(0, gtk::ListScrollFlags::NONE, None);
+            }
+            update_playlist_status(&pv);
         }
-        update_playlist_status(&pv);
-    }));
+    ));
     pv
 }
 
@@ -356,22 +364,26 @@ fn build_node_factory(covers: Rc<CoverCache>, load_tracks: TrackLoader) -> gtk::
         let Some(item) = item.downcast_ref::<gtk::ListItem>() else { return };
         item.set_child(Some(&build_row_widget()));
     });
-    factory.connect_bind(glib::clone!(@strong covers => move |_, item| {
-        let Some(item) = item.downcast_ref::<gtk::ListItem>() else { return };
-        let Some(tree_row) = item.item().and_downcast::<gtk::TreeListRow>() else { return };
-        let Some(expander) = item.child().and_downcast::<gtk::TreeExpander>() else { return };
-        expander.set_list_row(Some(&tree_row));
-        let Some(obj) = tree_row.item().and_downcast::<glib::BoxedAnyObject>() else { return };
-        let Some(parts) = RowParts::from_expander(&expander) else { return };
-        let to_load = parts.show(&obj.borrow::<PlNode>(), &covers);
-        // La ligne « Chargement… » n'existe que sous une playlist dépliée : son affichage déclenche la lecture des pistes.
-        if let Some(url) = to_load {
-            let load = load_tracks.borrow().clone();
-            if let Some(load) = load {
-                load(url);
+    factory.connect_bind(glib::clone!(
+        #[strong]
+        covers,
+        move |_, item| {
+            let Some(item) = item.downcast_ref::<gtk::ListItem>() else { return };
+            let Some(tree_row) = item.item().and_downcast::<gtk::TreeListRow>() else { return };
+            let Some(expander) = item.child().and_downcast::<gtk::TreeExpander>() else { return };
+            expander.set_list_row(Some(&tree_row));
+            let Some(obj) = tree_row.item().and_downcast::<glib::BoxedAnyObject>() else { return };
+            let Some(parts) = RowParts::from_expander(&expander) else { return };
+            let to_load = parts.show(&obj.borrow::<PlNode>(), &covers);
+            // La ligne « Chargement… » n'existe que sous une playlist dépliée : son affichage déclenche la lecture des pistes.
+            if let Some(url) = to_load {
+                let load = load_tracks.borrow().clone();
+                if let Some(load) = load {
+                    load(url);
+                }
             }
         }
-    }));
+    ));
     factory.connect_unbind(move |_, item| {
         let Some(item) = item.downcast_ref::<gtk::ListItem>() else { return };
         let Some(expander) = item.child().and_downcast::<gtk::TreeExpander>() else { return };

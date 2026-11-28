@@ -186,9 +186,21 @@ fn make_rebuild_playlists(ui: &Ui, play_local: &Rc<dyn Fn(String)>, download_alb
             let _ = tx.send_blocking(local::load().map_err(err_text));
         });
         glib::spawn_future_local(glib::clone!(
-            @strong local_view, @strong covers, @strong ev_tx, @strong play_local, @strong download_albums, @strong window,
-            @strong generation
-            => async move {
+            #[strong]
+            local_view,
+            #[strong]
+            covers,
+            #[strong]
+            ev_tx,
+            #[strong]
+            play_local,
+            #[strong]
+            download_albums,
+            #[strong]
+            window,
+            #[strong]
+            generation,
+            async move {
                 let Ok(result) = rx.recv().await else { return };
                 if generation.get() != id {
                     return; // une demande plus récente est en route

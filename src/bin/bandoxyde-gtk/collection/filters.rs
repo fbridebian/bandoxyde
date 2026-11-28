@@ -67,14 +67,24 @@ pub(super) fn build_filter(
     tag_query: &Rc<RefCell<String>>,
     locs: &Rc<LocFilter>,
 ) -> gtk::CustomFilter {
-    gtk::CustomFilter::new(glib::clone!(@strong query, @strong loc_query, @strong tag_query, @strong locs => move |obj| {
-        let (q, lq, tq) = (query.borrow(), loc_query.borrow(), tag_query.borrow());
-        if q.is_empty() && lq.is_empty() && tq.is_empty() {
-            return true;
+    gtk::CustomFilter::new(glib::clone!(
+        #[strong]
+        query,
+        #[strong]
+        loc_query,
+        #[strong]
+        tag_query,
+        #[strong]
+        locs,
+        move |obj| {
+            let (q, lq, tq) = (query.borrow(), loc_query.borrow(), tag_query.borrow());
+            if q.is_empty() && lq.is_empty() && tq.is_empty() {
+                return true;
+            }
+            let Some(o) = obj.downcast_ref::<glib::BoxedAnyObject>() else { return true };
+            entry_matches(&o.borrow::<ListEntry>(), q.as_str(), lq.as_str(), tq.as_str(), &locs)
         }
-        let Some(o) = obj.downcast_ref::<glib::BoxedAnyObject>() else { return true };
-        entry_matches(&o.borrow::<ListEntry>(), q.as_str(), lq.as_str(), tq.as_str(), &locs)
-    }))
+    ))
 }
 
 /// Vrai si `e` satisfait à la fois la recherche libre, le lieu et le tag (requêtes déjà passées par `fold`, vides = sans condition).
@@ -177,21 +187,47 @@ pub(super) fn build_filter_button(tag: &gtk::Entry, loc: &gtk::Entry, sort_dd: &
     overlay.set_child(Some(&btn));
     overlay.add_overlay(&dot);
 
-    let refresh: Rc<dyn Fn()> = Rc::new(glib::clone!(@strong tag, @strong loc, @strong dot, @strong clear_btn, @strong btn => move || {
-        let active = !tag.text().trim().is_empty() || !loc.text().trim().is_empty();
-        dot.set_visible(active);
-        clear_btn.set_sensitive(active);
-        btn.set_tooltip_text(Some(if active { "Filtres actifs (tag ou lieu)" } else { "Filtres : tag, lieu, ordre des artistes" }));
-    }));
+    let refresh: Rc<dyn Fn()> = Rc::new(glib::clone!(
+        #[strong]
+        tag,
+        #[strong]
+        loc,
+        #[strong]
+        dot,
+        #[strong]
+        clear_btn,
+        #[strong]
+        btn,
+        move || {
+            let active = !tag.text().trim().is_empty() || !loc.text().trim().is_empty();
+            dot.set_visible(active);
+            clear_btn.set_sensitive(active);
+            btn.set_tooltip_text(Some(if active { "Filtres actifs (tag ou lieu)" } else { "Filtres : tag, lieu, ordre des artistes" }));
+        }
+    ));
     for e in [tag, loc] {
-        e.connect_changed(glib::clone!(@strong refresh => move |_| refresh()));
+        e.connect_changed(glib::clone!(
+            #[strong]
+            refresh,
+            move |_| refresh()
+        ));
         // Entrée : referme le popover, le filtre est déjà appliqué.
-        e.connect_activate(glib::clone!(@strong pop => move |_| pop.popdown()));
+        e.connect_activate(glib::clone!(
+            #[strong]
+            pop,
+            move |_| pop.popdown()
+        ));
     }
-    clear_btn.connect_clicked(glib::clone!(@strong tag, @strong loc => move |_| {
-        tag.set_text("");
-        loc.set_text("");
-    }));
+    clear_btn.connect_clicked(glib::clone!(
+        #[strong]
+        tag,
+        #[strong]
+        loc,
+        move |_| {
+            tag.set_text("");
+            loc.set_text("");
+        }
+    ));
     overlay
 }
 

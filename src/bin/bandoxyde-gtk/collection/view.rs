@@ -293,16 +293,24 @@ fn connect_signals(lv: &Rc<ListView>, sort_dd: &gtk::DropDown) {
     // Filtre par lieu : même principe, mais la requête est mise à jour tout de suite et le refiltrage attend la fin de la
     // frappe (la lecture des lieux manquants est lancée, avec le même anti-rebond, par `wire_lists`).
     let debounce = Debounce::default();
-    lv.loc.connect_changed(glib::clone!(@strong lv => move |e| {
-        *lv.loc_query.borrow_mut() = library::fold(e.text().trim());
-        let lv = lv.clone();
-        debounce.call(FILTER_DEBOUNCE, move || apply_filter(&lv));
-    }));
+    lv.loc.connect_changed(glib::clone!(
+        #[strong]
+        lv,
+        move |e| {
+            *lv.loc_query.borrow_mut() = library::fold(e.text().trim());
+            let lv = lv.clone();
+            debounce.call(FILTER_DEBOUNCE, move || apply_filter(&lv));
+        }
+    ));
     // Filtre par tag : même principe (la lecture des tags manquants est lancée par `wire_lists`).
     let debounce = Debounce::default();
-    lv.tag.connect_changed(glib::clone!(@strong lv => move |e| {
-        *lv.tag_query.borrow_mut() = library::fold(e.text().trim());
-        let lv = lv.clone();
-        debounce.call(FILTER_DEBOUNCE, move || apply_filter(&lv));
-    }));
+    lv.tag.connect_changed(glib::clone!(
+        #[strong]
+        lv,
+        move |e| {
+            *lv.tag_query.borrow_mut() = library::fold(e.text().trim());
+            let lv = lv.clone();
+            debounce.call(FILTER_DEBOUNCE, move || apply_filter(&lv));
+        }
+    ));
 }

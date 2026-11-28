@@ -40,10 +40,10 @@ mets-la à jour si tu ajoutes, renommes ou supprimes un module.
 - Erreurs : `anyhow`, affichées à l'utilisateur avec `err_text` (`common.rs`, = `format!("{e:#}")`) : `.map_err(err_text)`.
 - Travail de fond qui n'envoie qu'un événement à la fin : `spawn_event(&ev_tx, move || -> Event { … })` (`common.rs`), pas de
   `thread::spawn` + `send_blocking` écrits à la main. Si le thread doit relâcher un verrou même en cas de panique : `DoneGuard`.
-- Fermetures GTK : capture par `glib::clone!(@strong a, @strong b => move |…| …)` (syntaxe de glib 0.19 ; le `#[strong]` est celui de
-  glib ≥ 0.20), jamais par un `let (a, b) = (a.clone(), b.clone());` avant la fermeture. `@strong` seulement : c'est un clone ordinaire,
-  alors que `@weak` ignorerait la fermeture une fois le widget détruit. Dans une fonction qui reçoit `ui: &Ui`, on prend ce qu'il faut par
-  `let Ui { a, b, .. } = ui.clone();`, puis `clone!` ou `move`. `clone!` ne prend que des variables possédées : pas de champ
+- Fermetures GTK : capture par `glib::clone!(#[strong] a, #[strong] b, move |…| …)` (syntaxe de glib ≥ 0.20 ; l'ancienne forme
+  `@strong a => …` n'existe plus), jamais par un `let (a, b) = (a.clone(), b.clone());` avant la fermeture. `#[strong]` seulement : c'est un
+  clone ordinaire, alors que `#[weak]` ignorerait la fermeture une fois le widget détruit. Dans une fonction qui reçoit `ui: &Ui`, on prend
+  ce qu'il faut par `let Ui { a, b, .. } = ui.clone();`, puis `clone!` ou `move`. On ne capture que des variables possédées : pas de champ
   (`xv.loc` : lie-le d'abord à une variable) ni de référence (`ui: &Ui` : fais d'abord `let ui = ui.clone();`).
 - `BANDOXYDE_DEBUG=1` active des traces de diagnostic (lecteur).
 - Valeurs réglables (délais, plafonds, nombres de tentatives, tailles de cache) : une constante nommée dans le code, **jamais** recopiée en

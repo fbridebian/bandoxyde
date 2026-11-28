@@ -1,7 +1,7 @@
 //! Câblage des signaux : chaque fonction relie un groupe de widgets à ses actions.
 //!
-//! Les fermetures capturent leurs widgets et états partagés avec `glib::clone!(@strong a, @strong b => move |…| …)` (syntaxe de
-//! glib 0.19) plutôt qu'avec un `let (a, b) = (a.clone(), b.clone());` avant chaque fermeture.
+//! Les fermetures capturent leurs widgets et états partagés avec `glib::clone!(#[strong] a, #[strong] b, move |…| …)` (syntaxe de
+//! glib ≥ 0.20) plutôt qu'avec un `let (a, b) = (a.clone(), b.clone());` avant chaque fermeture.
 
 use crate::prelude::*;
 
@@ -12,13 +12,21 @@ const SEARCH_DEBOUNCE: Duration = Duration::from_millis(300);
 pub(crate) fn wire_header(ui: &Ui, act: &Actions) {
     let Ui { entry, load_btn, .. } = ui.clone();
     let Actions { load_url, .. } = act.clone();
-    let submit_entry = glib::clone!(@strong entry => move || {
-        let url = entry.text().trim().to_string();
-        if !url.is_empty() {
-            load_url(url);
+    let submit_entry = glib::clone!(
+        #[strong]
+        entry,
+        move || {
+            let url = entry.text().trim().to_string();
+            if !url.is_empty() {
+                load_url(url);
+            }
         }
-    });
-    load_btn.connect_clicked(glib::clone!(@strong submit_entry => move |_| submit_entry()));
+    );
+    load_btn.connect_clicked(glib::clone!(
+        #[strong]
+        submit_entry,
+        move |_| submit_entry()
+    ));
     entry.connect_activate(move |_| submit_entry());
 }
 
@@ -26,16 +34,26 @@ pub(crate) fn wire_header(ui: &Ui, act: &Actions) {
 pub(crate) fn wire_local(ui: &Ui) {
     let Ui { local_view, ev_tx, .. } = ui.clone();
     // --- Création d'une playlist locale depuis l'onglet Local
-    let create_local: Rc<dyn Fn()> = Rc::new(glib::clone!(@strong local_view, @strong ev_tx => move || {
-        let name = local_view.new_entry.text().trim().to_string();
-        if name.is_empty() {
-            return;
+    let create_local: Rc<dyn Fn()> = Rc::new(glib::clone!(
+        #[strong]
+        local_view,
+        #[strong]
+        ev_tx,
+        move || {
+            let name = local_view.new_entry.text().trim().to_string();
+            if name.is_empty() {
+                return;
+            }
+            local_view.new_entry.set_text("");
+            let n = name.clone();
+            run_local(&ev_tx, move || local::create(&n), move |()| format!("Playlist « {name} » créée"));
         }
-        local_view.new_entry.set_text("");
-        let n = name.clone();
-        run_local(&ev_tx, move || local::create(&n), move |()| format!("Playlist « {name} » créée"));
-    }));
-    local_view.create_btn.connect_clicked(glib::clone!(@strong create_local => move |_| create_local()));
+    ));
+    local_view.create_btn.connect_clicked(glib::clone!(
+        #[strong]
+        create_local,
+        move |_| create_local()
+    ));
     local_view.new_entry.connect_activate(move |_| create_local());
 }
 
@@ -44,11 +62,30 @@ pub(crate) fn wire_local(ui: &Ui) {
 fn connect_debounced_sync(entry: &gtk::Entry, ui: &Ui, sync: fn(&ListView, &ListView, &async_channel::Sender<Event>)) {
     let Ui { col_view, wish_view, ev_tx, .. } = ui.clone();
     let debounce = Debounce::default();
-    entry.connect_changed(glib::clone!(@strong col_view, @strong wish_view, @strong ev_tx => move |_| {
-        debounce.call(FILTER_DEBOUNCE, glib::clone!(@strong col_view, @strong wish_view, @strong ev_tx => move || {
-            sync(&col_view, &wish_view, &ev_tx);
-        }));
-    }));
+    entry.connect_changed(glib::clone!(
+        #[strong]
+        col_view,
+        #[strong]
+        wish_view,
+        #[strong]
+        ev_tx,
+        move |_| {
+            debounce.call(
+                FILTER_DEBOUNCE,
+                glib::clone!(
+                    #[strong]
+                    col_view,
+                    #[strong]
+                    wish_view,
+                    #[strong]
+                    ev_tx,
+                    move || {
+                        sync(&col_view, &wish_view, &ev_tx);
+                    }
+                ),
+            );
+        }
+    ));
 }
 
 /// Collection et Souhaits : actualisation et clic sur une ligne.
@@ -66,25 +103,41 @@ pub(crate) fn wire_lists(ui: &Ui, act: &Actions) {
         // Ces gestionnaires sont connectés après ceux de `build_list_page`, qui ont déjà mis la requête à jour.
         connect_debounced_sync(&lv.loc, &ui, sync_locations);
         connect_debounced_sync(&lv.tag, &ui, sync_tags);
-        lv.refresh_btn.connect_clicked(glib::clone!(@strong request => move |_| request(kind, true)));
+        lv.refresh_btn.connect_clicked(glib::clone!(
+            #[strong]
+            request,
+            move |_| request(kind, true)
+        ));
         if kind == ListKind::Collection {
-            lv.dl_btn.connect_clicked(glib::clone!(@strong ui, @strong lv => move |_| download_displayed(&ui, &lv)));
+            lv.dl_btn.connect_clicked(glib::clone!(
+                #[strong]
+                ui,
+                #[strong]
+                lv,
+                move |_| download_displayed(&ui, &lv)
+            ));
         }
-        lv.view.connect_activate(glib::clone!(@strong lv, @strong load_url => move |_, pos| {
-            let Some(row) = lv.selection.item(pos).and_downcast::<gtk::TreeListRow>() else { return };
-            if row.depth() == 0 {
-                row.set_expanded(!row.is_expanded()); // artiste : (dé)plier
-                return;
+        lv.view.connect_activate(glib::clone!(
+            #[strong]
+            lv,
+            #[strong]
+            load_url,
+            move |_, pos| {
+                let Some(row) = lv.selection.item(pos).and_downcast::<gtk::TreeListRow>() else { return };
+                if row.depth() == 0 {
+                    row.set_expanded(!row.is_expanded()); // artiste : (dé)plier
+                    return;
+                }
+                let Some(obj) = row.item().and_downcast::<glib::BoxedAnyObject>() else { return };
+                let url = match &*obj.borrow::<Node>() {
+                    Node::Item(it) => it.url.clone(),
+                    Node::Group(_) => None,
+                };
+                if let Some(u) = url {
+                    load_url(u);
+                }
             }
-            let Some(obj) = row.item().and_downcast::<glib::BoxedAnyObject>() else { return };
-            let url = match &*obj.borrow::<Node>() {
-                Node::Item(it) => it.url.clone(),
-                Node::Group(_) => None,
-            };
-            if let Some(u) = url {
-                load_url(u);
-            }
-        }));
+        ));
     }
 }
 
@@ -94,53 +147,82 @@ pub(crate) fn wire_playlists(ui: &Ui, act: &Actions) {
     let Actions { load_playlist, load_playlist_tracks, request_playlists, download_playlist, .. } = act.clone();
     *pl_view.load_tracks.borrow_mut() = Some(load_playlist_tracks);
     *pl_view.download_playlist.borrow_mut() = Some(download_playlist);
-    pl_view.refresh_btn.connect_clicked(glib::clone!(@strong request_playlists => move |_| request_playlists(false)));
-    pl_view.more_btn.connect_clicked(glib::clone!(@strong request_playlists => move |_| request_playlists(true)));
+    pl_view.refresh_btn.connect_clicked(glib::clone!(
+        #[strong]
+        request_playlists,
+        move |_| request_playlists(false)
+    ));
+    pl_view.more_btn.connect_clicked(glib::clone!(
+        #[strong]
+        request_playlists,
+        move |_| request_playlists(true)
+    ));
     // Clic sur une playlist (ou sur une de ses pistes) : charge la playlist dans le lecteur. Sur une erreur de lecture : réessaie.
-    pl_view.view.connect_activate(glib::clone!(@strong pl_view, @strong load_playlist => move |_, pos| {
-        let Some(row) = pl_view.tree.item(pos).and_downcast::<gtk::TreeListRow>() else { return };
-        let Some(obj) = row.item().and_downcast::<glib::BoxedAnyObject>() else { return };
-        if let PlNode::Failed { url, .. } = &*obj.borrow::<PlNode>() {
-            pl_view.show_loading(url);
-            return;
+    pl_view.view.connect_activate(glib::clone!(
+        #[strong]
+        pl_view,
+        #[strong]
+        load_playlist,
+        move |_, pos| {
+            let Some(row) = pl_view.tree.item(pos).and_downcast::<gtk::TreeListRow>() else { return };
+            let Some(obj) = row.item().and_downcast::<glib::BoxedAnyObject>() else { return };
+            if let PlNode::Failed { url, .. } = &*obj.borrow::<PlNode>() {
+                pl_view.show_loading(url);
+                return;
+            }
+            if let Some(url) = playlist_url_of(&row).filter(|u| !u.is_empty()) {
+                load_playlist(url);
+            }
         }
-        if let Some(url) = playlist_url_of(&row).filter(|u| !u.is_empty()) {
-            load_playlist(url);
-        }
-    }));
+    ));
 }
 
 /// Entrée de compte du menu (connexion / déconnexion) et vérification de la session au démarrage.
 pub(crate) fn wire_account(ui: &Ui) {
     let Ui { account_btn, account_item, state, window, ev_tx, .. } = ui.clone();
     // --- Compte : entrée du menu d'en-tête (connexion / déconnexion) et vérification au démarrage
-    account_item.connect_clicked(glib::clone!(@strong state, @strong window, @strong ev_tx => move |_| {
-        account_btn.popdown();
-        if state.identity.borrow().is_none() {
-            return show_login(&window, ev_tx.clone());
-        }
-        let who = state.fan.borrow().as_ref().map(|f| f.username.clone()).unwrap_or_default();
-        let d = adw::MessageDialog::builder()
-            .transient_for(&window)
-            .heading(format!("Connecté en tant que « {who} »"))
-            .body("Se déconnecter supprime le cookie enregistré sur cet ordinateur.")
-            .build();
-        d.add_responses(&[("cancel", "Annuler"), ("logout", "Se déconnecter")]);
-        d.set_response_appearance("logout", adw::ResponseAppearance::Destructive);
-        d.set_close_response("cancel");
-        d.connect_response(None, glib::clone!(@strong ev_tx => move |_, r| {
-            if r == "logout" {
-                // Trousseau (D-Bus : peut attendre un déverrouillage) et suppression du cache
-                // de listes : jamais dans le fil de l'interface, sous peine de geler la fenêtre.
-                spawn_event(&ev_tx, || {
-                    secrets::delete();
-                    library::clear();
-                    Event::NoAccount
-                });
+    account_item.connect_clicked(glib::clone!(
+        #[strong]
+        state,
+        #[strong]
+        window,
+        #[strong]
+        ev_tx,
+        move |_| {
+            account_btn.popdown();
+            if state.identity.borrow().is_none() {
+                return show_login(&window, ev_tx.clone());
             }
-        }));
-        d.present();
-    }));
+            let who = state.fan.borrow().as_ref().map(|f| f.username.clone()).unwrap_or_default();
+            let d = adw::MessageDialog::builder()
+                .transient_for(&window)
+                .heading(format!("Connecté en tant que « {who} »"))
+                .body("Se déconnecter supprime le cookie enregistré sur cet ordinateur.")
+                .build();
+            d.add_responses(&[("cancel", "Annuler"), ("logout", "Se déconnecter")]);
+            d.set_response_appearance("logout", adw::ResponseAppearance::Destructive);
+            d.set_close_response("cancel");
+            d.connect_response(
+                None,
+                glib::clone!(
+                    #[strong]
+                    ev_tx,
+                    move |_, r| {
+                        if r == "logout" {
+                            // Trousseau (D-Bus : peut attendre un déverrouillage) et suppression du cache
+                            // de listes : jamais dans le fil de l'interface, sous peine de geler la fenêtre.
+                            spawn_event(&ev_tx, || {
+                                secrets::delete();
+                                library::clear();
+                                Event::NoAccount
+                            });
+                        }
+                    }
+                ),
+            );
+            d.present();
+        }
+    ));
     spawn_event(&ev_tx, || match secrets::load() {
         None => Event::NoAccount,
         Some(id) => match Account::new(&id).fan() {
@@ -173,10 +255,14 @@ pub(crate) fn wire_playback(ui: &Ui) {
         let keys = gtk::ShortcutController::new();
         keys.set_scope(gtk::ShortcutScope::Global);
         let mk = |key: gtk::gdk::Key, cmd: Cmd| {
-            let action = gtk::CallbackAction::new(glib::clone!(@strong cmd_tx => move |_, _| {
-                let _ = cmd_tx.send(cmd.clone());
-                glib::Propagation::Proceed
-            }));
+            let action = gtk::CallbackAction::new(glib::clone!(
+                #[strong]
+                cmd_tx,
+                move |_, _| {
+                    let _ = cmd_tx.send(cmd.clone());
+                    glib::Propagation::Proceed
+                }
+            ));
             gtk::Shortcut::new(Some(gtk::KeyvalTrigger::new(key, gtk::gdk::ModifierType::CONTROL_MASK)), Some(action))
         };
         keys.add_shortcut(mk(gtk::gdk::Key::s, Cmd::ToggleShuffle));
@@ -190,22 +276,38 @@ pub(crate) fn wire_volume(ui: &Ui) {
     let Ui { mute_btn, volume, tx, ev_tx, .. } = ui.clone();
     // --- Volume (curseur + mute) : un seul point d'entrée, `value_changed`
     let pre_mute = Rc::new(Cell::new(1.0_f64));
-    volume.connect_value_changed(glib::clone!(@strong tx, @strong ev_tx, @strong mute_btn, @strong pre_mute => move |s| {
-        let v = s.value();
-        if v > 0.001 {
-            pre_mute.set(v);
+    volume.connect_value_changed(glib::clone!(
+        #[strong]
+        tx,
+        #[strong]
+        ev_tx,
+        #[strong]
+        mute_btn,
+        #[strong]
+        pre_mute,
+        move |s| {
+            let v = s.value();
+            if v > 0.001 {
+                pre_mute.set(v);
+            }
+            mute_btn.set_icon_name(volume_icon(v));
+            let _ = tx.send(Cmd::Volume(v as f32));
+            let _ = ev_tx.try_send(Event::Volume(v)); // pour MPRIS
         }
-        mute_btn.set_icon_name(volume_icon(v));
-        let _ = tx.send(Cmd::Volume(v as f32));
-        let _ = ev_tx.try_send(Event::Volume(v)); // pour MPRIS
-    }));
-    mute_btn.connect_clicked(glib::clone!(@strong volume, @strong pre_mute => move |_| {
-        if volume.value() > 0.001 {
-            volume.set_value(0.0);
-        } else {
-            volume.set_value(pre_mute.get());
+    ));
+    mute_btn.connect_clicked(glib::clone!(
+        #[strong]
+        volume,
+        #[strong]
+        pre_mute,
+        move |_| {
+            if volume.value() > 0.001 {
+                volume.set_value(0.0);
+            } else {
+                volume.set_value(pre_mute.get());
+            }
         }
-    }));
+    ));
 }
 
 /// Barre de progression : déplacement dans le morceau, temporisé.
@@ -214,20 +316,41 @@ pub(crate) fn wire_progress(ui: &Ui) {
     // --- Barre de progression : `change_value` ne se déclenche que sur action de
     // l'utilisateur. On temporise pour ne chercher qu'une fois quand on glisse.
     let seek_gen = Rc::new(Cell::new(0_u32));
-    progress.connect_change_value(glib::clone!(@strong tx, @strong seeking, @strong seek_gen, @strong elapsed => move |scale, _, value| {
-        let value = value.clamp(0.0, scale.adjustment().upper());
-        seeking.set(true);
-        elapsed.set_label(&fmt_duration(value));
-        let id = seek_gen.get().wrapping_add(1);
-        seek_gen.set(id);
-        glib::timeout_add_local_once(Duration::from_millis(200), glib::clone!(@strong tx, @strong seeking, @strong seek_gen => move || {
-            if seek_gen.get() == id {
-                let _ = tx.send(Cmd::Seek(value));
-                seeking.set(false);
-            }
-        }));
-        glib::Propagation::Proceed
-    }));
+    progress.connect_change_value(glib::clone!(
+        #[strong]
+        tx,
+        #[strong]
+        seeking,
+        #[strong]
+        seek_gen,
+        #[strong]
+        elapsed,
+        move |scale, _, value| {
+            let value = value.clamp(0.0, scale.adjustment().upper());
+            seeking.set(true);
+            elapsed.set_label(&fmt_duration(value));
+            let id = seek_gen.get().wrapping_add(1);
+            seek_gen.set(id);
+            glib::timeout_add_local_once(
+                Duration::from_millis(200),
+                glib::clone!(
+                    #[strong]
+                    tx,
+                    #[strong]
+                    seeking,
+                    #[strong]
+                    seek_gen,
+                    move || {
+                        if seek_gen.get() == id {
+                            let _ = tx.send(Cmd::Seek(value));
+                            seeking.set(false);
+                        }
+                    }
+                ),
+            );
+            glib::Propagation::Proceed
+        }
+    ));
 }
 
 /// Boutons « + » : ajout à une playlist locale (barre du bas et en-tête).
@@ -237,8 +360,17 @@ pub(crate) fn wire_add_buttons(ui: &Ui) {
     // --- « + » barre du bas : ajoute le morceau en cours (sa page /track/… si connue,
     // sinon l'album du morceau) à une playlist locale.
     add_now_btn.connect_clicked(glib::clone!(
-        @strong tracks, @strong now_idx, @strong current_page_url, @strong state, @strong ev_tx
-        => move |b| {
+        #[strong]
+        tracks,
+        #[strong]
+        now_idx,
+        #[strong]
+        current_page_url,
+        #[strong]
+        state,
+        #[strong]
+        ev_tx,
+        move |b| {
             let t = tracks.borrow().get(now_idx.get()).cloned();
             let cp = current_page_url.borrow().clone();
             let url = t
@@ -253,36 +385,58 @@ pub(crate) fn wire_add_buttons(ui: &Ui) {
         }
     ));
     // --- « + » de l'en-tête : ajoute l'album affiché à une playlist locale.
-    album_header.add_btn.connect_clicked(glib::clone!(@strong current_page_url, @strong state, @strong ev_tx => move |b| {
-        let url = current_page_url.borrow().clone();
-        if local::page_kind(&url).is_some() {
-            add_local_popover(b, url, ev_tx.clone(), state.clone()).popup();
+    album_header.add_btn.connect_clicked(glib::clone!(
+        #[strong]
+        current_page_url,
+        #[strong]
+        state,
+        #[strong]
+        ev_tx,
+        move |b| {
+            let url = current_page_url.borrow().clone();
+            if local::page_kind(&url).is_some() {
+                add_local_popover(b, url, ev_tx.clone(), state.clone()).popup();
+            }
         }
-    }));
+    ));
     // --- ♥ de l'en-tête : ajoute l'album affiché aux souhaits Bandcamp, ou l'en retire s'il y est déjà.
     // (Même action que l'entrée « Ajouter aux souhaits » des menus contextuels : voir `toggle_wishlist`.)
-    album_header.wish_btn.connect_clicked(glib::clone!(@strong ui, @strong album_header, @strong current_page_url => move |b| {
-        let url = current_page_url.borrow().clone();
-        let title = album_header.title.label().to_string();
-        if toggle_wishlist(&ui, url, title) {
-            b.set_sensitive(false); // réactivé par `Event::Wishlisted`
+    album_header.wish_btn.connect_clicked(glib::clone!(
+        #[strong]
+        ui,
+        #[strong]
+        album_header,
+        #[strong]
+        current_page_url,
+        move |b| {
+            let url = current_page_url.borrow().clone();
+            let title = album_header.title.label().to_string();
+            if toggle_wishlist(&ui, url, title) {
+                b.set_sensitive(false); // réactivé par `Event::Wishlisted`
+            }
         }
-    }));
+    ));
 }
 
 /// Recherche dans la file de lecture.
 pub(crate) fn wire_queue_search(ui: &Ui) {
     let Ui { queue_search, tracks, rows, .. } = ui.clone();
     // --- Recherche dans la file de lecture (lignes filtrées, insensible casse/accents)
-    queue_search.connect_search_changed(glib::clone!(@strong tracks, @strong rows => move |s| {
-        let q = library::fold(s.text().trim());
-        let tr = tracks.borrow();
-        for (i, (row, _)) in rows.borrow().iter().enumerate() {
-            let Some(t) = tr.get(i) else { continue };
-            let visible = q.is_empty() || library::words_match(&library::fold(&format!("{} {} {}", t.title, t.artist, t.album)), &q);
-            row.set_visible(visible);
+    queue_search.connect_search_changed(glib::clone!(
+        #[strong]
+        tracks,
+        #[strong]
+        rows,
+        move |s| {
+            let q = library::fold(s.text().trim());
+            let tr = tracks.borrow();
+            for (i, (row, _)) in rows.borrow().iter().enumerate() {
+                let Some(t) = tr.get(i) else { continue };
+                let visible = q.is_empty() || library::words_match(&library::fold(&format!("{} {} {}", t.title, t.artist, t.album)), &q);
+                row.set_visible(visible);
+            }
         }
-    }));
+    ));
 }
 
 /// Affiche dans l'Explorer les albums d'un artiste (`url` : racine de son site). `set_text` émet `search-changed`, dont l'anti-rebond
@@ -317,8 +471,11 @@ fn wire_explorer_rows(ui: &Ui, act: &Actions) {
     // ▶ des lignes : album / morceau -> lecture ; artiste -> on lit d'abord la liste de ses sorties (réseau,
     // en arrière-plan), puis `Event::ArtistUrls` lance la lecture de toute la file.
     let play_row: Rc<dyn Fn(char, String, String)> = Rc::new(glib::clone!(
-        @strong load_url, @strong ev_tx
-        => move |kind: char, url: String, title: String| {
+        #[strong]
+        load_url,
+        #[strong]
+        ev_tx,
+        move |kind: char, url: String, title: String| {
             if kind != 'b' {
                 load_url(url);
                 return;
@@ -335,8 +492,17 @@ fn wire_explorer_rows(ui: &Ui, act: &Actions) {
     *xv.play_row.borrow_mut() = Some(play_row);
     // Clic sur une ligne : album/morceau -> lecture ; artiste -> liste de ses sorties.
     xv.view.connect_activate(glib::clone!(
-        @strong xv, @strong load_url, @strong request_artist, @strong search_gen, @strong artist_guard
-        => move |_, pos| {
+        #[strong]
+        xv,
+        #[strong]
+        load_url,
+        #[strong]
+        request_artist,
+        #[strong]
+        search_gen,
+        #[strong]
+        artist_guard,
+        move |_, pos| {
             let Some(obj) = xv.shown.item(pos).and_downcast::<glib::BoxedAnyObject>() else { return };
             let row = obj.borrow::<XRow>();
             if row.kind == 'b' {
@@ -349,9 +515,23 @@ fn wire_explorer_rows(ui: &Ui, act: &Actions) {
 
     // Clic sur le nom de l'artiste (en-tête du lecteur) -> onglet Explorer avec ses albums.
     album_header.artist.connect_clicked(glib::clone!(
-        @strong album_header, @strong view_stack, @strong xv, @strong request_artist, @strong search_gen,
-        @strong current_page_url, @strong header_url, @strong artist_guard
-        => move |_| {
+        #[strong]
+        album_header,
+        #[strong]
+        view_stack,
+        #[strong]
+        xv,
+        #[strong]
+        request_artist,
+        #[strong]
+        search_gen,
+        #[strong]
+        current_page_url,
+        #[strong]
+        header_url,
+        #[strong]
+        artist_guard,
+        move |_| {
             let name = album_header.artist.label().map(|s| s.to_string()).unwrap_or_default();
             if name.trim().is_empty() {
                 return;
@@ -381,40 +561,63 @@ fn wire_explorer_search(ui: &Ui, act: &Actions) {
     // Changer de genre dans une recherche relance la recherche (le filtre est côté serveur). Dans la vue d'un artiste,
     // le filtre est local et déjà appliqué par `explorer`.
     for (_, btn) in &xv.kind_btns {
-        btn.connect_toggled(glib::clone!(@strong xv, @strong request_search => move |b| {
-            let text = xv.search.text().trim().to_string();
-            if b.is_active() && xv.kind_bar.is_visible() && !xv.artist_view.get() && !text.is_empty() {
-                request_search(text);
+        btn.connect_toggled(glib::clone!(
+            #[strong]
+            xv,
+            #[strong]
+            request_search,
+            move |b| {
+                let text = xv.search.text().trim().to_string();
+                if b.is_active() && xv.kind_bar.is_visible() && !xv.artist_view.get() && !text.is_empty() {
+                    request_search(text);
+                }
             }
-        }));
+        ));
     }
     // --- Onglet Explorer : recherche globale + discover (requêtes en arrière-plan)
     // Artiste : liste de ses sorties (grille #music-grid : /album/ + /track/).
     // Recherche : debounce `SEARCH_DEBOUNCE` ; champ vide = retour au discover.
     xv.search.connect_search_changed(glib::clone!(
-        @strong search_gen, @strong request_search, @strong request_discover, @strong artist_guard
-        => move |s| {
+        #[strong]
+        search_gen,
+        #[strong]
+        request_search,
+        #[strong]
+        request_discover,
+        #[strong]
+        artist_guard,
+        move |s| {
             let id = search_gen.get().wrapping_add(1);
             search_gen.set(id);
             let text = s.text().to_string();
-            glib::timeout_add_local_once(SEARCH_DEBOUNCE, glib::clone!(
-                @strong search_gen, @strong request_search, @strong request_discover, @strong artist_guard
-                => move || {
-                    if search_gen.get() != id {
-                        return;
+            glib::timeout_add_local_once(
+                SEARCH_DEBOUNCE,
+                glib::clone!(
+                    #[strong]
+                    search_gen,
+                    #[strong]
+                    request_search,
+                    #[strong]
+                    request_discover,
+                    #[strong]
+                    artist_guard,
+                    move || {
+                        if search_gen.get() != id {
+                            return;
+                        }
+                        // Vue artiste en cours : une recherche avec le même nom est ignorée.
+                        let shown_artist = artist_guard.take();
+                        if !shown_artist.is_empty() && library::fold(&text) == library::fold(&shown_artist) {
+                            return;
+                        }
+                        if text.trim().is_empty() {
+                            request_discover(0, false);
+                        } else {
+                            request_search(text);
+                        }
                     }
-                    // Vue artiste en cours : une recherche avec le même nom est ignorée.
-                    let shown_artist = artist_guard.take();
-                    if !shown_artist.is_empty() && library::fold(&text) == library::fold(&shown_artist) {
-                        return;
-                    }
-                    if text.trim().is_empty() {
-                        request_discover(0, false);
-                    } else {
-                        request_search(text);
-                    }
-                }
-            ));
+                ),
+            );
         }
     ));
 }
@@ -425,58 +628,121 @@ fn wire_explorer_filters(ui: &Ui, act: &Actions) {
     let Actions { request_discover, .. } = act.clone();
     // Filtres discover : combos = relance page 0 ; champs texte = Entrée ; bouton refresh.
     for combo in [&xv.genre, &xv.sort, &xv.time] {
-        combo.connect_notify_local(Some("selected"), glib::clone!(@strong request_discover => move |_, _| request_discover(0, false)));
+        combo.connect_notify_local(
+            Some("selected"),
+            glib::clone!(
+                #[strong]
+                request_discover,
+                move |_, _| request_discover(0, false)
+            ),
+        );
     }
-    xv.tag.connect_activate(glib::clone!(@strong request_discover => move |_| request_discover(0, false)));
-    xv.loc.connect_activate(glib::clone!(@strong xv, @strong request_discover => move |_| {
-        xv.loc_pop.popdown();
-        request_discover(0, false);
-    }));
+    xv.tag.connect_activate(glib::clone!(
+        #[strong]
+        request_discover,
+        move |_| request_discover(0, false)
+    ));
+    xv.loc.connect_activate(glib::clone!(
+        #[strong]
+        xv,
+        #[strong]
+        request_discover,
+        move |_| {
+            xv.loc_pop.popdown();
+            request_discover(0, false);
+        }
+    ));
     // Champ « Lieu » : la frappe propose des villes (recherche de lieux, avec debounce) ; en choisir une filtre côté
     // serveur par son identifiant. Entrée sans choix = filtre sur le texte, côté client, comme avant.
     let loc_debounce = Debounce::default();
-    xv.loc.connect_changed(glib::clone!(@strong xv, @strong ev_tx, @strong request_discover => move |e| {
-        if xv.loc_silent.get() {
-            return;
-        }
-        xv.loc_id.set(0); // le texte a changé : le lieu choisi ne vaut plus
-        let text = e.text().trim().to_string();
-        loc_debounce.call(Duration::from_millis(350), glib::clone!(@strong xv, @strong ev_tx, @strong request_discover => move || {
-            if text.is_empty() {
-                xv.loc_pop.popdown();
-                request_discover(0, false); // champ vidé : retour à « partout »
-            } else if text.chars().count() < 2 {
-                xv.loc_pop.popdown();
-            } else {
-                spawn_event(&ev_tx, move || {
-                    let result = discover::search_places(&text, 10).map_err(err_text);
-                    Event::Places { query: text, result }
-                });
+    xv.loc.connect_changed(glib::clone!(
+        #[strong]
+        xv,
+        #[strong]
+        ev_tx,
+        #[strong]
+        request_discover,
+        move |e| {
+            if xv.loc_silent.get() {
+                return;
             }
-        }));
-    }));
-    xv.loc_list.connect_row_activated(glib::clone!(@strong xv, @strong request_discover => move |_, row| {
-        let Some(place) = xv.loc_places.borrow().get(row.index() as usize).cloned() else { return };
-        xv.loc_silent.set(true);
-        xv.loc.set_text(&place.fullname);
-        xv.loc.set_position(-1);
-        xv.loc_silent.set(false);
-        xv.loc_id.set(place.id);
-        xv.loc_pop.popdown();
-        request_discover(0, false);
-    }));
+            xv.loc_id.set(0); // le texte a changé : le lieu choisi ne vaut plus
+            let text = e.text().trim().to_string();
+            loc_debounce.call(
+                Duration::from_millis(350),
+                glib::clone!(
+                    #[strong]
+                    xv,
+                    #[strong]
+                    ev_tx,
+                    #[strong]
+                    request_discover,
+                    move || {
+                        if text.is_empty() {
+                            xv.loc_pop.popdown();
+                            request_discover(0, false); // champ vidé : retour à « partout »
+                        } else if text.chars().count() < 2 {
+                            xv.loc_pop.popdown();
+                        } else {
+                            spawn_event(&ev_tx, move || {
+                                let result = discover::search_places(&text, 10).map_err(err_text);
+                                Event::Places { query: text, result }
+                            });
+                        }
+                    }
+                ),
+            );
+        }
+    ));
+    xv.loc_list.connect_row_activated(glib::clone!(
+        #[strong]
+        xv,
+        #[strong]
+        request_discover,
+        move |_, row| {
+            let Some(place) = xv.loc_places.borrow().get(row.index() as usize).cloned() else { return };
+            xv.loc_silent.set(true);
+            xv.loc.set_text(&place.fullname);
+            xv.loc.set_position(-1);
+            xv.loc_silent.set(false);
+            xv.loc_id.set(place.id);
+            xv.loc_pop.popdown();
+            request_discover(0, false);
+        }
+    ));
     // Tag : changement de texte (même sans Entrée) = relance avec debounce.
     let tag_debounce = Debounce::default();
-    xv.tag.connect_changed(glib::clone!(@strong request_discover => move |_| {
-        tag_debounce.call(Duration::from_millis(500), glib::clone!(@strong request_discover => move || request_discover(0, false)));
-    }));
-    xv.refresh_btn.connect_clicked(glib::clone!(@strong request_discover => move |_| request_discover(0, false)));
-    xv.more_btn.connect_clicked(glib::clone!(@strong request_discover, @strong x_state => move |_| {
-        // x_state contient la prochaine page non lue (peut être > page demandée
-        // si des filtres ont forcé le balayage de plusieurs pages).
-        let (page, _) = *x_state.borrow();
-        request_discover(page, true);
-    }));
+    xv.tag.connect_changed(glib::clone!(
+        #[strong]
+        request_discover,
+        move |_| {
+            tag_debounce.call(
+                Duration::from_millis(500),
+                glib::clone!(
+                    #[strong]
+                    request_discover,
+                    move || request_discover(0, false)
+                ),
+            );
+        }
+    ));
+    xv.refresh_btn.connect_clicked(glib::clone!(
+        #[strong]
+        request_discover,
+        move |_| request_discover(0, false)
+    ));
+    xv.more_btn.connect_clicked(glib::clone!(
+        #[strong]
+        request_discover,
+        #[strong]
+        x_state,
+        move |_| {
+            // x_state contient la prochaine page non lue (peut être > page demandée
+            // si des filtres ont forcé le balayage de plusieurs pages).
+            let (page, _) = *x_state.borrow();
+            request_discover(page, true);
+        }
+    ));
 }
 
 /// Téléchargement mp3 de l'album affiché et dossier de téléchargement (entrée du menu d'en-tête).
@@ -484,24 +750,38 @@ pub(crate) fn wire_downloads(ui: &Ui) {
     let ui = ui.clone(); // valeur possédée : `glib::clone!` ne s'applique pas à une référence
     let Ui { account_btn, dir_item, album_header, current_page_url, batch_banner, batch_stop, .. } = ui.clone();
     // --- Téléchargement en lot : le bouton du bandeau demande l'arrêt (effectif après l'album en cours).
-    batch_banner.connect_button_clicked(glib::clone!(@strong batch_banner => move |_| {
-        batch_stop.store(true, std::sync::atomic::Ordering::Relaxed);
-        batch_banner.set_title("Annulation après l'album en cours…");
-        batch_banner.set_button_label(None);
-    }));
-    // --- Téléchargement de l'album affiché en mp3 (hors ligne), dans le dossier de téléchargement
-    album_header.dl_btn.connect_clicked(glib::clone!(@strong current_page_url, @strong ui => move |_| {
-        let url = current_page_url.borrow().clone();
-        if local::page_kind(&url).is_none() {
-            return;
+    batch_banner.connect_button_clicked(glib::clone!(
+        #[strong]
+        batch_banner,
+        move |_| {
+            batch_stop.store(true, std::sync::atomic::Ordering::Relaxed);
+            batch_banner.set_title("Annulation après l'album en cours…");
+            batch_banner.set_button_label(None);
         }
-        start_single_download(url, &ui, false);
-    }));
+    ));
+    // --- Téléchargement de l'album affiché en mp3 (hors ligne), dans le dossier de téléchargement
+    album_header.dl_btn.connect_clicked(glib::clone!(
+        #[strong]
+        current_page_url,
+        #[strong]
+        ui,
+        move |_| {
+            let url = current_page_url.borrow().clone();
+            if local::page_kind(&url).is_none() {
+                return;
+            }
+            start_single_download(url, &ui, false);
+        }
+    ));
     // --- Dossier de téléchargement mp3 (entrée du menu d'en-tête)
-    dir_item.connect_clicked(glib::clone!(@strong ui => move |_| {
-        account_btn.popdown();
-        choose_download_dir(&ui);
-    }));
+    dir_item.connect_clicked(glib::clone!(
+        #[strong]
+        ui,
+        move |_| {
+            account_btn.popdown();
+            choose_download_dir(&ui);
+        }
+    ));
 }
 
 /// Onglets, dans l'ordre de `Ui::build` : Ctrl+1 … Ctrl+6.
@@ -541,41 +821,45 @@ pub(crate) fn wire_shortcuts(ui: &Ui) {
     // s'il y a quelque chose à vider ; sinon l'événement continue (popovers, boîtes de dialogue…).
     let capture = gtk::EventControllerKey::new();
     capture.set_propagation_phase(gtk::PropagationPhase::Capture);
-    capture.connect_key_pressed(glib::clone!(@strong ui => move |_, keyval, keycode, state| {
-        let ctrl_only = state.contains(M::CONTROL_MASK) && !state.intersects(M::ALT_MASK | M::SUPER_MASK | M::SHIFT_MASK);
-        let no_mod = !state.intersects(M::CONTROL_MASK | M::ALT_MASK | M::SUPER_MASK | M::SHIFT_MASK);
-        if ctrl_only {
-            // Touche physique « 1 » … « 6 » (codes 10 à 15) : marche aussi en AZERTY, où Ctrl+& n'est pas Ctrl+1 ;
-            // repli sur le caractère (pavé numérique).
-            let by_code = if (10..=15).contains(&keycode) { Some((keycode - 10) as usize) } else { None };
-            let by_char = keyval.to_unicode().and_then(|c| c.to_digit(10)).filter(|d| (1..=6).contains(d)).map(|d| d as usize - 1);
-            if let Some(i) = by_code.or(by_char) {
-                ui.view_stack.set_visible_child_name(TABS[i]);
-                return glib::Propagation::Stop;
-            }
-            if keyval == Key::f || keyval == Key::F {
-                let tab = ui.view_stack.visible_child_name().unwrap_or_default();
-                if let Some((search, _)) = tab_fields(&ui, &tab) {
-                    search.grab_focus();
-                    search.select_region(0, -1);
+    capture.connect_key_pressed(glib::clone!(
+        #[strong]
+        ui,
+        move |_, keyval, keycode, state| {
+            let ctrl_only = state.contains(M::CONTROL_MASK) && !state.intersects(M::ALT_MASK | M::SUPER_MASK | M::SHIFT_MASK);
+            let no_mod = !state.intersects(M::CONTROL_MASK | M::ALT_MASK | M::SUPER_MASK | M::SHIFT_MASK);
+            if ctrl_only {
+                // Touche physique « 1 » … « 6 » (codes 10 à 15) : marche aussi en AZERTY, où Ctrl+& n'est pas Ctrl+1 ;
+                // repli sur le caractère (pavé numérique).
+                let by_code = if (10..=15).contains(&keycode) { Some((keycode - 10) as usize) } else { None };
+                let by_char = keyval.to_unicode().and_then(|c| c.to_digit(10)).filter(|d| (1..=6).contains(d)).map(|d| d as usize - 1);
+                if let Some(i) = by_code.or(by_char) {
+                    ui.view_stack.set_visible_child_name(TABS[i]);
+                    return glib::Propagation::Stop;
                 }
-                return glib::Propagation::Stop;
-            }
-        }
-        if no_mod && keyval == Key::Escape {
-            let tab = ui.view_stack.visible_child_name().unwrap_or_default();
-            if let Some((search, others)) = tab_fields(&ui, &tab) {
-                let mut cleared = clear_text(&search);
-                for e in &others {
-                    cleared |= clear_text(e);
-                }
-                if cleared {
+                if keyval == Key::f || keyval == Key::F {
+                    let tab = ui.view_stack.visible_child_name().unwrap_or_default();
+                    if let Some((search, _)) = tab_fields(&ui, &tab) {
+                        search.grab_focus();
+                        search.select_region(0, -1);
+                    }
                     return glib::Propagation::Stop;
                 }
             }
+            if no_mod && keyval == Key::Escape {
+                let tab = ui.view_stack.visible_child_name().unwrap_or_default();
+                if let Some((search, others)) = tab_fields(&ui, &tab) {
+                    let mut cleared = clear_text(&search);
+                    for e in &others {
+                        cleared |= clear_text(e);
+                    }
+                    if cleared {
+                        return glib::Propagation::Stop;
+                    }
+                }
+            }
+            glib::Propagation::Proceed
         }
-        glib::Propagation::Proceed
-    }));
+    ));
     ui.window.add_controller(capture);
 
     // Phase normale (après le widget qui a le focus) : un champ de texte garde ses espaces, un bouton garde son activation ;

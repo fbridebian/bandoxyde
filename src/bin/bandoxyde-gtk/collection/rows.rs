@@ -69,7 +69,7 @@ fn add_right_click_menu(expander: &gtk::TreeExpander, item: &gtk::ListItem, row_
     right_click.connect_pressed(move |g, _, x, y| {
         let Some(item) = weak.upgrade() else { return };
         let Some(target) = target_of(&item) else { return };
-        let widget = g.widget();
+        let Some(widget) = g.widget() else { return };
         let menu = row_menu.borrow().clone();
         if let Some(f) = menu {
             g.set_state(gtk::EventSequenceState::Claimed);
@@ -162,11 +162,17 @@ fn unbind_row(item: &gtk::ListItem, covers: &CoverCache) {
 /// élément, nombre d'éléments), niveau 1 = élément (titre, type) ; un clic sur un élément le charge.
 pub(super) fn build_row_factory(covers: &Rc<CoverCache>, play_artist: &PlayArtist, row_menu: &RowMenu) -> gtk::SignalListItemFactory {
     let factory = gtk::SignalListItemFactory::new();
-    factory.connect_setup(glib::clone!(@strong play_artist, @strong row_menu => move |_, item| {
-        if let Some(item) = item.downcast_ref::<gtk::ListItem>() {
-            setup_row(item, &play_artist, &row_menu);
+    factory.connect_setup(glib::clone!(
+        #[strong]
+        play_artist,
+        #[strong]
+        row_menu,
+        move |_, item| {
+            if let Some(item) = item.downcast_ref::<gtk::ListItem>() {
+                setup_row(item, &play_artist, &row_menu);
+            }
         }
-    }));
+    ));
     factory.connect_bind({
         let covers = covers.clone();
         move |_, item| {
