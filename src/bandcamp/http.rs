@@ -14,6 +14,12 @@ static AGENT: OnceLock<ureq::Agent> = OnceLock::new();
 /// Intervalle minimal entre deux requêtes vers bandcamp.com (évite les 429 de rate-limiting).
 const MIN_REQ_INTERVAL: Duration = Duration::from_millis(300);
 
+/// Pause entre deux éléments d'un travail de fond long (lecture de pages en arrière-plan, pré-téléchargement, lot de
+/// téléchargements). C'est la seule pause « de politesse » de l'appli : la cadence minimale (`MIN_REQ_INTERVAL`) et l'attente
+/// après un 429 s'appliquent d'elles-mêmes à chaque requête, mais Bandcamp limite aussi le VOLUME (~100 pages d'affilée avant un
+/// 429) : un travail qui en enchaîne des centaines doit donc ralentir. Voir `bulk_pause`.
+const BULK_PAUSE: Duration = Duration::from_millis(700);
+
 /// Cadence des requêtes vers bandcamp.com, partagée par tous les threads.
 #[derive(Default)]
 struct Pacing {
@@ -89,6 +95,12 @@ static RATE_LIMIT_HOOK: Mutex<Option<RateLimitHook>> = Mutex::new(None);
 /// Enregistre (ou remplace) le rappel de notification des pauses 429 ; sans lui, seul stderr est informé.
 pub fn set_rate_limit_hook(f: impl Fn(Duration) + Send + Sync + 'static) {
     *lock_or_recover(&RATE_LIMIT_HOOK) = Some(Box::new(f));
+}
+
+/// À appeler entre deux éléments d'un travail de fond qui enchaîne des requêtes vers Bandcamp (voir `BULK_PAUSE`). Les actions
+/// de la personne (lire un album, ouvrir une page) ne s'en servent pas : la cadence minimale des requêtes leur suffit.
+pub fn bulk_pause() {
+    std::thread::sleep(BULK_PAUSE);
 }
 
 fn notify_rate_limit(wait: Duration) {
@@ -229,13 +241,20 @@ pub(crate) fn join_location(current: &str, loc: &str) -> String {
         return loc.to_string();
     }
     let scheme_end = current.find("://").map(|i| i + 3).unwrap_or(0);
-    let host_end = current[scheme_end..].find('/').map(|i| i + scheme_end).unwrap_or(current.len());
-    let base = &current[..host_end];
-    if loc.starts_with('/') {
-        format!("{base}{loc}")
-    } else {
-        format!("{base}/{loc}")
+    if let Some(rest) = loc.strip_prefix("//") {
+        // Relative au protocole : `//hote/chemin` garde le schéma de la page courante.
+        return format!("{}//{rest}", &current[..scheme_end.saturating_sub(2)]);
     }
+    // Ni la requête ni le fragment de la page courante ne comptent pour résoudre un chemin relatif.
+    let current = current.split(['?', '#']).next().unwrap_or(current);
+    let host_end = current[scheme_end..].find('/').map(|i| i + scheme_end).unwrap_or(current.len());
+    let (base, path) = current.split_at(host_end);
+    if loc.starts_with('/') {
+        return format!("{base}{loc}");
+    }
+    // Chemin relatif : on part du « dossier » de la page courante (jusqu'à son dernier « / »). Les segments `..` ne sont pas résolus.
+    let dir = path.rfind('/').map_or("/", |i| &path[..=i]);
+    format!("{base}{dir}{loc}")
 }
 
 /// Télécharge une page HTML. Le cookie `identity` n'est joint que pour les domaines bandcamp.com (`is_cookie_target`) ;
@@ -400,5 +419,18 @@ mod tests {
         assert_eq!(join_location("https://a.bandcamp.com/album/x", "/album/y"), "https://a.bandcamp.com/album/y");
         assert_eq!(join_location("https://a.bandcamp.com", "z"), "https://a.bandcamp.com/z");
         assert_eq!(join_location("https://a.bandcamp.com/x", "https://b.com/y"), "https://b.com/y");
+    }
+
+    #[test]
+    fn redirect_join_relative_paths_and_protocol_relative() {
+        // Chemin relatif : on part du dossier de la page courante.
+        assert_eq!(join_location("https://a.bandcamp.com/album/x", "y"), "https://a.bandcamp.com/album/y");
+        assert_eq!(join_location("https://a.bandcamp.com/album/", "y"), "https://a.bandcamp.com/album/y");
+        // Requête et fragment de la page courante ne comptent pas (même s'ils contiennent un « / »).
+        assert_eq!(join_location("https://a.bandcamp.com/album/x?q=a/b#f/g", "y"), "https://a.bandcamp.com/album/y");
+        assert_eq!(join_location("https://a.bandcamp.com?q=a/b", "/z"), "https://a.bandcamp.com/z");
+        // Relatif au protocole : garde le schéma de la page courante.
+        assert_eq!(join_location("https://a.bandcamp.com/x", "//f.bcbits.com/i.jpg"), "https://f.bcbits.com/i.jpg");
+        assert_eq!(join_location("http://a.bandcamp.com/x", "//f.bcbits.com/i.jpg"), "http://f.bcbits.com/i.jpg");
     }
 }

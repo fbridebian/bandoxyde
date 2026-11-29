@@ -1,0 +1,60 @@
+# Threads et verrous
+
+Page de référence : qui possède quoi, qui parle à qui, et quels verrous ne jamais imbriquer. À relire avant d'ajouter un thread, un
+`Mutex` ou un `static`. Les détails de chaque module sont dans `ARCHITECTURE.md`.
+
+## Qui possède quoi
+
+| Thread | Possède | Ne doit jamais |
+|---|---|---|
+| **Fil GTK** (boucle principale) | Tous les widgets, l'état `Rc<RefCell<…>>` / `Rc<Cell<…>>` de l'interface (dont les verrous logiques `downloading`, `syncing`, `busy`), MPRIS (`glib::spawn_future_local`) | Bloquer : réseau, disque, trousseau D-Bus. Tout passe par un thread de fond |
+| **Thread audio** (`audio.rs`) | Le `Player` (rodio n'est pas `Send`), la file, l'ordre de lecture (`Sequencer`), le moteur des demandes de lecture (`requests.rs`) | Faire du réseau ou lire un fichier : `Player::request_*` lance le chargement dans un fil et rend la main |
+| **Fils de chargement de piste** (un par demande, `Player::spawn_load`) | Rien : ils renvoient leurs octets au `Player` par un canal (`loaded_tx` → `poll_load`) | Toucher au `Player` |
+| **Fils d'action** (`spawn_event`, `thread::spawn` des modules `actions`, `downloads`, `local_page`…) | Un travail ponctuel (requête, lecture ou écriture de fichiers) | Toucher aux widgets : le résultat revient par `Event` |
+| **Fils de pochettes** (`cover_cache.rs`, `COVER_WORKERS`) | Le récepteur partagé des URLs (`Arc<Mutex<Receiver>>`) | Tenir ce verrou pendant `covers::fetch` : un seul fil téléchargerait à la fois |
+| **Fils de lecture de fond** (`collection/workers.rs`, lot de téléchargements) | Un travail long, entrecoupé de `bandcamp::bulk_pause()` | Enchaîner des requêtes sans pause |
+
+## Qui parle à qui
+
+- **Interface → thread audio** : `mpsc::Sender<Cmd>` (`events.rs`). Une commande n'attend jamais de réponse.
+- **Thread audio → interface** et **tout fil de fond → interface** : `async_channel::Sender<Event>`, traité par `handlers/` sur le fil
+  GTK. Depuis un fil : `send_blocking` (ou `spawn_event`) ; depuis le fil GTK : `try_send`, jamais `send_blocking`.
+- **Fils de chargement → `Player`** : un canal `mpsc` interne. Chaque demande de lecture porte un numéro (`ticket`) ; le résultat d'une
+  demande abandonnée (nouvelle demande, arrêt, nouvelle file) est ignoré à son arrivée.
+- **Fin de fil de fond qui relâche un verrou logique** : `DoneGuard` (`guard.rs`), pour que l'événement de fin parte même si le fil
+  panique. Sans lui, l'interface reste bloquée jusqu'au redémarrage.
+
+## Verrous et état global du noyau
+
+Tous les `Mutex` se prennent avec `lock_or_recover` (`lock.rs`) : un verrou empoisonné par une panique est repris, pas propagé. Les
+données protégées sont des caches, des compteurs ou des fichiers écrits de façon atomique, que chaque opération laisse valides.
+
+| Verrou | Protège | Où |
+|---|---|---|
+| `STORE_LOCK` + verrou de fichier `store.lock` (`store_lock()`) | Les cycles lire → modifier → réécrire de `local.rs` (playlists) et de `offline` (`index.json`), entre threads **et** entre processus | `fsutil.rs` |
+| `INDEX_CACHE` | Copie en mémoire de `index.json` (`shared_index`) | `offline/index.rs` |
+| `PACING` | Cadence minimale des requêtes et pause après un 429 | `bandcamp/http.rs` |
+| `RATE_LIMIT_HOOK` | Rappel « Bandcamp limite les requêtes » (toast) | `bandcamp/http.rs` |
+| `IN_FLIGHT` | Pages en cours de chargement (pas de doublon) | `infocache.rs` |
+| `CURSORS` | Curseurs de pagination de la dernière recherche Explorer | `discover.rs` |
+| `Prefetch.slot`, `.fails`, `.inflight` | Octets pré-téléchargés de la piste suivante, échecs, téléchargements en cours | `player.rs` |
+
+## Règles
+
+1. **`store_lock()` n'est pas réentrant** : ne jamais l'imbriquer (deadlock). Ne jamais le tenir pendant une requête réseau ; le tenir
+   pendant tout le cycle lire → modifier → réécrire, pas moins. Les fonctions `offline` qui modifient l'index le font sous ce verrou ;
+   les lectures (`shared_index`, `is_downloaded`) ne le prennent pas.
+2. **Ordre des verrous** : `store_lock` puis `INDEX_CACHE`, jamais l'inverse (`save_index` vide la copie en mémoire sous `store_lock` ;
+   `shared_index` ne prend que `INDEX_CACHE`). Ne jamais prendre `store_lock` en tenant `INDEX_CACHE`.
+3. **Ne jamais dormir ni faire d'entrée-sortie en tenant un `Mutex` du noyau.** `throttle()` relâche `PACING` avant son `sleep` : un
+   `while let` ou un `match` sur `pacing().…` le garderait pris pendant tout le corps (voir le commentaire dans `throttle`).
+4. **`RATE_LIMIT_HOOK` reste pris pendant l'appel du rappel** : le rappel ne doit ni bloquer, ni appeler `set_rate_limit_hook`
+   (deadlock). Celui de l'interface fait un `try_send`, rien d'autre.
+5. **Le `Prefetch` ne prend qu'un verrou à la fois** (`slot`, `fails` ou `inflight`) : ne pas les imbriquer. `take_or_wait` attend un
+   pré-téléchargement en cours par sondage (sommeil entre deux essais, aucun verrou tenu) ; le fil de pré-téléchargement dépose ses octets
+   (`put`) AVANT de lever sa réservation (`end`), et lève toujours celle-ci, même sur panique.
+6. **Un nouveau thread qui parle à l'interface passe par `Event`** (`spawn_event`, ou `DoneGuard` s'il relâche un verrou logique). Il
+   ne capture ni widget ni `Rc` (non `Send`).
+7. **Un nouveau `static` ou `Mutex` global** s'ajoute à la table ci-dessus, avec son ordre vis-à-vis des autres verrous.
+8. **Pauses vers Bandcamp** : la cadence des requêtes est appliquée à chaque requête ; les travaux de fond qui en enchaînent des
+   centaines appellent `bandcamp::bulk_pause()` entre deux éléments. Pas de `sleep` propre à un module.

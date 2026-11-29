@@ -1,13 +1,36 @@
 //! Écriture d'un album sur disque : pistes mp3, pochette, `album.json`, mise en place atomique et mise à jour de l'index.
 
 use super::albums::album_from_dir;
-use super::index::{load_index, save_index, IndexEntry};
+use super::index::{load_index_for_update, save_index, IndexEntry};
 use super::paths::{album_dir_for, sanitize};
 use crate::bandcamp::{self, Album, Track};
 use crate::fsutil::now_secs as now;
 use anyhow::{bail, Context, Result};
 use std::fs;
 use std::path::{Path, PathBuf};
+
+/// Résultat de l'écriture d'un album : son dossier, les pistes obtenues et celles en échec.
+#[derive(Debug, Clone)]
+pub struct DownloadedAlbum {
+    pub dir: PathBuf,
+    /// Pistes mp3 écrites sur le disque.
+    pub saved: usize,
+    /// Pistes en échec (flux vide ou illisible), « titre (cause) ». Vide : toutes les pistes ont été obtenues.
+    pub failed: Vec<String>,
+}
+
+/// Téléchargement d'album interrompu à la demande de l'appelant (voir `download_album_with`) : rien n'a été écrit ni modifié.
+/// À reconnaître par `error.downcast_ref::<DownloadCancelled>()`.
+#[derive(Debug)]
+pub struct DownloadCancelled;
+
+impl std::fmt::Display for DownloadCancelled {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("téléchargement annulé")
+    }
+}
+
+impl std::error::Error for DownloadCancelled {}
 
 /// Remplace `dir` par `staging` (le nouvel album complet). L'ancien contenu n'est supprimé qu'une fois le
 /// nouveau en place ; si la mise en place échoue, l'ancien album est remis tel quel.
@@ -33,7 +56,14 @@ pub(super) fn swap_into_place(staging: &Path, dir: &Path) -> Result<()> {
 /// Télécharge un album en mp3 dans `<root>/<Artiste>/<Album>/` et met à jour l'index.
 /// Renvoie le dossier créé. Les pistes en échec sont signalées mais n'empêchent pas
 /// le téléchargement des autres.
-pub fn download_album(album: &Album, root: &Path) -> Result<PathBuf> {
+pub fn download_album(album: &Album, root: &Path) -> Result<DownloadedAlbum> {
+    download_album_with(album, root, &mut |_, _| true)
+}
+
+/// Comme `download_album`, avec un suivi : `progress(n, total)` est appelé avant chaque piste (`n` à partir de 1) et renvoie
+/// `false` pour annuler. L'annulation supprime le dossier temporaire et renvoie `DownloadCancelled` : un album déjà présent et
+/// l'index ne sont pas touchés. Une annulation demandée pendant la dernière piste n'est pas vue : l'album est alors terminé.
+pub fn download_album_with(album: &Album, root: &Path, progress: &mut dyn FnMut(usize, usize) -> bool) -> Result<DownloadedAlbum> {
     let dir = album_dir_for(&album.info, root);
     // Tout est écrit dans un dossier temporaire voisin, puis mis en place d'un coup : une interruption
     // (disque plein, coupure) ne laisse jamais un album tronqué, et un album déjà téléchargé n'est
@@ -46,7 +76,11 @@ pub fn download_album(album: &Album, root: &Path) -> Result<PathBuf> {
     let mut ok = 0usize;
     let mut errors: Vec<String> = vec![];
     let mut tracks: Vec<Track> = vec![];
-    for t in &album.tracks {
+    for (i, t) in album.tracks.iter().enumerate() {
+        if !progress(i + 1, album.tracks.len()) {
+            let _ = fs::remove_dir_all(&staging); // seul le dossier temporaire part
+            return Err(anyhow::Error::new(DownloadCancelled));
+        }
         let fname = format!("{:02} - {}.mp3", t.number, sanitize(&t.title));
         let dest = staging.join(&fname);
         match bandcamp::download(&t.stream_url) {
@@ -101,7 +135,7 @@ pub fn download_album(album: &Album, root: &Path) -> Result<PathBuf> {
     // Index : page de l'album + page de chaque morceau pointent vers ce dossier.
     // (verrou tenu pendant tout le cycle : un autre téléchargement terminé en même temps ne doit pas écraser cette mise à jour)
     let _guard = crate::fsutil::store_lock();
-    let mut idx = load_index(root);
+    let mut idx = load_index_for_update(root)?;
     let entry = IndexEntry { dir: dir.clone(), title: album.info.title.clone(), artist: album.info.artist.clone(), at: now(), tracks: ok };
     idx.albums.insert(album.info.url.clone(), entry.clone());
     if let Some(u) = &album.info.page_album_url {
@@ -117,5 +151,5 @@ pub fn download_album(album: &Album, root: &Path) -> Result<PathBuf> {
     if !errors.is_empty() {
         eprintln!("{} piste(s) en échec : {}", errors.len(), errors.join(" ; "));
     }
-    Ok(dir)
+    Ok(DownloadedAlbum { dir, saved: ok, failed: errors })
 }

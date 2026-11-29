@@ -6,7 +6,6 @@ use crate::prelude::*;
 pub(super) fn on_misc(ui: &Ui, act: &Actions, ev: Event) {
     let Ui { toasts, covers, xv, downloading, batch_banner, .. } = ui;
     let Actions { rebuild_albums, rebuild_playlists, request, load_artist, .. } = act;
-    let is_download_done = matches!(ev, Event::DownloadDone(_));
     match ev {
         Event::Error(msg) | Event::Info(msg) => {
             toasts.add_toast(toast(&msg));
@@ -31,7 +30,7 @@ pub(super) fn on_misc(ui: &Ui, act: &Actions, ev: Event) {
             sync_header_buttons(ui); // réactive aussi le ♥ (désactivé pendant la requête)
         }
         Event::BatchProgress { index, total, label } => {
-            batch_banner.set_title(&format!("Téléchargement {index}/{total} : {label}"));
+            batch_banner.set_title(&progress_title(index, total, &label));
         }
         Event::BatchDone(summary) => {
             batch_banner.set_revealed(false);
@@ -41,10 +40,7 @@ pub(super) fn on_misc(ui: &Ui, act: &Actions, ev: Event) {
             }
             toasts.add_toast(toast(&summary.message()));
         }
-        Event::Toast(result) | Event::DownloadDone(result) => {
-            if is_download_done {
-                downloading.set(false); // fin d'un album seul (un lot relâche le verrou à `BatchDone`)
-            }
+        Event::Toast(result) => {
             if result.is_ok() {
                 rebuild_albums(); // un album vient peut-être d'être téléchargé (ou le dossier a changé) : « Albums locaux » à jour
             }

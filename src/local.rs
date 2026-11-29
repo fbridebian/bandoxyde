@@ -71,8 +71,6 @@ pub struct LocalEntry {
     /// Album d'origine quand l'entrée est un morceau (lu à la racine de `data-tralbum`).
     #[serde(default)]
     pub album_url: Option<String>,
-    #[serde(default)]
-    pub added_at: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -115,7 +113,7 @@ pub fn load() -> Result<LocalDb> {
 
 fn save_in(base: &Path, db: &LocalDb) -> Result<()> {
     // Écriture atomique, fichier créé directement en 0600 (plus de fenêtre où il serait lisible par tous).
-    crate::fsutil::save_private(&db_path_in(base), &serde_json::to_vec_pretty(db)?)?;
+    crate::fsutil::save_private_durable(&db_path_in(base), &serde_json::to_vec_pretty(db)?)?;
     Ok(())
 }
 
@@ -335,7 +333,6 @@ pub fn entry_from_url(url: &str, identity: Option<&str>) -> Result<LocalEntry> {
         artist: info.artist,
         art_url: info.art_url,
         album_url,
-        added_at: now(),
     })
 }
 
@@ -458,7 +455,6 @@ mod tests {
             artist: "Artiste".into(),
             art_url: None,
             album_url: None,
-            added_at: 0,
         }
     }
 
@@ -627,7 +623,6 @@ mod tests {
                     artist: "A".into(),
                     art_url: None,
                     album_url: None,
-                    added_at: 0,
                 },
                 LocalEntry {
                     kind: EntryKind::Track,
@@ -636,7 +631,6 @@ mod tests {
                     artist: "B".into(),
                     art_url: None,
                     album_url: Some("https://a.bandcamp.com/album/z".into()),
-                    added_at: 0,
                 },
             ],
             created_at: 0,

@@ -642,6 +642,45 @@ fn wire_explorer_filters(ui: &Ui, act: &Actions) {
         request_discover,
         move |_| request_discover(0, false)
     ));
+    wire_explorer_location(&xv, &ev_tx, &request_discover);
+    // Tag : changement de texte (même sans Entrée) = relance avec debounce.
+    let tag_debounce = Debounce::default();
+    xv.tag.connect_changed(glib::clone!(
+        #[strong]
+        request_discover,
+        move |_| {
+            tag_debounce.call(
+                Duration::from_millis(500),
+                glib::clone!(
+                    #[strong]
+                    request_discover,
+                    move || request_discover(0, false)
+                ),
+            );
+        }
+    ));
+    xv.refresh_btn.connect_clicked(glib::clone!(
+        #[strong]
+        request_discover,
+        move |_| request_discover(0, false)
+    ));
+    xv.more_btn.connect_clicked(glib::clone!(
+        #[strong]
+        request_discover,
+        #[strong]
+        x_state,
+        move |_| {
+            // x_state contient la prochaine page non lue (peut être > page demandée
+            // si des filtres ont forcé le balayage de plusieurs pages).
+            let (page, _) = *x_state.borrow();
+            request_discover(page, true);
+        }
+    ));
+}
+
+/// Champ « Lieu » de l'Explorer : Entrée relance la recherche ; la frappe propose des villes (recherche de lieux, avec debounce) ;
+/// en choisir une filtre côté serveur par son identifiant.
+fn wire_explorer_location(xv: &Rc<ExplorerView>, ev_tx: &async_channel::Sender<Event>, request_discover: &Rc<dyn Fn(u32, bool)>) {
     xv.loc.connect_activate(glib::clone!(
         #[strong]
         xv,
@@ -710,52 +749,19 @@ fn wire_explorer_filters(ui: &Ui, act: &Actions) {
             request_discover(0, false);
         }
     ));
-    // Tag : changement de texte (même sans Entrée) = relance avec debounce.
-    let tag_debounce = Debounce::default();
-    xv.tag.connect_changed(glib::clone!(
-        #[strong]
-        request_discover,
-        move |_| {
-            tag_debounce.call(
-                Duration::from_millis(500),
-                glib::clone!(
-                    #[strong]
-                    request_discover,
-                    move || request_discover(0, false)
-                ),
-            );
-        }
-    ));
-    xv.refresh_btn.connect_clicked(glib::clone!(
-        #[strong]
-        request_discover,
-        move |_| request_discover(0, false)
-    ));
-    xv.more_btn.connect_clicked(glib::clone!(
-        #[strong]
-        request_discover,
-        #[strong]
-        x_state,
-        move |_| {
-            // x_state contient la prochaine page non lue (peut être > page demandée
-            // si des filtres ont forcé le balayage de plusieurs pages).
-            let (page, _) = *x_state.borrow();
-            request_discover(page, true);
-        }
-    ));
 }
 
 /// Téléchargement mp3 de l'album affiché et dossier de téléchargement (entrée du menu d'en-tête).
 pub(crate) fn wire_downloads(ui: &Ui) {
     let ui = ui.clone(); // valeur possédée : `glib::clone!` ne s'applique pas à une référence
     let Ui { account_btn, dir_item, album_header, current_page_url, batch_banner, batch_stop, .. } = ui.clone();
-    // --- Téléchargement en lot : le bouton du bandeau demande l'arrêt (effectif après l'album en cours).
+    // --- Téléchargement (album seul ou lot) : le bouton du bandeau demande l'arrêt (effectif après la piste en cours).
     batch_banner.connect_button_clicked(glib::clone!(
         #[strong]
         batch_banner,
         move |_| {
             batch_stop.store(true, std::sync::atomic::Ordering::Relaxed);
-            batch_banner.set_title("Annulation après l'album en cours…");
+            batch_banner.set_title("Annulation après la piste en cours…");
             batch_banner.set_button_label(None);
         }
     ));
@@ -770,7 +776,7 @@ pub(crate) fn wire_downloads(ui: &Ui) {
             if local::page_kind(&url).is_none() {
                 return;
             }
-            start_single_download(url, &ui, false);
+            download_page(&ui, url);
         }
     ));
     // --- Dossier de téléchargement mp3 (entrée du menu d'en-tête)

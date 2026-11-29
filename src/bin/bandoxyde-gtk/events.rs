@@ -81,9 +81,6 @@ pub(crate) enum Event {
     LocalAlbums(Vec<offline::LocalAlbum>),
     /// Message simple affiché en toast (ex. dossier de téléchargement modifié). Un succès relit « Albums locaux ».
     Toast(Result<String, String>),
-    /// Fin d'un téléchargement d'album seul (`start_single_download`) : message de succès ou d'erreur. Relâche le verrou
-    /// `downloading` et, en cas de succès, relit « Albums locaux ».
-    DownloadDone(Result<String, String>),
     /// Résultats de l'onglet Explorer (recherche globale ou discover) : lignes + total serveur.
     Explorer {
         mode: XMode,

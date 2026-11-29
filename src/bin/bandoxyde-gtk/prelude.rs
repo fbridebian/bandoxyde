@@ -7,7 +7,7 @@ pub(crate) use bandoxyde::discover::{self, DiscoverParams, GENRES, SORTS, TIME_W
 pub(crate) use bandoxyde::library::{self, Msg};
 pub(crate) use bandoxyde::local;
 pub(crate) use bandoxyde::offline;
-pub(crate) use bandoxyde::player::{Player, Poll, RepeatMode};
+pub(crate) use bandoxyde::player::{Playback, Player, Poll, Progress, RepeatMode};
 pub(crate) use bandoxyde::playlists::{PlaylistPage, PlaylistSummary};
 pub(crate) use bandoxyde::{covers, infocache, locations, now_secs, secrets, tags};
 pub(crate) use gtk::glib;
@@ -26,7 +26,7 @@ pub(crate) use crate::collection::*; // ListView, ListEntry, LocFilter, Debounce
 pub(crate) use crate::common::*; // State, identity, err_text, spawn_event, toast, icon_button, fmt_duration…
 pub(crate) use crate::cover_cache::*; // CoverCache
 pub(crate) use crate::dialogs::*; // show_login
-pub(crate) use crate::downloads::*; // start_single_download, start_batch_download, download_displayed, download_playlist_albums…
+pub(crate) use crate::downloads::*; // download_page, confirm_artist_download, download_displayed, download_playlist_albums…
 pub(crate) use crate::events::*; // Cmd, Event
 pub(crate) use crate::explorer::*; // ExplorerView, build_explorer_page
 pub(crate) use crate::guard::*; // DoneGuard

@@ -30,7 +30,6 @@ pub(crate) async fn handle_event(ui: &Ui, act: &Actions, mpris: &Option<MprisPla
         Event::Error(_)
         | Event::Info(_)
         | Event::Toast(_)
-        | Event::DownloadDone(_)
         | Event::Wishlisted { .. }
         | Event::BatchProgress { .. }
         | Event::BatchDone(_)

@@ -42,7 +42,8 @@ pub fn save(identity: &str) -> Result<Stored> {
     }
     let path = file_path()?;
     // Écriture atomique directement en 0600 (dossier en 0700).
-    crate::fsutil::save_private(&path, identity.as_bytes()).with_context(|| format!("écriture de {} impossible", path.display()))?;
+    crate::fsutil::save_private_durable(&path, identity.as_bytes())
+        .with_context(|| format!("écriture de {} impossible", path.display()))?;
     Ok(Stored::File(path))
 }
 

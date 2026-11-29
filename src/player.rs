@@ -3,20 +3,27 @@
 
 use crate::bandcamp::{self, Track};
 use crate::lock::lock_or_recover;
+use crate::requests::{Deck, Nav, Requests};
 use crate::sequence::Sequencer;
 use anyhow::{anyhow, Context, Result};
 use rodio::cpal::traits::{DeviceTrait, HostTrait};
 use rodio::{cpal, Decoder, OutputStream, OutputStreamHandle, Sink, Source};
 use std::collections::{HashMap, HashSet};
 use std::io::Cursor;
-use std::sync::{Arc, Mutex};
+use std::sync::{mpsc, Arc, Mutex};
 use std::time::Duration;
 
+pub use crate::requests::Progress;
 pub use crate::sequence::RepeatMode;
 
 /// Nombre maximal de tentatives de pré-téléchargement par piste : évite de marteler
 /// une URL morte (souvent expirée) à chaque tick de la boucle d'interface.
 const MAX_PREFETCH_TRIES: u32 = 3;
+/// Attente maximale d'un pré-téléchargement en cours que l'on veut jouer (`Prefetch::take_or_wait`) : passé ce délai, on
+/// télécharge la piste soi-même plutôt que d'attendre un fil qui se serait perdu.
+const PREFETCH_WAIT: Duration = Duration::from_secs(90);
+/// Intervalle de vérification pendant cette attente.
+const PREFETCH_POLL: Duration = Duration::from_millis(50);
 
 /// La boucle d'interface relance `prefetch_next` tant que la piste n'est pas prête :
 /// au-delà de MAX_PREFETCH_TRIES échecs, on abandonne (la piste sera sautée à l'avance auto).
@@ -59,7 +66,7 @@ fn track_key(t: &Track) -> String {
 /// Octets d'une piste, partagés entre le lecteur, le tampon de pré-téléchargement et le décodeur sans jamais être recopiés :
 /// le `Vec<u8>` lu ou téléchargé est simplement placé dans un `Arc` (alors que `Arc<[u8]>::from(Vec<u8>)` recopie tout le tampon).
 #[derive(Clone)]
-struct AudioBytes(Arc<Vec<u8>>);
+pub(crate) struct AudioBytes(Arc<Vec<u8>>);
 
 impl From<Vec<u8>> for AudioBytes {
     fn from(v: Vec<u8>) -> Self {
@@ -96,6 +103,29 @@ impl Prefetch {
         } else {
             None
         }
+    }
+    /// Prend les octets de `key`. Si leur pré-téléchargement est en cours, attend qu'il se termine (au plus `PREFETCH_WAIT`)
+    /// plutôt que de télécharger deux fois la même piste. `None` : rien de prêt (pas de pré-téléchargement, ou échec).
+    /// Ne tient aucun verrou pendant l'attente.
+    fn take_or_wait(&self, key: &str) -> Option<AudioBytes> {
+        let deadline = std::time::Instant::now() + PREFETCH_WAIT;
+        loop {
+            if let Some(b) = self.take_for(key) {
+                return Some(b);
+            }
+            if !self.is_inflight(key) {
+                // Le fil dépose les octets (`put`) AVANT de se retirer (`end`) : un dernier essai évite de manquer une arrivée
+                // survenue entre les deux vérifications.
+                return self.take_for(key);
+            }
+            if std::time::Instant::now() >= deadline {
+                return None;
+            }
+            std::thread::sleep(PREFETCH_POLL);
+        }
+    }
+    fn is_inflight(&self, key: &str) -> bool {
+        lock_or_recover(&self.inflight).contains(key)
     }
     fn peek_for(&self, key: &str) -> Option<AudioBytes> {
         let g = lock_or_recover(&self.slot);
@@ -135,21 +165,27 @@ fn pick_fresh<'a>(list: &'a [Track], wanted: &Track) -> Option<&'a Track> {
         .or_else(|| (list.len() == 1).then(|| &list[0]))
 }
 
-/// Octets d'une piste : fichier mp3 local (`local_file`, ou album téléchargé retrouvé par l'index hors ligne)
-/// s'il existe, sinon flux téléchargé.
+/// Octets d'une piste lisibles sans réseau : fichier mp3 local (`local_file`, ou album téléchargé retrouvé par l'index
+/// hors ligne). `None` : la piste doit être téléchargée.
+fn local_bytes(t: &Track) -> Option<Result<AudioBytes>> {
+    if let Some(p) = &t.local_file {
+        return Some(std::fs::read(p).with_context(|| format!("lecture de {} impossible", p.display())).map(AudioBytes::from));
+    }
+    // Album téléchargé et retrouvé sur disque (file chargée depuis le réseau, donc sans `local_file`) :
+    // on lit toujours le fichier local, jamais le réseau.
+    let bytes = crate::offline::find_local_track(t, &crate::offline::offline_roots()).and_then(|p| std::fs::read(p).ok())?;
+    Some(Ok(bytes.into()))
+}
+
+/// Octets d'une piste : fichier mp3 local (voir `local_bytes`) s'il existe, sinon flux téléchargé. Bloque le temps du réseau :
+/// le lecteur l'appelle donc toujours depuis un fil de chargement (`Deck::spawn_load`), jamais depuis le thread audio.
 ///
 /// Les adresses de flux sont signées et finissent par expirer. Si le téléchargement échoue, on relit
 /// la page d'origine (une seule fois) pour obtenir une adresse fraîche. Renvoie aussi cette nouvelle
 /// adresse quand elle a dû être renouvelée, pour que l'appelant la garde.
 fn track_bytes(t: &Track, identity: Option<&str>) -> Result<(AudioBytes, Option<String>)> {
-    if let Some(p) = &t.local_file {
-        let bytes = std::fs::read(p).with_context(|| format!("lecture de {} impossible", p.display()))?;
-        return Ok((bytes.into(), None));
-    }
-    // Album téléchargé et retrouvé sur disque (file chargée depuis le réseau, donc sans `local_file`) :
-    // on lit toujours le fichier local, jamais le réseau.
-    if let Some(bytes) = crate::offline::find_local_track(t, &crate::offline::offline_roots()).and_then(|p| std::fs::read(p).ok()) {
-        return Ok((bytes.into(), None));
+    if let Some(local) = local_bytes(t) {
+        return local.map(|bytes| (bytes, None));
     }
     let first = match bandcamp::download(&t.stream_url) {
         Ok(b) => return Ok((b.into(), None)),
@@ -166,11 +202,11 @@ fn track_bytes(t: &Track, identity: Option<&str>) -> Result<(AudioBytes, Option<
     Ok((bytes.into(), Some(url)))
 }
 
-/// Sens de la navigation qui démarre une piste (pour tenir l'historique du mode aléatoire à jour).
-#[derive(Clone, Copy)]
-enum Nav {
-    Forward,
-    Back,
+/// Résultat du chargement d'une piste (fichier ou réseau), rendu au lecteur par le fil qui l'a fait (voir `Player::poll_load`).
+struct Loaded {
+    /// Demande à laquelle il répond : si elle a été abandonnée entre-temps, le résultat est ignoré.
+    ticket: u64,
+    result: Result<(AudioBytes, Option<String>)>,
 }
 
 pub struct Player {
@@ -186,12 +222,11 @@ pub struct Player {
     queue: Vec<Track>,
     current: usize,
     volume: f32,
-    /// Données de la piste en cours, gardées pour pouvoir se déplacer sans retélécharger.
-    bytes: Option<AudioBytes>,
+    /// Données de la piste en cours, avec sa clé (`track_key`) : gardées pour se déplacer sans retélécharger, et pour rejouer la
+    /// même piste (répéter le morceau, clic sur la ligne jouée) sans la recharger. Clé vide : octets à ne pas réutiliser.
+    bytes: Option<(String, AudioBytes)>,
     /// Piste suivante pré-téléchargée : évite le blanc entre deux pistes (voir `Prefetch`).
     prefetch: Arc<Prefetch>,
-    /// Titres des pistes sautées par `next_skipping_errors` (flux illisible), vidés par `drain_skipped`.
-    skipped: Vec<String>,
     /// Position de départ du sink actuel (non nulle après un déplacement).
     base: Duration,
     /// Ordre de lecture : suivant, précédent, lecture aléatoire, répétition (voir `Sequencer`).
@@ -203,6 +238,42 @@ pub struct Player {
     appended: Option<(usize, AudioBytes)>,
     /// Enchaînement gapless activé (désactivable avec BANDOXYDE_NOGAPLESS).
     gapless: bool,
+    /// Demandes de lecture : la demande en attente d'un chargement, les pistes sautées (voir `requests.rs`).
+    requests: Requests,
+    /// Canal par lequel les fils de chargement rendent leur résultat (lu par `poll_load`).
+    loaded_tx: mpsc::Sender<Loaded>,
+    loaded_rx: mpsc::Receiver<Loaded>,
+}
+
+/// Ce que l'interface demande au lecteur : `Player` en production, un faux lecteur dans les tests du thread audio
+/// (`bin/bandoxyde-gtk/audio.rs`), sans carte son. Les méthodes propres au client terminal (`play_index`, `next_skipping_errors`…)
+/// restent des méthodes de `Player`.
+pub trait Playback {
+    fn set_queue(&mut self, tracks: Vec<Track>);
+    fn enqueue(&mut self, tracks: Vec<Track>);
+    fn set_identity(&mut self, identity: Option<String>);
+    fn request_play(&mut self, index: usize) -> Progress;
+    fn request_next(&mut self, auto: bool) -> Progress;
+    fn request_previous(&mut self) -> Progress;
+    fn poll_load(&mut self) -> Progress;
+    fn is_loading(&self) -> bool;
+    fn cancel_load(&mut self);
+    fn stop(&mut self);
+    fn has_sink(&self) -> bool;
+    fn is_paused(&self) -> bool;
+    fn toggle_pause(&mut self) -> bool;
+    fn drain_skipped(&mut self) -> Vec<String>;
+    fn seek(&mut self, secs: f64) -> Result<()>;
+    fn position(&self) -> f64;
+    fn set_volume(&mut self, v: f32);
+    fn shuffle(&self) -> bool;
+    fn set_shuffle(&mut self, on: bool);
+    fn toggle_shuffle(&mut self) -> bool;
+    fn repeat(&self) -> RepeatMode;
+    fn set_repeat(&mut self, r: RepeatMode);
+    fn cycle_repeat(&mut self) -> RepeatMode;
+    fn poll(&mut self) -> Poll;
+    fn prefetch_next(&self);
 }
 
 impl Player {
@@ -221,6 +292,7 @@ impl Player {
             .unwrap_or(0x9E37_79B9_7F4A_7C15);
         let mut seq = Sequencer::new(seed);
         seq.reset(queue.len());
+        let (loaded_tx, loaded_rx) = mpsc::channel();
         Ok(Self {
             _stream,
             handle,
@@ -233,56 +305,15 @@ impl Player {
             volume: 1.0,
             bytes: None,
             prefetch: Arc::new(Prefetch::default()),
-            skipped: Vec::new(),
             base: Duration::ZERO,
             seq,
             identity: None,
             appended: None,
             gapless: std::env::var_os("BANDOXYDE_NOGAPLESS").is_none(),
+            requests: Requests::default(),
+            loaded_tx,
+            loaded_rx,
         })
-    }
-
-    /// Remplace la file (sans lancer la lecture).
-    pub fn set_queue(&mut self, queue: Vec<Track>) {
-        self.stop();
-        self.queue = queue;
-        self.current = 0;
-        self.seq.reset(self.queue.len());
-        self.prefetch.clear_slot();
-        self.prefetch.clear_fails();
-    }
-
-    /// Ajoute des pistes à la fin de la file, sans interrompre la lecture ni changer la piste en cours.
-    pub fn enqueue(&mut self, tracks: Vec<Track>) {
-        let by = tracks.len();
-        self.queue.extend(tracks);
-        self.seq.extend(by);
-    }
-
-    /// Cookie de session (ou `None` après déconnexion), utilisé pour renouveler les flux expirés.
-    pub fn set_identity(&mut self, identity: Option<String>) {
-        self.identity = identity;
-    }
-
-    /// Arrête la lecture et abandonne la piste chaînée en gapless ; la file est conservée.
-    pub fn stop(&mut self) {
-        self.appended = None;
-        if let Some(s) = self.sink.take() {
-            s.stop();
-        }
-    }
-
-    /// Une piste est chargée (en lecture ou en pause).
-    pub fn has_sink(&self) -> bool {
-        self.sink.is_some()
-    }
-
-    /// Volume absolu (0.0 – 1.5).
-    pub fn set_volume(&mut self, v: f32) {
-        self.volume = v.clamp(0.0, 1.5);
-        if let Some(s) = &self.sink {
-            s.set_volume(self.volume);
-        }
     }
 
     /// File d'attente complète.
@@ -300,70 +331,78 @@ impl Player {
         self.queue.get(self.current)
     }
 
-    /// Joue la piste `index` de la file.
+    /// Joue la piste `index` de la file, en attendant son téléchargement s'il le faut (API synchrone : client terminal).
+    /// L'interface graphique utilise `request_play`, qui ne bloque jamais.
     pub fn play_index(&mut self, index: usize) -> Result<()> {
-        self.play_inner(index, Nav::Forward)
+        let step = self.request_play(index);
+        match self.settle(step) {
+            Progress::Failed { error, .. } => Err(error),
+            _ => Ok(()),
+        }
     }
 
-    fn play_inner(&mut self, index: usize, nav: Nav) -> Result<()> {
-        let track = self.queue.get(index).context("index hors file")?.clone();
-        // Octets déjà pré-téléchargés pour CETTE piste : démarrage immédiat.
-        // Le téléchargement a lieu AVANT d'arrêter l'ancien morceau : si l'URL a expiré,
-        // la lecture en cours continue au lieu de s'interrompre en silence.
-        let bytes: AudioBytes = match self.prefetch.take_for(&track_key(&track)) {
-            Some(b) => b,
-            None => {
-                let (b, fresh) = track_bytes(&track, self.identity.as_deref())?;
-                if let Some(url) = fresh {
-                    self.queue[index].stream_url = url; // garde l'adresse renouvelée pour la suite
+    /// Fait travailler le moteur des demandes (`requests.rs`) avec ce lecteur. Le moteur est sorti du lecteur le temps de l'appel :
+    /// il emprunte ainsi le lecteur en entier (`Deck`) sans conflit d'emprunt. Rien de ce que le moteur appelle ne lit `requests`.
+    fn drive<R>(&mut self, f: impl FnOnce(&mut Requests, &mut Self) -> R) -> R {
+        let mut requests = std::mem::take(&mut self.requests);
+        let out = f(&mut requests, self);
+        self.requests = requests;
+        out
+    }
+
+    /// Attend la fin des téléchargements tant que la demande reste en `Loading` (API synchrone).
+    fn settle(&mut self, mut step: Progress) -> Progress {
+        while matches!(step, Progress::Loading) {
+            step = self.wait_load();
+        }
+        step
+    }
+
+    /// Bloque jusqu'au résultat du téléchargement de la demande en cours.
+    fn wait_load(&mut self) -> Progress {
+        loop {
+            match self.loaded_rx.recv() {
+                Ok(Loaded { ticket, result }) => {
+                    if let Some(step) = self.drive(|requests, deck| requests.finish(deck, ticket, result)) {
+                        return step;
+                    }
                 }
-                b
+                Err(_) => {
+                    self.requests.cancel();
+                    return Progress::Failed { error: anyhow!("téléchargement interrompu"), auto: false };
+                }
             }
-        };
-        self.bytes = Some(bytes);
+        }
+    }
+
+    /// Démarre la piste dont les octets sont prêts : elle devient la piste en cours et remplace (et stoppe) l'ancienne.
+    fn start_loaded(&mut self, index: usize, nav: Nav, bytes: AudioBytes) -> Result<()> {
+        self.keep_bytes(index, bytes);
         self.current = index;
         match nav {
             Nav::Forward => self.seq.play(index),
             Nav::Back => self.seq.commit_back(index),
         }
-        let r = self.start_at(Duration::ZERO, false); // remplace (et stoppe) l'ancien sink
+        let r = self.start_at(Duration::ZERO, false);
+        if r.is_err() {
+            // Octets indécodables : on les garde (comme avant) mais ils ne serviront pas à rejouer cette piste.
+            if let Some((key, _)) = self.bytes.as_mut() {
+                key.clear();
+            }
+        }
         self.prefetch_next();
         r
     }
 
-    /// Pré-télécharge la piste suivante en arrière-plan (évite le blanc entre deux pistes).
-    pub fn prefetch_next(&self) {
-        // Si une piste est déjà enchaînée (gapless), la suivante à préparer est celle d'après.
-        let expected = match &self.appended {
-            Some((i, _)) => self.seq.after(*i),
-            None => self.seq.peek(),
-        };
-        let Some(expected) = expected else { return };
-        let Some(next_ref) = self.queue.get(expected) else { return };
-        let key = track_key(next_ref);
-        if self.prefetch.has(&key) {
-            return;
-        }
-        if !retry_prefetch(self.prefetch.tries(&key)) {
-            return; // URL morte : on arrête de réessayer en boucle
-        }
-        if !self.prefetch.begin(&key) {
-            return; // déjà en cours de téléchargement
-        }
-        let next = next_ref.clone(); // le clone n'a lieu qu'ici, pas à chaque sondage
-        let (pf, identity) = (self.prefetch.clone(), self.identity.clone());
-        std::thread::spawn(move || {
-            match track_bytes(&next, identity.as_deref()) {
-                Ok((bytes, _)) => pf.put(key.clone(), bytes),
-                Err(_) => pf.bump(&key),
-            }
-            pf.end(&key);
-        });
+    /// Retient les octets de la piste `index` de la file, avec sa clé.
+    fn keep_bytes(&mut self, index: usize, bytes: AudioBytes) {
+        let key = self.queue.get(index).map(track_key).unwrap_or_default();
+        self.bytes = Some((key, bytes));
     }
 
     /// (Re)lance la piste en cours à `start`, éventuellement en pause.
     fn start_at(&mut self, start: Duration, paused: bool) -> Result<()> {
-        let bytes = self.bytes.clone().context("aucune piste chargée")?;
+        let bytes = self.bytes.as_ref().map(|(_, b)| b.clone()).context("aucune piste chargée")?;
         let source = Decoder::new(Cursor::new(bytes)).context("décodage mp3 impossible")?;
 
         // Qualité : si la piste n'a pas la fréquence de la sortie, rodio rééchantillonne
@@ -412,8 +451,251 @@ impl Player {
         }
     }
 
+    /// Enchaînement automatique en fin de piste, en sautant les flux illisibles (API synchrone : client terminal) :
+    /// repeat One rejoue le morceau en cours, sinon on avance (avec bouclage si repeat = All). Voir `request_next`.
+    pub fn next_auto_skipping_errors(&mut self) -> Result<bool> {
+        self.next_sync(true)
+    }
+
+    /// Avance à la piste suivante en sautant celles dont le flux est illisible (adresse expirée et
+    /// impossible à renouveler…). `Ok(false)` = fin de file ; les titres sautés sont ensuite lisibles
+    /// via `drain_skipped`. API synchrone (client terminal) ; voir `request_next`.
+    pub fn next_skipping_errors(&mut self) -> Result<bool> {
+        self.next_sync(false)
+    }
+
+    fn next_sync(&mut self, auto: bool) -> Result<bool> {
+        let step = self.request_next(auto);
+        match self.settle(step) {
+            Progress::Started(_) => Ok(true),
+            Progress::Failed { error, .. } => Err(error),
+            _ => Ok(false),
+        }
+    }
+
+    /// Piste précédente : en lecture aléatoire, celle jouée juste avant (historique). API synchrone (client terminal) ;
+    /// voir `request_previous`.
+    pub fn previous(&mut self) -> Result<()> {
+        let step = self.request_previous();
+        match self.settle(step) {
+            Progress::Failed { error, .. } => Err(error),
+            _ => Ok(()),
+        }
+    }
+
+    /// Ajoute `delta` au volume (borné à 0,0–1,5) et renvoie le nouveau volume.
+    pub fn change_volume(&mut self, delta: f32) -> f32 {
+        self.volume = (self.volume + delta).clamp(0.0, 1.5);
+        if let Some(s) = &self.sink {
+            s.set_volume(self.volume);
+        }
+        self.volume
+    }
+
+    /// Ajoute la piste `idx` à la suite dans le sink en cours (gapless), si ses octets sont
+    /// préchargés et si son format correspond exactement à la sortie ouverte — sinon, on
+    /// laisse le sink se vider et l'enchaînement classique (`request_next`)
+    /// reprendra avec réouverture de la sortie si besoin.
+    fn try_append(&mut self, idx: usize) {
+        if self.appended.is_some() {
+            return;
+        }
+        let Some(key) = self.queue.get(idx).map(track_key) else { return };
+        let Some(bytes) = self.prefetch.peek_for(&key) else { return };
+        let Ok(src) = Decoder::new(Cursor::new(bytes.clone())) else { return };
+        if src.sample_rate() != self.stream_rate || src.channels() != self.stream_channels {
+            return;
+        }
+        let Some(sink) = self.sink.as_ref() else { return };
+        sink.append(src);
+        if std::env::var_os("BANDOXYDE_DEBUG").is_some() {
+            eprintln!("[gapless] piste {idx} ajoutee a la suite dans le sink courant");
+        }
+        self.prefetch.take_for(&key); // les octets sont désormais dans le sink
+        self.appended = Some((idx, bytes));
+        self.prefetch_next(); // prépare la piste d'après
+    }
+}
+
+/// Ce que le moteur des demandes de lecture (`requests.rs`) demande au lecteur.
+impl Deck for Player {
+    type Bytes = AudioBytes;
+
+    fn track(&self, index: usize) -> Option<Track> {
+        self.queue.get(index).cloned()
+    }
+
+    /// Seuls des octets déjà en mémoire sont pris ici : le tampon de pré-téléchargement, ou la piste en cours (répéter le morceau,
+    /// clic sur la ligne jouée). Le thread audio ne fait ni réseau ni lecture de fichier (un montage lent, un NAS, le bloquerait
+    /// comme le réseau) : fichier local et téléchargement passent par `spawn_load`.
+    fn ready_bytes(&mut self, track: &Track) -> Option<AudioBytes> {
+        let key = track_key(track);
+        if let Some(bytes) = self.prefetch.take_for(&key) {
+            return Some(bytes);
+        }
+        self.bytes.as_ref().filter(|(k, _)| *k == key).map(|(_, b)| b.clone())
+    }
+
+    /// Charge `track` (fichier local ou réseau) dans un fil ; le résultat revient par `loaded_rx` (voir `poll_load`).
+    fn spawn_load(&mut self, ticket: u64, track: Track) {
+        let (tx, identity, prefetch) = (self.loaded_tx.clone(), self.identity.clone(), self.prefetch.clone());
+        std::thread::spawn(move || {
+            // Une panique ne doit pas laisser la demande attendre indéfiniment : elle devient une erreur ordinaire.
+            let load = || match prefetch.take_or_wait(&track_key(&track)) {
+                // Cette piste est en cours de pré-téléchargement : on attend ce téléchargement au lieu d'en lancer un second.
+                Some(bytes) => Ok((bytes, None)),
+                None => track_bytes(&track, identity.as_deref()),
+            };
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(load))
+                .unwrap_or_else(|_| Err(anyhow!("erreur interne pendant le chargement")));
+            let _ = tx.send(Loaded { ticket, result });
+        });
+    }
+
+    fn start(&mut self, index: usize, nav: Nav, bytes: AudioBytes) -> Result<()> {
+        self.start_loaded(index, nav, bytes)
+    }
+
+    fn renew_url(&mut self, index: usize, url: String) {
+        if let Some(t) = self.queue.get_mut(index) {
+            t.stream_url = url; // garde l'adresse renouvelée pour la suite
+        }
+    }
+}
+
+impl Playback for Player {
+    /// Remplace la file (sans lancer la lecture).
+    fn set_queue(&mut self, queue: Vec<Track>) {
+        self.stop();
+        self.requests.cancel(); // une demande en cours portait sur les indices de l'ancienne file
+        self.queue = queue;
+        self.current = 0;
+        self.seq.reset(self.queue.len());
+        self.prefetch.clear_slot();
+        self.prefetch.clear_fails();
+    }
+
+    /// Ajoute des pistes à la fin de la file, sans interrompre la lecture ni changer la piste en cours.
+    fn enqueue(&mut self, tracks: Vec<Track>) {
+        let by = tracks.len();
+        self.queue.extend(tracks);
+        self.seq.extend(by);
+    }
+
+    /// Cookie de session (ou `None` après déconnexion), utilisé pour renouveler les flux expirés.
+    fn set_identity(&mut self, identity: Option<String>) {
+        self.identity = identity;
+    }
+
+    /// Arrête la lecture et abandonne la piste chaînée en gapless ; la file est conservée.
+    fn stop(&mut self) {
+        self.appended = None;
+        if let Some(s) = self.sink.take() {
+            s.stop();
+        }
+    }
+
+    /// Une piste est chargée (en lecture ou en pause).
+    fn has_sink(&self) -> bool {
+        self.sink.is_some()
+    }
+
+    /// Volume absolu (0.0 – 1.5).
+    fn set_volume(&mut self, v: f32) {
+        self.volume = v.clamp(0.0, 1.5);
+        if let Some(s) = &self.sink {
+            s.set_volume(self.volume);
+        }
+    }
+
+    /// Demande la lecture de la piste `index` sans bloquer. Octets déjà pré-téléchargés : la piste démarre tout de suite
+    /// (`Started`). Sinon le chargement (fichier ou réseau) part dans un fil (`Loading`), la lecture en cours continue
+    /// (elle n'est interrompue qu'une fois la nouvelle piste prête : une adresse expirée ne coupe donc pas le son) et
+    /// `poll_load` rendra le résultat. Une nouvelle demande abandonne la précédente.
+    fn request_play(&mut self, index: usize) -> Progress {
+        if index >= self.queue.len() {
+            return Progress::Failed { error: anyhow!("index hors file"), auto: false };
+        }
+        self.drive(|requests, deck| requests.begin(deck, vec![(index, Nav::Forward)], false, false))
+    }
+
+    /// Demande la piste suivante, sans bloquer (voir `request_play`), en sautant celles dont le flux est illisible : elles sont
+    /// ensuite lisibles par `drain_skipped`. `auto` : fin de piste (enchaînement automatique), où « répéter le morceau » rejoue la
+    /// piste en cours.
+    fn request_next(&mut self, auto: bool) -> Progress {
+        let mut todo: Vec<(usize, Nav)> = Vec::new();
+        if auto && self.seq.repeat() == RepeatMode::One && !self.queue.is_empty() {
+            todo.push((self.current, Nav::Forward));
+        }
+        todo.extend(self.seq.candidates().into_iter().map(|i| (i, Nav::Forward)));
+        if todo.is_empty() {
+            return Progress::EndOfQueue { auto };
+        }
+        self.drive(|requests, deck| requests.begin(deck, todo, true, auto))
+    }
+
+    /// Demande la piste précédente, sans bloquer (voir `request_play`) : en lecture aléatoire, celle jouée juste avant (historique).
+    fn request_previous(&mut self) -> Progress {
+        match self.seq.back() {
+            Some(i) => self.drive(|requests, deck| requests.begin(deck, vec![(i, Nav::Back)], false, false)),
+            None => Progress::EndOfQueue { auto: false },
+        }
+    }
+
+    /// Une demande de lecture attend-elle un téléchargement ?
+    fn is_loading(&self) -> bool {
+        self.requests.is_loading()
+    }
+
+    /// Abandonne la demande de lecture en attente (la lecture en cours n'est pas touchée).
+    fn cancel_load(&mut self) {
+        self.requests.cancel();
+    }
+
+    /// Reprend les téléchargements terminés, sans attendre. Renvoie la suite de la demande en cours : `Started`, `Failed`,
+    /// `EndOfQueue`, ou `Loading` si la piste suivante à essayer doit elle aussi être téléchargée ; `Idle` s'il n'y a rien de nouveau.
+    fn poll_load(&mut self) -> Progress {
+        while let Ok(Loaded { ticket, result }) = self.loaded_rx.try_recv() {
+            if let Some(step) = self.drive(|requests, deck| requests.finish(deck, ticket, result)) {
+                return step;
+            }
+        }
+        Progress::Idle
+    }
+
+    /// Pré-télécharge la piste suivante en arrière-plan (évite le blanc entre deux pistes).
+    fn prefetch_next(&self) {
+        // Si une piste est déjà enchaînée (gapless), la suivante à préparer est celle d'après.
+        let expected = match &self.appended {
+            Some((i, _)) => self.seq.after(*i),
+            None => self.seq.peek(),
+        };
+        let Some(expected) = expected else { return };
+        let Some(next_ref) = self.queue.get(expected) else { return };
+        let key = track_key(next_ref);
+        if self.prefetch.has(&key) {
+            return;
+        }
+        if !retry_prefetch(self.prefetch.tries(&key)) {
+            return; // URL morte : on arrête de réessayer en boucle
+        }
+        if !self.prefetch.begin(&key) {
+            return; // déjà en cours de téléchargement
+        }
+        let next = next_ref.clone(); // le clone n'a lieu qu'ici, pas à chaque sondage
+        let (pf, identity) = (self.prefetch.clone(), self.identity.clone());
+        std::thread::spawn(move || {
+            // Même une panique doit lever la réservation (`end`) : sinon la piste resterait « en cours » pour toujours.
+            match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| track_bytes(&next, identity.as_deref()))) {
+                Ok(Ok((bytes, _))) => pf.put(key.clone(), bytes),
+                _ => pf.bump(&key),
+            }
+            pf.end(&key);
+        });
+    }
+
     /// Se déplace dans la piste en cours (en secondes).
-    pub fn seek(&mut self, secs: f64) -> Result<()> {
+    fn seek(&mut self, secs: f64) -> Result<()> {
         if self.sink.is_none() {
             return Ok(());
         }
@@ -428,93 +710,57 @@ impl Player {
     }
 
     /// Position de lecture dans la piste, en secondes.
-    pub fn position(&self) -> f64 {
+    fn position(&self) -> f64 {
         self.sink.as_ref().map_or(0.0, |s| (self.base + s.get_pos()).as_secs_f64())
     }
 
     /// Vrai si une piste est chargée et en pause.
-    pub fn is_paused(&self) -> bool {
+    fn is_paused(&self) -> bool {
         self.sink.as_ref().is_some_and(|s| s.is_paused())
     }
 
     /// Lecture aléatoire activée ?
-    pub fn shuffle(&self) -> bool {
+    fn shuffle(&self) -> bool {
         self.seq.shuffle()
     }
 
     /// Active ou désactive l'aléatoire ; la prochaine piste est repréparée.
-    pub fn set_shuffle(&mut self, on: bool) {
+    fn set_shuffle(&mut self, on: bool) {
         self.seq.set_shuffle(on);
         self.prefetch_next();
     }
 
     /// Inverse l'aléatoire et renvoie le nouvel état.
-    pub fn toggle_shuffle(&mut self) -> bool {
+    fn toggle_shuffle(&mut self) -> bool {
         self.set_shuffle(!self.seq.shuffle());
         self.seq.shuffle()
     }
 
     /// Mode de répétition courant.
-    pub fn repeat(&self) -> RepeatMode {
+    fn repeat(&self) -> RepeatMode {
         self.seq.repeat()
     }
 
     /// Change le mode de répétition ; la prochaine piste est repréparée (le bouclage de fin de file change).
-    pub fn set_repeat(&mut self, r: RepeatMode) {
+    fn set_repeat(&mut self, r: RepeatMode) {
         self.seq.set_repeat(r);
         self.prefetch_next(); // le bouclage de fin de file change la « prochaine » piste
     }
 
     /// Passe au mode de répétition suivant (voir `RepeatMode::cycle`) et le renvoie.
-    pub fn cycle_repeat(&mut self) -> RepeatMode {
+    fn cycle_repeat(&mut self) -> RepeatMode {
         let r = self.seq.repeat().cycle();
         self.set_repeat(r);
         r
     }
 
-    /// Enchaînement automatique en fin de piste, en sautant les flux illisibles :
-    /// repeat One rejoue le morceau en cours, sinon on avance (avec bouclage si repeat = All).
-    pub fn next_auto_skipping_errors(&mut self) -> Result<bool> {
-        if self.seq.repeat() == RepeatMode::One && !self.queue.is_empty() && self.play_index(self.current).is_ok() {
-            return Ok(true);
-        }
-        self.next_skipping_errors()
-    }
-
-    /// Avance à la piste suivante en sautant celles dont le flux est illisible (adresse expirée et
-    /// impossible à renouveler…). `Ok(false)` = fin de file ; les titres sautés sont ensuite lisibles
-    /// via `drain_skipped`. Les candidates viennent de l'ordre de lecture : une piste en échec
-    /// laisse donc la place à la suivante (et non à elle-même, ce qui bloquait la lecture).
-    pub fn next_skipping_errors(&mut self) -> Result<bool> {
-        self.skipped.clear();
-        let candidates = self.seq.candidates();
-        if candidates.is_empty() {
-            return Ok(false);
-        }
-        for i in candidates {
-            match self.play_index(i) {
-                Ok(()) => return Ok(true),
-                Err(e) => self.skipped.push(format!("{} ({e:#})", self.queue[i].title)),
-            }
-        }
-        Err(anyhow!("pistes illisibles : {}", self.skipped.join(" ; ")))
-    }
-
     /// Vide la liste des pistes sautées par `next_skipping_errors`.
-    pub fn drain_skipped(&mut self) -> Vec<String> {
-        std::mem::take(&mut self.skipped)
-    }
-
-    /// Piste précédente : en lecture aléatoire, celle jouée juste avant (historique).
-    pub fn previous(&mut self) -> Result<()> {
-        match self.seq.back() {
-            Some(i) => self.play_inner(i, Nav::Back),
-            None => Ok(()),
-        }
+    fn drain_skipped(&mut self) -> Vec<String> {
+        self.requests.drain_skipped()
     }
 
     /// Bascule pause / lecture ; renvoie vrai si le lecteur est en pause après l'appel.
-    pub fn toggle_pause(&mut self) -> bool {
+    fn toggle_pause(&mut self) -> bool {
         match &self.sink {
             Some(s) if s.is_paused() => {
                 s.play();
@@ -528,18 +774,9 @@ impl Player {
         }
     }
 
-    /// Ajoute `delta` au volume (borné à 0,0–1,5) et renvoie le nouveau volume.
-    pub fn change_volume(&mut self, delta: f32) -> f32 {
-        self.volume = (self.volume + delta).clamp(0.0, 1.5);
-        if let Some(s) = &self.sink {
-            s.set_volume(self.volume);
-        }
-        self.volume
-    }
-
     /// Sondage périodique de la boucle d'interface :
     /// détecte le démarrage de la piste enchaînée en gapless et les fins de piste.
-    pub fn poll(&mut self) -> Poll {
+    fn poll(&mut self) -> Poll {
         if self.sink.is_none() {
             return Poll::Playing;
         }
@@ -548,7 +785,7 @@ impl Player {
             // La source en file est devenue la source en cours (len est passé de 2 à 1).
             if let Some((i, bytes)) = self.appended.take_if(|_| len == 1) {
                 self.current = i;
-                self.bytes = Some(bytes);
+                self.keep_bytes(i, bytes);
                 self.base = Duration::ZERO;
                 self.seq.play(i);
                 self.prefetch_next();
@@ -577,30 +814,6 @@ impl Player {
             }
         }
         Poll::Playing
-    }
-
-    /// Ajoute la piste `idx` à la suite dans le sink en cours (gapless), si ses octets sont
-    /// préchargés et si son format correspond exactement à la sortie ouverte — sinon, on
-    /// laisse le sink se vider et l'enchaînement classique (`next_auto_skipping_errors`)
-    /// reprendra avec réouverture de la sortie si besoin.
-    fn try_append(&mut self, idx: usize) {
-        if self.appended.is_some() {
-            return;
-        }
-        let Some(key) = self.queue.get(idx).map(track_key) else { return };
-        let Some(bytes) = self.prefetch.peek_for(&key) else { return };
-        let Ok(src) = Decoder::new(Cursor::new(bytes.clone())) else { return };
-        if src.sample_rate() != self.stream_rate || src.channels() != self.stream_channels {
-            return;
-        }
-        let Some(sink) = self.sink.as_ref() else { return };
-        sink.append(src);
-        if std::env::var_os("BANDOXYDE_DEBUG").is_some() {
-            eprintln!("[gapless] piste {idx} ajoutee a la suite dans le sink courant");
-        }
-        self.prefetch.take_for(&key); // les octets sont désormais dans le sink
-        self.appended = Some((idx, bytes));
-        self.prefetch_next(); // prépare la piste d'après
     }
 }
 
@@ -681,6 +894,35 @@ mod tests {
         assert!(!p.has("k1") && p.has("k2"));
         p.clear_slot();
         assert!(!p.has("k2"));
+    }
+
+    #[test]
+    fn take_or_wait_attend_un_prechargement_en_cours() {
+        let p = Arc::new(Prefetch::default());
+        assert!(p.take_or_wait("a").is_none(), "rien de prêt ni en cours : pas d'attente");
+        p.put("a".into(), vec![1, 2, 3].into());
+        assert!(p.take_or_wait("a").is_some());
+        assert!(p.take_or_wait("a").is_none(), "les octets ne sont pris qu'une fois");
+        // Téléchargement en cours dans un autre fil : on l'attend.
+        assert!(p.begin("b"));
+        let pf = p.clone();
+        let t = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(120));
+            pf.put("b".into(), vec![9].into());
+            pf.end("b");
+        });
+        assert!(p.take_or_wait("b").is_some());
+        t.join().unwrap();
+        // Téléchargement en cours qui échoue : l'attente s'arrête, à l'appelant de télécharger lui-même.
+        assert!(p.begin("c"));
+        let pf = p.clone();
+        let t = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(80));
+            pf.bump("c");
+            pf.end("c");
+        });
+        assert!(p.take_or_wait("c").is_none());
+        t.join().unwrap();
     }
 
     #[test]

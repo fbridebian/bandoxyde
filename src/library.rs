@@ -11,7 +11,6 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::fs;
 use std::path::PathBuf;
-use std::time::Duration;
 
 /// Taille de page demandée (repli à 20 si Bandcamp la refuse).
 const PAGE_SIZE: u32 = 100;
@@ -20,8 +19,6 @@ const FALLBACK_PAGE_SIZE: u32 = 20;
 const COLLECTION_MAX_AGE_SECS: u64 = 7 * 86_400;
 /// Idem pour les souhaits, qui perdent des éléments quand on les achète : on les revérifie plus souvent.
 const WISHLIST_MAX_AGE_SECS: u64 = 86_400;
-/// Pause entre deux éléments du pré-téléchargement hors ligne (tâche d'arrière-plan : on espace pour ne jamais saturer Bandcamp).
-const PREFETCH_PAUSE: Duration = Duration::from_millis(700);
 /// Éléments par liste pré-téléchargés par défaut (appli et `bandoxyde offline`).
 pub const DEFAULT_PREFETCH_MAX: usize = 100;
 
@@ -130,7 +127,7 @@ pub fn prefetch_offline(identity: Option<&str>, fan_id: i64, max: usize) -> Resu
             if reseau {
                 // Bandcamp limite le volume de pages HTML (~100 requêtes avant 429) :
                 // tâche d'arrière-plan, on espace pour ne jamais saturer.
-                std::thread::sleep(PREFETCH_PAUSE);
+                crate::bandcamp::bulk_pause();
             }
             n += 1;
         }
@@ -187,16 +184,8 @@ fn keys(items: &[Item]) -> Vec<String> {
 }
 
 /// Synchronise une liste. `emit` reçoit les mises à jour à appliquer à l'affichage, au fil de l'eau.
-/// `now` = secondes Unix, `pause` = délai poli entre deux requêtes.
-pub fn sync(
-    f: &dyn Fetch,
-    kind: ListKind,
-    fan_id: i64,
-    full_refresh: bool,
-    now: u64,
-    pause: Duration,
-    emit: &mut dyn FnMut(Msg),
-) -> Result<()> {
+/// `now` = secondes Unix. Les pages se suivent à la cadence minimale des requêtes (`bandcamp/http.rs`), sans pause de plus.
+pub fn sync(f: &dyn Fetch, kind: ListKind, fan_id: i64, full_refresh: bool, now: u64, emit: &mut dyn FnMut(Msg)) -> Result<()> {
     let cached = load(kind, fan_id);
     if let Some(c) = &cached {
         emit(Msg::Replace(c.items.clone())); // affichage immédiat
@@ -236,7 +225,6 @@ pub fn sync(
                 if reached || !page.more_available || token.is_none() {
                     break;
                 }
-                std::thread::sleep(pause);
             }
             if !new_items.is_empty() {
                 new_items.extend(c.items);
@@ -261,7 +249,6 @@ pub fn sync(
                 if !page.more_available || token.is_none() {
                     break;
                 }
-                std::thread::sleep(pause);
             }
             // Cache déjà affiché : on ne remplace que si quelque chose a changé.
             if !first_time && keys(&all) != old_keys {
@@ -327,7 +314,7 @@ mod tests {
 
     fn run(m: &Mock, full: bool, now: u64) -> Vec<Msg> {
         let mut out = vec![];
-        sync(m, ListKind::Collection, 7, full, now, Duration::ZERO, &mut |x| out.push(x)).unwrap();
+        sync(m, ListKind::Collection, 7, full, now, &mut |x| out.push(x)).unwrap();
         out
     }
 
@@ -407,7 +394,7 @@ mod tests {
             // 7. Si Bandcamp refuse 100 par page, repli sur 20.
             let m2 = Mock { items: RefCell::new((0..45).map(item).collect()), cap: 100, calls: Cell::new(0), fail_above: Some(20) };
             let mut got = vec![];
-            sync(&m2, ListKind::Wishlist, 7, false, 1, Duration::ZERO, &mut |x| got.push(x)).unwrap();
+            sync(&m2, ListKind::Wishlist, 7, false, 1, &mut |x| got.push(x)).unwrap();
             assert_eq!(load(ListKind::Wishlist, 7).unwrap().items.len(), 45);
 
             // 8. Fichier de cache illisible : on repart de zéro sans planter.

@@ -254,7 +254,7 @@ fn fill_album_menu(ctx: &MenuCtx, pop: &gtk::Popover, col: &gtk::Box, more: &gtk
             ui,
             #[strong]
             url,
-            move || start_single_download(url.clone(), &ui, true)
+            move || download_page(&ui, url.clone())
         ),
     );
     menu_item(
@@ -328,8 +328,10 @@ fn fill_artist_menu(ctx: &MenuCtx, pop: &gtk::Popover, col: &gtk::Box, more: &gt
             #[strong]
             ui,
             #[strong]
+            name,
+            #[strong]
             urls,
-            move || start_batch_download(urls.clone(), &ui)
+            move || confirm_artist_download(&ui, &name, urls.clone())
         ),
     );
     let page = urls.first().map(|u| bandcamp::origin_of(u)).unwrap_or_default();
@@ -457,8 +459,8 @@ fn fill_remote_artist_menu(ctx: &MenuCtx, pop: &gtk::Popover, col: &gtk::Box, mo
             #[strong]
             url,
             move || {
-                let ui = ui.clone();
-                with_artist_urls(name.clone(), url.clone(), ev_tx.clone(), move |urls| start_batch_download(urls, &ui));
+                let (ui, artist) = (ui.clone(), name.clone());
+                with_artist_urls(name.clone(), url.clone(), ev_tx.clone(), move |urls| confirm_artist_download(&ui, &artist, urls));
             }
         ),
     );

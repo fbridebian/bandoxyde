@@ -1,113 +1,15 @@
 //! Thread audio : possède le `Player` (rodio n'est pas `Send`) et traduit commandes ↔ événements.
 //!
 //! La boucle (`audio_thread`) ne fait que recevoir : `handle_cmd` exécute une commande de l'interface, `on_tick` sonde le lecteur
-//! à chaque `TICK`. Les deux ne parlent au lecteur que par le trait `Playback` : les tests (en bas) y branchent un faux lecteur,
-//! sans carte son ni GTK.
+//! à chaque `TICK`, `on_load_progress` reprend les téléchargements de pistes terminés. Ces trois fonctions ne parlent au lecteur que
+//! par le trait `Playback` (défini dans `player.rs`) : les tests (en bas) y branchent un faux lecteur, sans carte son ni GTK.
+//!
+//! Le thread audio ne fait jamais de réseau : une demande de lecture (`request_*`) dont les octets ne sont pas déjà là lance un
+//! téléchargement dans un fil à part et rend aussitôt la main. Pause, volume, arrêt et déplacement restent donc réactifs pendant
+//! le chargement d'une piste (et pendant une pause « trop de requêtes » de Bandcamp) ; la lecture en cours continue jusqu'à ce
+//! que la nouvelle piste soit prête.
 
 use crate::prelude::*;
-
-/// Ce que `handle_cmd` et `on_tick` demandent au lecteur : `Player` en production, un faux dans les tests.
-trait Playback {
-    fn set_queue(&mut self, tracks: Vec<Track>);
-    fn enqueue(&mut self, tracks: Vec<Track>);
-    fn set_identity(&mut self, identity: Option<String>);
-    fn play_index(&mut self, index: usize) -> anyhow::Result<()>;
-    fn stop(&mut self);
-    fn has_sink(&self) -> bool;
-    fn is_paused(&self) -> bool;
-    fn toggle_pause(&mut self) -> bool;
-    fn next_skipping_errors(&mut self) -> anyhow::Result<bool>;
-    fn next_auto_skipping_errors(&mut self) -> anyhow::Result<bool>;
-    fn drain_skipped(&mut self) -> Vec<String>;
-    fn previous(&mut self) -> anyhow::Result<()>;
-    fn current_index(&self) -> usize;
-    fn seek(&mut self, secs: f64) -> anyhow::Result<()>;
-    fn position(&self) -> f64;
-    fn set_volume(&mut self, v: f32);
-    fn shuffle(&self) -> bool;
-    fn set_shuffle(&mut self, on: bool);
-    fn toggle_shuffle(&mut self) -> bool;
-    fn repeat(&self) -> RepeatMode;
-    fn set_repeat(&mut self, r: RepeatMode);
-    fn cycle_repeat(&mut self) -> RepeatMode;
-    fn poll(&mut self) -> Poll;
-    fn prefetch_next(&self);
-}
-
-impl Playback for Player {
-    fn set_queue(&mut self, tracks: Vec<Track>) {
-        Player::set_queue(self, tracks)
-    }
-    fn enqueue(&mut self, tracks: Vec<Track>) {
-        Player::enqueue(self, tracks)
-    }
-    fn set_identity(&mut self, identity: Option<String>) {
-        Player::set_identity(self, identity)
-    }
-    fn play_index(&mut self, index: usize) -> anyhow::Result<()> {
-        Player::play_index(self, index)
-    }
-    fn stop(&mut self) {
-        Player::stop(self)
-    }
-    fn has_sink(&self) -> bool {
-        Player::has_sink(self)
-    }
-    fn is_paused(&self) -> bool {
-        Player::is_paused(self)
-    }
-    fn toggle_pause(&mut self) -> bool {
-        Player::toggle_pause(self)
-    }
-    fn next_skipping_errors(&mut self) -> anyhow::Result<bool> {
-        Player::next_skipping_errors(self)
-    }
-    fn next_auto_skipping_errors(&mut self) -> anyhow::Result<bool> {
-        Player::next_auto_skipping_errors(self)
-    }
-    fn drain_skipped(&mut self) -> Vec<String> {
-        Player::drain_skipped(self)
-    }
-    fn previous(&mut self) -> anyhow::Result<()> {
-        Player::previous(self)
-    }
-    fn current_index(&self) -> usize {
-        Player::current_index(self)
-    }
-    fn seek(&mut self, secs: f64) -> anyhow::Result<()> {
-        Player::seek(self, secs)
-    }
-    fn position(&self) -> f64 {
-        Player::position(self)
-    }
-    fn set_volume(&mut self, v: f32) {
-        Player::set_volume(self, v)
-    }
-    fn shuffle(&self) -> bool {
-        Player::shuffle(self)
-    }
-    fn set_shuffle(&mut self, on: bool) {
-        Player::set_shuffle(self, on)
-    }
-    fn toggle_shuffle(&mut self) -> bool {
-        Player::toggle_shuffle(self)
-    }
-    fn repeat(&self) -> RepeatMode {
-        Player::repeat(self)
-    }
-    fn set_repeat(&mut self, r: RepeatMode) {
-        Player::set_repeat(self, r)
-    }
-    fn cycle_repeat(&mut self) -> RepeatMode {
-        Player::cycle_repeat(self)
-    }
-    fn poll(&mut self) -> Poll {
-        Player::poll(self)
-    }
-    fn prefetch_next(&self) {
-        Player::prefetch_next(self)
-    }
-}
 
 /// Boucle du thread audio : elle possède le `Player` (pas `Send`), exécute les `Cmd` de l'interface et lui renvoie des `Event`.
 pub(crate) fn audio_thread(cmd_rx: mpsc::Receiver<Cmd>, ev_tx: async_channel::Sender<Event>) {
@@ -124,7 +26,10 @@ pub(crate) fn audio_thread(cmd_rx: mpsc::Receiver<Cmd>, ev_tx: async_channel::Se
     };
 
     loop {
-        match cmd_rx.recv_timeout(TICK) {
+        // Un téléchargement de piste vient-il de se terminer ? (le lecteur le rend sans jamais l'attendre)
+        on_load_progress(&mut player, &send);
+        let wait = if player.is_loading() { LOAD_POLL } else { TICK };
+        match cmd_rx.recv_timeout(wait) {
             Ok(cmd) => {
                 if let Err(e) = handle_cmd(&mut player, cmd, &send) {
                     send(Event::Error(format!("{e:#}")));
@@ -143,18 +48,51 @@ fn send_skipped(player: &mut impl Playback, send: &impl Fn(Event)) {
     }
 }
 
+/// Traduit en événements l'avancement d'une demande de lecture. L'échec d'une demande de la personne est renvoyé à l'appelant, qui
+/// le signale par `Event::Error` (la lecture en cours continue) ; celui d'un enchaînement automatique arrête le lecteur et est
+/// signalé ici.
+fn report(player: &mut impl Playback, step: Progress, send: &impl Fn(Event)) -> anyhow::Result<()> {
+    match step {
+        // Rien de nouveau, ou téléchargement en cours : on en reparlera quand il sera terminé (`on_load_progress`).
+        Progress::Idle | Progress::Loading => {}
+        Progress::Started(i) => {
+            send_skipped(player, send);
+            send(Event::Now(i));
+        }
+        Progress::EndOfQueue { auto: true } => {
+            player.stop();
+            send(Event::Ended);
+        }
+        Progress::EndOfQueue { auto: false } => {}
+        Progress::Failed { error, auto: true } => {
+            player.stop(); // évite de rejouer l'erreur en boucle
+            send(Event::Error(format!("{error:#}")));
+        }
+        Progress::Failed { error, auto: false } => return Err(error),
+    }
+    Ok(())
+}
+
+/// Reprend les téléchargements de pistes terminés et annonce la suite (piste démarrée, erreur, fin de file).
+fn on_load_progress(player: &mut impl Playback, send: &impl Fn(Event)) {
+    let step = player.poll_load();
+    if let Err(e) = report(player, step, send) {
+        send(Event::Error(format!("{e:#}")));
+    }
+}
+
 /// Exécute une commande de l'interface. Une erreur du lecteur est renvoyée à l'appelant, qui la signale par `Event::Error`.
 fn handle_cmd(player: &mut impl Playback, cmd: Cmd, send: &impl Fn(Event)) -> anyhow::Result<()> {
     match cmd {
         Cmd::Load(tracks) => {
             player.set_queue(tracks);
-            player.play_index(0)?;
-            send(Event::Now(0));
+            let step = player.request_play(0);
+            report(player, step, send)?;
         }
         Cmd::Enqueue(tracks) => player.enqueue(tracks),
         Cmd::Play(i) => {
-            player.play_index(i)?;
-            send(Event::Now(i));
+            let step = player.request_play(i);
+            report(player, step, send)?;
         }
         Cmd::Toggle => {
             if player.has_sink() {
@@ -162,19 +100,17 @@ fn handle_cmd(player: &mut impl Playback, cmd: Cmd, send: &impl Fn(Event)) -> an
             }
         }
         Cmd::Stop => {
+            player.cancel_load(); // une piste en cours de téléchargement ne doit pas démarrer après l'arrêt
             player.stop();
             send(Event::Ended);
         }
         Cmd::Next => {
-            let more = player.next_skipping_errors()?;
-            send_skipped(player, send);
-            if more {
-                send(Event::Now(player.current_index()));
-            }
+            let step = player.request_next(false);
+            report(player, step, send)?;
         }
         Cmd::Prev => {
-            player.previous()?;
-            send(Event::Now(player.current_index()));
+            let step = player.request_previous();
+            report(player, step, send)?;
         }
         Cmd::Seek(secs) => {
             player.seek(secs)?;
@@ -204,12 +140,16 @@ fn handle_cmd(player: &mut impl Playback, cmd: Cmd, send: &impl Fn(Event)) -> an
 
 /// Intervalle du sondage périodique de la boucle audio (délai d'attente d'une commande).
 const TICK: Duration = Duration::from_millis(250);
+/// Idem tant qu'un téléchargement de piste est en cours : on reprend la main peu après sa fin, sans attendre un `TICK`.
+const LOAD_POLL: Duration = Duration::from_millis(50);
 
 /// Sondage périodique (à chaque `TICK` sans commande) : piste enchaînée, fin de piste ou position à rafraîchir.
 fn on_tick(player: &mut impl Playback, send: &impl Fn(Event)) {
     match player.poll() {
         // Piste suivante déjà enchaînée en gapless : elle vient de commencer.
         Poll::Advanced(i) => send(Event::Now(i)),
+        // Une demande de lecture attend son téléchargement : c'est elle qui décide de la suite (pas d'enchaînement par-dessus).
+        Poll::Ended if player.is_loading() => {}
         Poll::Ended => on_track_ended(player, send),
         Poll::Playing => {
             if player.has_sink() && !player.is_paused() {
@@ -222,19 +162,9 @@ fn on_tick(player: &mut impl Playback, send: &impl Fn(Event)) {
 
 /// Fin de piste : enchaînement automatique (repeat One = rejoue la piste), en sautant les flux illisibles ; fin de file sinon.
 fn on_track_ended(player: &mut impl Playback, send: &impl Fn(Event)) {
-    match player.next_auto_skipping_errors() {
-        Ok(true) => {
-            send_skipped(player, send);
-            send(Event::Now(player.current_index()));
-        }
-        Ok(false) => {
-            player.stop();
-            send(Event::Ended);
-        }
-        Err(e) => {
-            player.stop(); // évite de rejouer l'erreur en boucle
-            send(Event::Error(format!("{e:#}")));
-        }
+    let step = player.request_next(true);
+    if let Err(e) = report(player, step, send) {
+        send(Event::Error(format!("{e:#}")));
     }
 }
 
@@ -242,20 +172,42 @@ fn on_track_ended(player: &mut impl Playback, send: &impl Fn(Event)) {
 mod tests {
     use super::*;
 
+    /// Réponse programmée du faux lecteur à une demande de lecture.
+    #[derive(Clone, Copy)]
+    enum Reply {
+        Started(usize),
+        Loading,
+        End,
+        Fail,
+    }
+
+    impl Reply {
+        fn progress(self, auto: bool) -> Progress {
+            match self {
+                Reply::Started(i) => Progress::Started(i),
+                Reply::Loading => Progress::Loading,
+                Reply::End => Progress::EndOfQueue { auto },
+                Reply::Fail => Progress::Failed { error: anyhow::anyhow!("échec simulé"), auto },
+            }
+        }
+    }
+
     /// Faux lecteur : enregistre les appels qui changent son état et rend des réponses programmées.
     struct Fake {
         calls: Vec<String>,
-        current: usize,
         sink: bool,
         paused: bool,
         shuffle: bool,
         repeat: RepeatMode,
         poll: Poll,
-        /// Réponse de `next_*_skipping_errors` : `Some(plus de pistes ?)`, `None` = erreur.
-        next: Option<bool>,
+        /// Réponse de `request_play`, `request_next` et `request_previous`.
+        reply: Reply,
+        /// Résultat d'un téléchargement terminé (rendu une seule fois par `poll_load`) et origine de la demande (automatique ?).
+        late: Option<(Reply, bool)>,
+        loading: bool,
         skipped: Vec<String>,
-        /// `play_index`, `previous` et `seek` échouent.
-        fail: bool,
+        /// `seek` échoue.
+        fail_seek: bool,
         prefetches: std::cell::Cell<u32>,
     }
 
@@ -263,23 +215,18 @@ mod tests {
         fn new() -> Self {
             Self {
                 calls: vec![],
-                current: 0,
                 sink: false,
                 paused: false,
                 shuffle: false,
                 repeat: RepeatMode::Off,
                 poll: Poll::Playing,
-                next: Some(true),
+                reply: Reply::Started(0),
+                late: None,
+                loading: false,
                 skipped: vec![],
-                fail: false,
+                fail_seek: false,
                 prefetches: std::cell::Cell::new(0),
             }
-        }
-        fn result(&self) -> anyhow::Result<()> {
-            if self.fail {
-                anyhow::bail!("échec simulé")
-            }
-            Ok(())
         }
     }
 
@@ -293,9 +240,29 @@ mod tests {
         fn set_identity(&mut self, id: Option<String>) {
             self.calls.push(format!("identity:{id:?}"));
         }
-        fn play_index(&mut self, index: usize) -> anyhow::Result<()> {
+        fn request_play(&mut self, index: usize) -> Progress {
             self.calls.push(format!("play:{index}"));
-            self.result()
+            self.reply.progress(false)
+        }
+        fn request_next(&mut self, auto: bool) -> Progress {
+            self.calls.push(format!("next:{auto}"));
+            self.reply.progress(auto)
+        }
+        fn request_previous(&mut self) -> Progress {
+            self.calls.push("prev".into());
+            self.reply.progress(false)
+        }
+        fn poll_load(&mut self) -> Progress {
+            match self.late.take() {
+                Some((reply, auto)) => reply.progress(auto),
+                None => Progress::Idle,
+            }
+        }
+        fn is_loading(&self) -> bool {
+            self.loading
+        }
+        fn cancel_load(&mut self) {
+            self.calls.push("cancel".into());
         }
         fn stop(&mut self) {
             self.calls.push("stop".into());
@@ -310,23 +277,14 @@ mod tests {
             self.paused = !self.paused;
             self.paused
         }
-        fn next_skipping_errors(&mut self) -> anyhow::Result<bool> {
-            self.next.ok_or_else(|| anyhow::anyhow!("plus de piste lisible"))
-        }
-        fn next_auto_skipping_errors(&mut self) -> anyhow::Result<bool> {
-            self.next_skipping_errors()
-        }
         fn drain_skipped(&mut self) -> Vec<String> {
             std::mem::take(&mut self.skipped)
         }
-        fn previous(&mut self) -> anyhow::Result<()> {
-            self.result()
-        }
-        fn current_index(&self) -> usize {
-            self.current
-        }
         fn seek(&mut self, _: f64) -> anyhow::Result<()> {
-            self.result()
+            if self.fail_seek {
+                anyhow::bail!("échec simulé")
+            }
+            Ok(())
         }
         fn position(&self) -> f64 {
             12.5
@@ -390,6 +348,13 @@ mod tests {
         log.into_inner()
     }
 
+    /// Exécute un `on_load_progress` sur `p` ; renvoie les événements émis.
+    fn late(p: &mut Fake) -> Vec<String> {
+        let log = RefCell::new(vec![]);
+        on_load_progress(p, &|e: Event| log.borrow_mut().push(tag(&e)));
+        log.into_inner()
+    }
+
     #[test]
     fn load_remplace_la_file_et_joue_la_premiere_piste() {
         let mut p = Fake::new();
@@ -402,7 +367,8 @@ mod tests {
     #[test]
     fn erreur_du_lecteur_remontee_sans_evenement() {
         let mut p = Fake::new();
-        p.fail = true;
+        p.reply = Reply::Fail;
+        p.fail_seek = true;
         let (ev, res) = cmd(&mut p, Cmd::Play(3));
         assert!(res.is_err());
         assert!(ev.is_empty(), "l'erreur est signalée par l'appelant, pas par handle_cmd");
@@ -422,10 +388,10 @@ mod tests {
     #[test]
     fn suivant_signale_les_pistes_sautees_puis_la_nouvelle() {
         let mut p = Fake::new();
-        p.current = 2;
+        p.reply = Reply::Started(2);
         p.skipped = vec!["Deux".into()];
         assert_eq!(cmd(&mut p, Cmd::Next).0, ["error:Piste sautée (flux illisible) : Deux", "now:2"]);
-        p.next = Some(false); // fin de file : rien à annoncer
+        p.reply = Reply::End; // fin de file : rien à annoncer
         assert!(cmd(&mut p, Cmd::Next).0.is_empty());
     }
 
@@ -445,7 +411,31 @@ mod tests {
         assert_eq!(cmd(&mut p, Cmd::Seek(30.0)).0, ["seeked:12.5"]);
         assert!(cmd(&mut p, Cmd::Volume(0.5)).0.is_empty());
         assert!(cmd(&mut p, Cmd::Identity(Some("x".into()))).0.is_empty());
-        assert_eq!(p.calls, ["stop", "volume:0.5", "identity:Some(\"x\")"]);
+        assert_eq!(p.calls, ["cancel", "stop", "volume:0.5", "identity:Some(\"x\")"], "l'arrêt abandonne aussi un chargement en cours");
+    }
+
+    #[test]
+    fn telechargement_en_cours_ne_bloque_rien_et_est_annonce_a_sa_fin() {
+        let mut p = Fake::new();
+        p.reply = Reply::Loading;
+        let (ev, res) = cmd(&mut p, Cmd::Next);
+        assert!(res.is_ok() && ev.is_empty(), "rien à annoncer tant que le téléchargement dure");
+        assert!(late(&mut p).is_empty(), "aucun résultat pour l'instant");
+        // Le téléchargement se termine : la piste est annoncée, une seule fois.
+        p.late = Some((Reply::Started(3), false));
+        assert_eq!(late(&mut p), ["now:3"]);
+        assert!(late(&mut p).is_empty());
+        // Échec d'une demande de la personne : erreur signalée, lecteur non arrêté.
+        p.late = Some((Reply::Fail, false));
+        assert_eq!(late(&mut p), ["error:échec simulé"]);
+        assert!(p.calls.iter().all(|c| c.as_str() != "stop"));
+        // Échec d'un enchaînement automatique : le lecteur s'arrête.
+        p.late = Some((Reply::Fail, true));
+        assert_eq!(late(&mut p), ["error:échec simulé"]);
+        assert_eq!(p.calls.last().map(String::as_str), Some("stop"));
+        // Fin de file au bout d'un enchaînement automatique.
+        p.late = Some((Reply::End, true));
+        assert_eq!(late(&mut p), ["ended"]);
     }
 
     #[test]
@@ -459,21 +449,30 @@ mod tests {
     fn tick_fin_de_piste_enchaine_ou_s_arrete() {
         let mut p = Fake::new();
         p.poll = Poll::Ended;
-        p.current = 1;
+        p.reply = Reply::Started(1);
         assert_eq!(tick(&mut p), ["now:1"]);
-        assert!(p.calls.is_empty(), "pas d'arrêt tant qu'il reste des pistes");
-        p.next = Some(false);
+        assert_eq!(p.calls, ["next:true"], "pas d'arrêt tant qu'il reste des pistes");
+        p.reply = Reply::End;
         assert_eq!(tick(&mut p), ["ended"]);
-        assert_eq!(p.calls, ["stop"]);
+        assert_eq!(p.calls, ["next:true", "next:true", "stop"]);
     }
 
     #[test]
     fn tick_erreur_d_enchainement_arrete_le_lecteur() {
         let mut p = Fake::new();
         p.poll = Poll::Ended;
-        p.next = None;
-        assert_eq!(tick(&mut p), ["error:plus de piste lisible"]);
-        assert_eq!(p.calls, ["stop"], "arrêt, pour ne pas rejouer l'erreur en boucle");
+        p.reply = Reply::Fail;
+        assert_eq!(tick(&mut p), ["error:échec simulé"]);
+        assert_eq!(p.calls, ["next:true", "stop"], "arrêt, pour ne pas rejouer l'erreur en boucle");
+    }
+
+    #[test]
+    fn tick_n_enchaine_pas_pendant_un_chargement() {
+        let mut p = Fake::new();
+        p.poll = Poll::Ended;
+        p.loading = true;
+        assert!(tick(&mut p).is_empty());
+        assert!(p.calls.is_empty(), "la demande en attente décide de la suite");
     }
 
     #[test]

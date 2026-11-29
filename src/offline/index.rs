@@ -30,16 +30,23 @@ fn index_path(root: &Path) -> PathBuf {
     root.join("index.json")
 }
 
-/// Lit `<root>/index.json` ; absent ou illisible : index vide.
+/// Lit `<root>/index.json` pour le CONSULTER ; absent ou illisible : index vide. Pour le modifier puis le réécrire, utiliser
+/// `load_index_for_update` : un index illisible ne doit jamais être écrasé sans trace.
 pub fn load_index(root: &Path) -> Index {
-    // Absent ou illisible : index vide (un prochain téléchargement le réécrira).
     crate::fsutil::load_json(&index_path(root)).unwrap_or_default()
+}
+
+/// Lit `<root>/index.json` pour le modifier (cycle lire → modifier → réécrire, sous `store_lock`). Absent : index vide. Illisible :
+/// mis de côté sous `index.json.corrupt-<date>` puis index vide (les albums restent sur le disque ; la liste « Albums locaux » les
+/// relit). Voir `fsutil::load_json_for_update`.
+pub(super) fn load_index_for_update(root: &Path) -> Result<Index> {
+    crate::fsutil::load_json_for_update(&index_path(root))
 }
 
 pub(super) fn save_index(root: &Path, idx: &Index) -> Result<()> {
     fs::create_dir_all(root)?;
     // écriture atomique 0600 (tmp unique : téléchargements concurrents possibles)
-    crate::fsutil::write_atomic_private(&index_path(root), &serde_json::to_vec_pretty(idx)?)?;
+    crate::fsutil::write_atomic_durable(&index_path(root), &serde_json::to_vec_pretty(idx)?)?;
     index_cache().remove(root); // la copie en mémoire est périmée
     Ok(())
 }

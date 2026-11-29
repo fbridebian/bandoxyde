@@ -299,107 +299,128 @@ pub(crate) fn fill_local_albums(
     while start < albums.len() {
         let key = library::fold(&albums[start].artist);
         let end = albums[start..].iter().position(|a| library::fold(&a.artist) != key).map_or(albums.len(), |p| start + p);
-        let items = &albums[start..end];
+        let group = build_artist_group(&albums[start..end], &open, ev_tx, covers);
         start = end;
-        let artist_name = items[0].artist.clone();
-        let n_tracks: usize = items.iter().map(|a| a.tracks).sum();
-        let row = adw::ExpanderRow::builder()
-            .title(glib::markup_escape_text(&artist_name))
-            .subtitle(format!("{} album(s) · {} piste(s)", items.len(), n_tracks))
-            .build();
-        let artist_img = gtk::Image::from_icon_name(PLACEHOLDER_ICON);
-        artist_img.set_pixel_size(48);
-        covers.show(&artist_img, items.iter().find_map(|a| a.cover_url.as_deref()));
-        row.add_prefix(&artist_img);
-        let play_all = gtk::Button::from_icon_name("media-playback-start-symbolic");
-        play_all.add_css_class("flat");
-        play_all.set_valign(gtk::Align::Center);
-        play_all.set_tooltip_text(Some("Lire tous les albums téléchargés de cet artiste"));
-        let dirs: Vec<_> = items.iter().map(|a| a.dir.clone()).collect();
-        play_all.connect_clicked(glib::clone!(
-            #[strong]
-            ev_tx,
-            #[strong]
-            artist_name,
-            move |_| play_dirs(&ev_tx, artist_name.clone(), dirs.clone())
-        ));
-        row.add_suffix(&play_all);
-        // Dossier de l'artiste (le parent de ses albums ; le premier si les albums sont répartis dans plusieurs dossiers).
-        if let Some(parent) = items[0].dir.parent() {
-            row.add_suffix(&open_folder_button(ev_tx, parent.to_path_buf(), "Ouvrir le dossier de l'artiste"));
-        }
-        // Corbeille : supprime tous les albums téléchargés de l'artiste (après confirmation).
-        let del_all = gtk::Button::from_icon_name("user-trash-symbolic");
-        del_all.add_css_class("flat");
-        del_all.set_valign(gtk::Align::Center);
-        del_all.set_tooltip_text(Some("Supprimer du disque tous les albums de cet artiste"));
-        let dirs: Vec<_> = items.iter().map(|a| a.dir.clone()).collect();
-        del_all.connect_clicked(glib::clone!(
-            #[strong]
-            ev_tx,
-            #[strong]
-            artist_name,
-            move |b| confirm_delete_artist(b, &ev_tx, &artist_name, &dirs)
-        ));
-        row.add_suffix(&del_all);
-        let mut rows = vec![];
-        let mut pending: Vec<(gtk::Image, String)> = vec![];
-        for a in items {
-            let arow = adw::ActionRow::builder()
-                .title(glib::markup_escape_text(&a.title))
-                .subtitle(format!("{} piste(s)", a.tracks))
-                .activatable(true)
-                .build();
-            arow.set_tooltip_text(Some(&a.dir.display().to_string()));
-            let img = gtk::Image::from_icon_name(PLACEHOLDER_ICON);
-            img.set_pixel_size(40);
-            if let Some(u) = &a.cover_url {
-                pending.push((img.clone(), u.clone()));
-            }
-            arow.add_prefix(&img);
-            arow.add_suffix(&gtk::Image::from_icon_name("media-playback-start-symbolic"));
-            arow.add_suffix(&open_folder_button(ev_tx, a.dir.clone(), "Ouvrir le dossier de l'album"));
-            // Corbeille : supprime l'album du disque (après confirmation).
-            let del = gtk::Button::from_icon_name("user-trash-symbolic");
-            del.add_css_class("flat");
-            del.set_valign(gtk::Align::Center);
-            del.set_tooltip_text(Some("Supprimer cet album du disque"));
-            let (title, dir) = (a.title.clone(), a.dir.clone());
-            del.connect_clicked(glib::clone!(
-                #[strong]
-                ev_tx,
-                move |b| confirm_delete_album(b, &ev_tx, &title, &dir)
-            ));
-            arow.add_suffix(&del);
-            let (name, dir) = (a.title.clone(), a.dir.clone());
-            arow.connect_activated(glib::clone!(
-                #[strong]
-                ev_tx,
-                move |_| play_dirs(&ev_tx, name.clone(), vec![dir.clone()])
-            ));
-            row.add_row(&arow);
-            rows.push((arow, library::fold(&format!("{} {}", a.title, a.artist)), a.tracks));
-        }
-        // Pochettes des albums : chargées au premier dépliage seulement.
-        let pending = RefCell::new(pending);
-        row.connect_expanded_notify(glib::clone!(
-            #[strong]
-            covers,
-            move |r| {
-                if r.is_expanded() {
-                    for (img, url) in pending.take() {
-                        covers.show(&img, Some(&url));
-                    }
-                }
-            }
-        ));
-        let folded_artist = library::fold(&artist_name);
-        row.set_expanded(open.contains(&folded_artist));
-        lv.albums_box.append(&row);
-        groups.push(AlbumGroup { row, artist: folded_artist, albums: rows });
+        lv.albums_box.append(&group.row);
+        groups.push(group);
     }
     *lv.groups.borrow_mut() = groups;
     apply_album_filter(&lv.albums_search, &lv.groups, &lv.albums_status);
+}
+
+/// Ligne dépliable d'un artiste avec ses albums téléchargés (`items` : albums consécutifs du même artiste). Elle est dépliée si
+/// l'artiste (nom plié) figure dans `open`.
+fn build_artist_group(
+    items: &[offline::LocalAlbum],
+    open: &HashSet<String>,
+    ev_tx: &async_channel::Sender<Event>,
+    covers: &Rc<CoverCache>,
+) -> AlbumGroup {
+    let artist_name = items[0].artist.clone();
+    let n_tracks: usize = items.iter().map(|a| a.tracks).sum();
+    let row = adw::ExpanderRow::builder()
+        .title(glib::markup_escape_text(&artist_name))
+        .subtitle(format!("{} album(s) · {} piste(s)", items.len(), n_tracks))
+        .build();
+    let artist_img = gtk::Image::from_icon_name(PLACEHOLDER_ICON);
+    artist_img.set_pixel_size(48);
+    covers.show(&artist_img, items.iter().find_map(|a| a.cover_url.as_deref()));
+    row.add_prefix(&artist_img);
+    let play_all = gtk::Button::from_icon_name("media-playback-start-symbolic");
+    play_all.add_css_class("flat");
+    play_all.set_valign(gtk::Align::Center);
+    play_all.set_tooltip_text(Some("Lire tous les albums téléchargés de cet artiste"));
+    let dirs: Vec<_> = items.iter().map(|a| a.dir.clone()).collect();
+    play_all.connect_clicked(glib::clone!(
+        #[strong]
+        ev_tx,
+        #[strong]
+        artist_name,
+        move |_| play_dirs(&ev_tx, artist_name.clone(), dirs.clone())
+    ));
+    row.add_suffix(&play_all);
+    // Dossier de l'artiste (le parent de ses albums ; le premier si les albums sont répartis dans plusieurs dossiers).
+    if let Some(parent) = items[0].dir.parent() {
+        row.add_suffix(&open_folder_button(ev_tx, parent.to_path_buf(), "Ouvrir le dossier de l'artiste"));
+    }
+    // Corbeille : supprime tous les albums téléchargés de l'artiste (après confirmation).
+    let del_all = gtk::Button::from_icon_name("user-trash-symbolic");
+    del_all.add_css_class("flat");
+    del_all.set_valign(gtk::Align::Center);
+    del_all.set_tooltip_text(Some("Supprimer du disque tous les albums de cet artiste"));
+    let dirs: Vec<_> = items.iter().map(|a| a.dir.clone()).collect();
+    del_all.connect_clicked(glib::clone!(
+        #[strong]
+        ev_tx,
+        #[strong]
+        artist_name,
+        move |b| confirm_delete_artist(b, &ev_tx, &artist_name, &dirs)
+    ));
+    row.add_suffix(&del_all);
+    let mut rows = vec![];
+    let mut pending: Vec<(gtk::Image, String)> = vec![];
+    for a in items {
+        let arow = build_album_row(a, ev_tx, &mut pending);
+        row.add_row(&arow);
+        rows.push((arow, library::fold(&format!("{} {}", a.title, a.artist)), a.tracks));
+    }
+    // Pochettes des albums : chargées au premier dépliage seulement.
+    let pending = RefCell::new(pending);
+    row.connect_expanded_notify(glib::clone!(
+        #[strong]
+        covers,
+        move |r| {
+            if r.is_expanded() {
+                for (img, url) in pending.take() {
+                    covers.show(&img, Some(&url));
+                }
+            }
+        }
+    ));
+    let folded_artist = library::fold(&artist_name);
+    row.set_expanded(open.contains(&folded_artist));
+    AlbumGroup { row, artist: folded_artist, albums: rows }
+}
+
+/// Ligne d'un album téléchargé. Sa pochette est ajoutée à `pending` : elle n'est chargée qu'au dépliage de l'artiste.
+fn build_album_row(
+    a: &offline::LocalAlbum,
+    ev_tx: &async_channel::Sender<Event>,
+    pending: &mut Vec<(gtk::Image, String)>,
+) -> adw::ActionRow {
+    let arow = adw::ActionRow::builder()
+        .title(glib::markup_escape_text(&a.title))
+        .subtitle(format!("{} piste(s)", a.tracks))
+        .activatable(true)
+        .build();
+    arow.set_tooltip_text(Some(&a.dir.display().to_string()));
+    let img = gtk::Image::from_icon_name(PLACEHOLDER_ICON);
+    img.set_pixel_size(40);
+    if let Some(u) = &a.cover_url {
+        pending.push((img.clone(), u.clone()));
+    }
+    arow.add_prefix(&img);
+    arow.add_suffix(&gtk::Image::from_icon_name("media-playback-start-symbolic"));
+    arow.add_suffix(&open_folder_button(ev_tx, a.dir.clone(), "Ouvrir le dossier de l'album"));
+    // Corbeille : supprime l'album du disque (après confirmation).
+    let del = gtk::Button::from_icon_name("user-trash-symbolic");
+    del.add_css_class("flat");
+    del.set_valign(gtk::Align::Center);
+    del.set_tooltip_text(Some("Supprimer cet album du disque"));
+    let (title, dir) = (a.title.clone(), a.dir.clone());
+    del.connect_clicked(glib::clone!(
+        #[strong]
+        ev_tx,
+        move |b| confirm_delete_album(b, &ev_tx, &title, &dir)
+    ));
+    arow.add_suffix(&del);
+    let (name, dir) = (a.title.clone(), a.dir.clone());
+    arow.connect_activated(glib::clone!(
+        #[strong]
+        ev_tx,
+        move |_| play_dirs(&ev_tx, name.clone(), vec![dir.clone()])
+    ));
+    arow
 }
 
 /// Bouton plat à icône, avec info-bulle et action au clic (les lignes de playlists en comptent cinq).
@@ -442,68 +463,8 @@ fn playlist_entry_row(
     covers.show(&img, e.art_url.as_deref());
     erow.add_prefix(&img);
     let (name, url) = (playlist.to_string(), e.url.clone());
-    erow.add_suffix(&flat_button(
-        "go-up-symbolic",
-        "Monter cette entrée",
-        glib::clone!(
-            #[strong]
-            ev_tx,
-            #[strong]
-            name,
-            #[strong]
-            url,
-            move || {
-                run_local(
-                    &ev_tx,
-                    glib::clone!(
-                        #[strong]
-                        name,
-                        #[strong]
-                        url,
-                        move || local::move_entry(&name, &url, local::MoveDir::Up)
-                    ),
-                    |pos| {
-                        if pos.is_some() {
-                            "Entrée montée".to_string()
-                        } else {
-                            "Entrée introuvable : liste actualisée".to_string()
-                        }
-                    },
-                );
-            }
-        ),
-    ));
-    erow.add_suffix(&flat_button(
-        "go-down-symbolic",
-        "Descendre cette entrée",
-        glib::clone!(
-            #[strong]
-            ev_tx,
-            #[strong]
-            name,
-            #[strong]
-            url,
-            move || {
-                run_local(
-                    &ev_tx,
-                    glib::clone!(
-                        #[strong]
-                        name,
-                        #[strong]
-                        url,
-                        move || local::move_entry(&name, &url, local::MoveDir::Down)
-                    ),
-                    |pos| {
-                        if pos.is_some() {
-                            "Entrée descendue".to_string()
-                        } else {
-                            "Entrée introuvable : liste actualisée".to_string()
-                        }
-                    },
-                );
-            }
-        ),
-    ));
+    erow.add_suffix(&move_entry_button(ev_tx, playlist, &e.url, local::MoveDir::Up));
+    erow.add_suffix(&move_entry_button(ev_tx, playlist, &e.url, local::MoveDir::Down));
     erow.add_suffix(&flat_button(
         "user-trash-symbolic",
         "Retirer de la playlist",
@@ -540,6 +501,29 @@ fn playlist_entry_row(
         ),
     ));
     erow
+}
+
+/// Bouton monter / descendre d'une entrée de playlist (identifiée par son adresse). Entrée introuvable : la liste est réaffichée.
+fn move_entry_button(ev_tx: &async_channel::Sender<Event>, playlist: &str, url: &str, dir: local::MoveDir) -> gtk::Button {
+    let (icon, tooltip, moved) = match dir {
+        local::MoveDir::Up => ("go-up-symbolic", "Monter cette entrée", "Entrée montée"),
+        local::MoveDir::Down => ("go-down-symbolic", "Descendre cette entrée", "Entrée descendue"),
+    };
+    let (ev_tx, name, url) = (ev_tx.clone(), playlist.to_string(), url.to_string());
+    flat_button(icon, tooltip, move || {
+        let (name, url) = (name.clone(), url.clone());
+        run_local(
+            &ev_tx,
+            move || local::move_entry(&name, &url, dir),
+            move |pos| {
+                if pos.is_some() {
+                    moved.to_string()
+                } else {
+                    "Entrée introuvable : liste actualisée".to_string()
+                }
+            },
+        );
+    })
 }
 
 /// Boîte de dialogue « Renommer » d'une playlist.
@@ -858,7 +842,7 @@ pub(crate) fn add_local_popover_multi(
 }
 
 /// Ajoute les pages `urls` à la playlist locale `name` (créée si absente). Une page : message simple ; plusieurs
-/// (albums d'un artiste) : une requête par page, espacées de `ALBUM_FETCH_PAUSE`, et un bilan.
+/// (albums d'un artiste) : une requête par page, espacées par la cadence minimale des requêtes, et un bilan.
 fn add_urls(name: &str, urls: &[String], identity: Option<&str>) -> anyhow::Result<String> {
     if let [url] = urls {
         let e = local::entry_from_url(url, identity)?;
@@ -866,10 +850,7 @@ fn add_urls(name: &str, urls: &[String], identity: Option<&str>) -> anyhow::Resu
         return Ok(if added { format!("Ajouté à « {name} »") } else { format!("Déjà présent dans « {name} »") });
     }
     let (mut added, mut already, mut failed, mut last_err) = (0_usize, 0_usize, 0_usize, None);
-    for (i, url) in urls.iter().enumerate() {
-        if i > 0 {
-            thread::sleep(ALBUM_FETCH_PAUSE); // discret avec Bandcamp
-        }
+    for url in urls {
         match local::entry_from_url(url, identity).and_then(|e| local::add_entry(name, e, true)) {
             Ok(true) => added += 1,
             Ok(false) => already += 1,

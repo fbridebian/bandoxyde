@@ -63,7 +63,7 @@ mets-la à jour si tu ajoutes, renommes ou supprimes un module.
 | Filtres texte / lieu / tag ; lecture des lieux et tags en fond | `collection/filters.rs` ; `collection/workers.rs` |
 | Regroupement par artiste | `collection/tree.rs` |
 | Pochettes (textures, échecs, cache disque) | `cover_cache.rs` ; noyau : `covers.rs` |
-| Lecture, file, ordre aléatoire / répétition | `player.rs`, `sequence.rs` (noyau) ; thread audio : `audio.rs` ; MPRIS : `mpris.rs` |
+| Lecture, file, ordre aléatoire / répétition | `player.rs`, `requests.rs` (demandes de lecture, testées sans audio), `sequence.rs` (noyau) ; thread audio : `audio.rs` ; MPRIS : `mpris.rs` |
 | Réseau Bandcamp : requêtes / analyse des pages | `bandcamp/http.rs` / `bandcamp/parse.rs` |
 | Albums téléchargés (disque, index) | `offline/` |
 | Sous-commandes du client terminal | `main.rs` (racine de `src/`) |
@@ -82,8 +82,8 @@ mets-la à jour si tu ajoutes, renommes ou supprimes un module.
   le résultat (`*garde = résultat`) et ne renvoie pas toi-même l'événement de fin : la garde l'envoie à sa destruction.
 - Nouvel événement : variante dans `events.rs` **et** ligne dans le `match` exhaustif de `handlers::handle_event`, sinon ça ne compile pas.
 - Le `Player` (rodio) n'est pas `Send` : il vit dans le thread audio (`audio.rs`) ; l'interface lui parle par `Cmd` / `Event`.
-- **Téléchargements** : tout est dans `downloads.rs` (album seul, lot, albums d'une playlist : `download_playlist_albums`, choix du dossier). `Ui::downloading` est le verrou
-  (un seul téléchargement à la fois) : pris par `try_lock`, relâché par le gestionnaire de `Event::DownloadDone` / `Event::BatchDone`.
+- **Téléchargements** : tout est dans `downloads.rs` (album seul : `download_page`, qui demande confirmation s'il est déjà téléchargé ; lot : `confirm_batch_download`, point d'entrée unique avec confirmation, pour les albums d'un artiste, la liste affichée ou une playlist ; choix du dossier). `Ui::downloading` est le verrou
+  (un seul téléchargement à la fois) : pris par `try_lock`, relâché par le gestionnaire de `Event::BatchDone` (album seul et lot suivent le même chemin : `start_download`, `run_batch`, bandeau avec « Annuler »).
   Le dossier est toujours `config::download_dir()` : l'interface ne propose pas de dossier par téléchargement (la CLI accepte un
   argument `[dossier]`).
 - État des boutons de l'en-tête du lecteur (♥ ou icône « possédé », « + », téléchargement) : un seul point d'entrée,
@@ -105,8 +105,13 @@ mets-la à jour si tu ajoutes, renommes ou supprimes un module.
 
 ## Réseau et données
 - Limitation de débit côté client (`MIN_REQ_INTERVAL` entre deux requêtes vers bandcamp.com et `RATE_LIMIT_WAIT` après un 429, dans
-  `bandcamp/http.rs`) et pause `BATCH_ALBUM_PAUSE` entre deux albums d'un lot (`downloads.rs`) : ne les contourne pas.
+  `bandcamp/http.rs`) et pause `bandcamp::bulk_pause` (`BULK_PAUSE`, même fichier) entre deux éléments d'un travail de fond long (lot,
+  pré-téléchargement, lectures de tags/lieux) : ne les contourne pas, et n'ajoute pas de pause propre à un module.
+- Threads et verrous (qui possède quoi, ordre des verrous, règles) : `THREADS.md`, à relire avant d'ajouter un thread, un `Mutex` ou un `static`.
+- Thread audio : il ne fait jamais de réseau. Une demande de lecture (`Player::request_*`) dont les octets ne sont pas déjà en mémoire (pré-téléchargés) lance
+  leur chargement (fichier ou réseau) dans un fil et rend la main ; `poll_load` rend le résultat. Ne rappelle pas `play_index` & co (API synchrone du client
+  terminal) depuis le thread audio.
 - Pochettes en échec : cache négatif de durée `FAILED_RETRY_DELAY` dans `cover_cache.rs`, pour ne pas les retélécharger à chaque
   défilement. Ne le contourne pas en vidant `requested` ailleurs que dans `CoverCache`.
 - Le cookie de compte n'est envoyé qu'aux domaines bandcamp.com. Les fichiers de configuration et de cache s'écrivent par
-  `fsutil` (écriture atomique, droits 0600).
+  `fsutil` (écriture atomique, droits 0600 ; `*_durable` avec `fsync` pour les données de la personne : playlists, index, réglages).

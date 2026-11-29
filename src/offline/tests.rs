@@ -3,7 +3,7 @@
 
 use super::albums::is_safe_relative;
 use super::download::swap_into_place;
-use super::index::save_index;
+use super::index::{load_index_for_update, save_index};
 use super::paths::MAX_NAME_BYTES;
 use super::*;
 use crate::bandcamp::{self, Album, AlbumInfo, Release, Track};
@@ -135,7 +135,7 @@ fn live_download_and_offline_play() {
     let root = temp_root();
     let url = "https://noah390.bandcamp.com/track/lacunae";
     let album = bandcamp::fetch_album_auth(url, None).unwrap();
-    let dir = download_album(&album, &root).unwrap();
+    let dir = download_album(&album, &root).unwrap().dir;
     assert!(dir.join("album.json").exists());
     assert!(is_downloaded(url, &root));
     assert!(is_downloaded("https://noah390.bandcamp.com/album/lacunae", &root)); // page de l'album aussi indexée
@@ -398,4 +398,34 @@ fn delete_albums_removes_all_and_empty_artist_dir() {
     let (n, errors) = delete_albums(&[], std::slice::from_ref(&root));
     assert_eq!((n, errors.len()), (0, 0));
     let _ = fs::remove_dir_all(&base);
+}
+
+#[test]
+fn corrupt_index_is_set_aside_before_being_rewritten() {
+    let root = std::env::temp_dir().join(format!("bandoxyde-test-corrupt-index-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap();
+    // Absent : index vide, rien n'est créé.
+    assert!(load_index_for_update(&root).unwrap().albums.is_empty());
+    // Illisible : le contenu est conservé à côté, l'index repart vide.
+    fs::write(root.join("index.json"), b"{ pas du json").unwrap();
+    assert!(load_index_for_update(&root).unwrap().albums.is_empty());
+    assert!(!root.join("index.json").exists());
+    let aside: Vec<_> = fs::read_dir(&root).unwrap().filter_map(|e| e.ok()).map(|e| e.path()).collect();
+    assert_eq!(aside.len(), 1);
+    assert!(aside[0].file_name().unwrap().to_string_lossy().starts_with("index.json.corrupt-"));
+    assert_eq!(fs::read(&aside[0]).unwrap(), b"{ pas du json");
+    // Valide : relu tel quel.
+    let mut idx = Index::default();
+    idx.albums.insert("u".into(), IndexEntry { dir: root.join("d"), title: "T".into(), artist: "A".into(), at: 1, tracks: 1 });
+    save_index(&root, &idx).unwrap();
+    assert_eq!(load_index_for_update(&root).unwrap().albums.len(), 1);
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn download_cancelled_is_recognisable() {
+    let e = anyhow::Error::new(DownloadCancelled);
+    assert!(e.downcast_ref::<DownloadCancelled>().is_some());
+    assert_eq!(e.to_string(), "téléchargement annulé");
 }

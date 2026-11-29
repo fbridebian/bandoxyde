@@ -2,7 +2,7 @@
 //! privée (0600), lecture / écriture JSON, plafonnement d'un dossier de cache et horloge en secondes Unix.
 
 use crate::lock::lock_or_recover;
-use anyhow::Result;
+use anyhow::{Context, Result};
 use serde::{de::DeserializeOwned, Serialize};
 use std::fs;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
@@ -126,28 +126,74 @@ pub(crate) fn evict_oldest(dir: &Path, max_files: usize) {
 /// Écriture atomique (fichier tmp unique + rename) en mode 0600, pour les fichiers pouvant
 /// contenir des données personnelles (URLs de pages, pochettes de playlists privées…).
 /// Le fichier n'est jamais lisible par un autre utilisateur, même pendant l'écriture.
+/// Pas de `fsync` : pour les caches, qu'on peut refaire. Pour les données de la personne, voir `write_atomic_durable`.
 pub(crate) fn write_atomic_private(p: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    write_atomic(p, bytes, false)
+}
+
+/// Comme `write_atomic_private`, mais durable : le contenu est écrit sur le disque (`fsync`) avant le renommage, et le renommage
+/// lui-même l'est ensuite (`fsync` du dossier). Sans cela, une coupure de courant peut laisser un fichier vide ou l'ancien
+/// contenu sur certains systèmes de fichiers. Pour les données de la personne (playlists, index des téléchargements, réglages).
+pub(crate) fn write_atomic_durable(p: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    write_atomic(p, bytes, true)
+}
+
+fn write_atomic(p: &Path, bytes: &[u8], durable: bool) -> std::io::Result<()> {
     use std::io::Write;
     use std::sync::atomic::{AtomicU64, Ordering};
     static N: AtomicU64 = AtomicU64::new(0);
     let tmp = p.with_extension(format!("tmp-{}-{}", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
-    {
+    let write_tmp = || -> std::io::Result<()> {
         let mut f = fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&tmp)?;
         f.write_all(bytes)?;
+        if durable {
+            f.sync_all()?;
+        }
+        Ok(())
+    };
+    if let Err(e) = write_tmp() {
+        let _ = fs::remove_file(&tmp); // disque plein, etc. : pas de fichier tmp qui traîne
+        return Err(e);
     }
     if let Err(e) = fs::rename(&tmp, p) {
         let _ = fs::remove_file(&tmp);
         return Err(e);
     }
+    if durable {
+        sync_parent_dir(p);
+    }
     Ok(())
+}
+
+/// Rend durable un renommage dans le dossier de `p` (`fsync` du dossier). Au mieux : certains systèmes de fichiers ne le permettent
+/// pas, et le fichier est de toute façon déjà en place.
+fn sync_parent_dir(p: &Path) {
+    let dir = match p.parent() {
+        Some(d) if !d.as_os_str().is_empty() => d,
+        _ => Path::new("."),
+    };
+    if let Ok(d) = fs::File::open(dir) {
+        let _ = d.sync_all();
+    }
 }
 
 /// Comme `write_atomic_private`, en créant d'abord le dossier parent (mode 0700) s'il manque.
 pub(crate) fn save_private(p: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    create_parent(p)?;
+    write_atomic_private(p, bytes)
+}
+
+/// Comme `save_private`, avec `write_atomic_durable` : pour les données de la personne.
+pub(crate) fn save_private_durable(p: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    create_parent(p)?;
+    write_atomic_durable(p, bytes)
+}
+
+fn create_parent(p: &Path) -> std::io::Result<()> {
     if let Some(dir) = p.parent() {
         fs::DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
     }
-    write_atomic_private(p, bytes)
+    Ok(())
 }
 
 /// Lit et décode un fichier JSON ; `None` s'il est absent, illisible ou d'un ancien format (l'appelant repart alors de zéro).
@@ -155,9 +201,37 @@ pub(crate) fn load_json<T: DeserializeOwned>(p: &Path) -> Option<T> {
     serde_json::from_slice(&fs::read(p).ok()?).ok()
 }
 
+/// Lit un fichier JSON pour le MODIFIER puis le réécrire (cycle lire → modifier → réécrire). Absent : valeur par défaut.
+/// Illisible (fichier abîmé) : il est d'abord mis de côté sous `<nom>.corrupt-<date>`, pour que la réécriture ne détruise pas la
+/// seule copie, puis on repart de la valeur par défaut. Erreur si le fichier ne peut être ni lu ni mis de côté : mieux vaut échouer
+/// que perdre les données. Pour une simple consultation, `load_json` suffit (illisible : `None`, rien n'est touché).
+pub(crate) fn load_json_for_update<T: DeserializeOwned + Default>(p: &Path) -> Result<T> {
+    let raw = match fs::read(p) {
+        Ok(raw) => raw,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(T::default()),
+        Err(e) => return Err(anyhow::Error::from(e).context(format!("lecture de {} impossible", p.display()))),
+    };
+    match serde_json::from_slice(&raw) {
+        Ok(v) => Ok(v),
+        Err(e) => {
+            let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            let aside = p.with_file_name(format!("{name}.corrupt-{}", now_secs()));
+            fs::rename(p, &aside).with_context(|| format!("{} est illisible ({e}) et n'a pas pu être mis de côté", p.display()))?;
+            eprintln!("[données] {} illisible ({e}) : mis de côté dans {}, on repart de zéro", p.display(), aside.display());
+            Ok(T::default())
+        }
+    }
+}
+
 /// Écrit `value` en JSON compact par `save_private` (dossier parent créé en 0700, fichier en 0600, écriture atomique).
 pub(crate) fn save_json<T: Serialize + ?Sized>(p: &Path, value: &T) -> Result<()> {
     save_private(p, &serde_json::to_vec(value)?)?;
+    Ok(())
+}
+
+/// Comme `save_json`, mais durable (`save_private_durable`) : pour les réglages de la personne.
+pub(crate) fn save_json_durable<T: Serialize + ?Sized>(p: &Path, value: &T) -> Result<()> {
+    save_private_durable(p, &serde_json::to_vec(value)?)?;
     Ok(())
 }
 
@@ -203,6 +277,47 @@ mod tests {
         assert_eq!(fs::read(&p).unwrap(), b"salut");
         // pas de fichier tmp qui traîne
         assert_eq!(fs::read_dir(p.parent().unwrap()).unwrap().count(), 1);
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn lecture_pour_modifier_met_de_cote_un_fichier_illisible() {
+        let d = std::env::temp_dir().join(format!("bandoxyde-test-fsutil-aside-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).unwrap();
+        let p = d.join("x.json");
+        // Absent : valeur par défaut, rien n'est créé.
+        assert_eq!(load_json_for_update::<serde_json::Value>(&p).unwrap(), serde_json::Value::Null);
+        assert_eq!(fs::read_dir(&d).unwrap().count(), 0);
+        // Valide : relu tel quel.
+        fs::write(&p, br#"{"a":1}"#).unwrap();
+        assert_eq!(load_json_for_update::<serde_json::Value>(&p).unwrap()["a"], 1);
+        // Illisible : le contenu est conservé à côté, on repart de la valeur par défaut.
+        fs::write(&p, b"{ pas du json").unwrap();
+        assert_eq!(load_json_for_update::<serde_json::Value>(&p).unwrap(), serde_json::Value::Null);
+        assert!(!p.exists());
+        let aside: Vec<_> = fs::read_dir(&d).unwrap().filter_map(|e| e.ok()).map(|e| e.path()).collect();
+        assert_eq!(aside.len(), 1);
+        assert!(aside[0].file_name().unwrap().to_string_lossy().starts_with("x.json.corrupt-"));
+        assert_eq!(fs::read(&aside[0]).unwrap(), b"{ pas du json");
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn ecriture_atomique_durable() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = std::env::temp_dir().join(format!("bandoxyde-test-fsutil-durable-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        let p = d.join("sous").join("x.bin");
+        save_private_durable(&p, b"hello").unwrap(); // crée le dossier manquant
+        assert_eq!(fs::read(&p).unwrap(), b"hello");
+        assert_eq!(fs::metadata(&p).unwrap().permissions().mode() & 0o777, 0o600);
+        write_atomic_durable(&p, b"salut").unwrap(); // remplace
+        assert_eq!(fs::read(&p).unwrap(), b"salut");
+        assert_eq!(fs::read_dir(p.parent().unwrap()).unwrap().count(), 1, "pas de fichier tmp qui traîne");
+        // Échec (le dossier cible n'existe pas) : erreur, et rien ne traîne.
+        assert!(write_atomic_durable(&d.join("absent").join("y.bin"), b"x").is_err());
+        assert_eq!(fs::read_dir(&d).unwrap().count(), 1);
         let _ = fs::remove_dir_all(&d);
     }
 

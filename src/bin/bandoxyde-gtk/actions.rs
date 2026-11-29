@@ -3,10 +3,6 @@
 
 use crate::prelude::*;
 
-/// Pause entre deux albums lus un à un sur Bandcamp (file d'un artiste, ajout à une playlist locale), en plus de la cadence
-/// minimale des requêtes (`MIN_REQ_INTERVAL`, `bandcamp/http.rs`).
-pub(crate) const ALBUM_FETCH_PAUSE: Duration = Duration::from_millis(300);
-
 #[derive(Clone)]
 pub(crate) struct Actions {
     pub(crate) load_url: Rc<dyn Fn(String)>,
@@ -233,7 +229,7 @@ fn make_request(ui: &Ui) -> Rc<dyn Fn(ListKind, bool)> {
             let now = now_secs();
             let acc = Account::new(&id);
             let ev2 = ev_tx.clone();
-            let result = library::sync(&acc, kind, fan.id, full, now, Duration::from_millis(150), &mut |msg| {
+            let result = library::sync(&acc, kind, fan.id, full, now, &mut |msg| {
                 let _ = ev2.send_blocking(Event::ListMsg { kind, msg });
             });
             *done = result.map_err(err_text);
@@ -364,7 +360,7 @@ fn fetch_discover(params: DiscoverParams, loc: &str, append: bool) -> Event {
 }
 
 /// Charge les albums `urls` (depuis le disque s'ils sont téléchargés, sinon depuis Bandcamp : une requête par album,
-/// espacées de `ALBUM_FETCH_PAUSE` ; ceux qui échouent sont sautés) et les envoie, réunis en une seule file sous `name`, dans l'événement
+/// espacées par la cadence minimale des requêtes ; ceux qui échouent sont sautés) et les envoie, réunis en une seule file sous `name`, dans l'événement
 /// construit par `wrap` (`Event::Tracks` pour lire, `Event::Queue` pour ajouter à la file). Un seul album : tel quel.
 fn fetch_albums(
     name: &str,
@@ -377,16 +373,12 @@ fn fetch_albums(
         let _ = ev_tx.send_blocking(Event::Info(format!("Chargement des {} albums de {name}…", urls.len())));
     }
     let roots = offline::offline_roots();
-    let (mut albums, mut failed, mut last_err, mut fetched) = (vec![], 0_usize, None, false);
+    let (mut albums, mut failed, mut last_err) = (vec![], 0_usize, None);
     for url in urls {
         if let Some(a) = roots.iter().find_map(|r| offline::try_load_album(url, r)) {
             albums.push(a);
             continue;
         }
-        if fetched {
-            thread::sleep(ALBUM_FETCH_PAUSE); // discret avec Bandcamp
-        }
-        fetched = true;
         match bandcamp::fetch_album_auth(url, identity) {
             Ok(a) => albums.push(a),
             Err(e) => {

@@ -18,6 +18,7 @@ mod lock;
 pub mod offline;
 pub mod player;
 pub mod playlists;
+mod requests;
 pub mod secrets;
 pub mod sequence;
 pub mod tags;

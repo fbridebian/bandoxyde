@@ -1,7 +1,7 @@
 //! Albums déjà téléchargés : relecture depuis le disque, liste de l'onglet Local, suppression, file réunie
 //! de plusieurs albums et recherche du fichier local d'une piste.
 
-use super::index::{load_index, save_index, shared_index, IndexEntry};
+use super::index::{load_index_for_update, save_index, shared_index, IndexEntry};
 use crate::bandcamp::{Album, Track};
 use anyhow::{bail, Context, Result};
 use std::collections::{HashMap, HashSet};
@@ -131,7 +131,7 @@ pub fn delete_album(dir: &Path, roots: &[PathBuf]) -> Result<()> {
     }
     let _guard = crate::fsutil::store_lock();
     for root in roots {
-        let mut idx = load_index(root);
+        let mut idx = load_index_for_update(root)?;
         let before = idx.albums.len();
         idx.albums.retain(|_, e| e.dir != dir);
         if idx.albums.len() != before {

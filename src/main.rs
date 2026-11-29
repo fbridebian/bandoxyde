@@ -7,7 +7,7 @@ use bandoxyde::{
     account::{Account, ListKind},
     bandcamp, config, discover, infocache, library, local, locations, offline, player, playlists, secrets,
 };
-use player::{Player, Poll};
+use player::{Playback, Player, Poll};
 use std::io::{BufRead, IsTerminal};
 use std::path::PathBuf;
 use std::sync::mpsc;
@@ -66,8 +66,13 @@ fn download_cmd(url: &str, dest: Option<&str>) -> Result<()> {
         None => config::download_dir(),
     };
     println!("Téléchargement de « {} » ({} piste(s)) dans {} …", album.info.title, album.tracks.len(), root.display());
-    let dir = offline::download_album(&album, &root)?;
-    println!("OK : {} ({} piste(s) mp3)", dir.display(), album.tracks.len());
+    let dl = offline::download_album(&album, &root)?;
+    if dl.failed.is_empty() {
+        println!("OK : {} ({} piste(s) mp3)", dl.dir.display(), dl.saved);
+    } else {
+        // Les causes ont déjà été affichées ci-dessus (`piste(s) en échec`).
+        println!("Partiel : {} ({} piste(s) sur {}, {} en échec)", dl.dir.display(), dl.saved, album.tracks.len(), dl.failed.len());
+    }
     println!("La prochaine lecture de cette URL se fera hors ligne depuis ce dossier.");
     Ok(())
 }
@@ -364,7 +369,22 @@ fn run_player(album: bandcamp::Album) -> Result<()> {
     announce(&player);
     println!("{HELP}");
 
-    // Lecture des commandes sur un thread dédié pour ne pas bloquer la lecture.
+    let rx = spawn_stdin_reader();
+    loop {
+        let keep_going = match rx.recv_timeout(Duration::from_millis(250)) {
+            Ok(cmd) => run_command(&mut player, &cmd)?,
+            Err(mpsc::RecvTimeoutError::Timeout) => on_idle(&mut player),
+            Err(mpsc::RecvTimeoutError::Disconnected) => false,
+        };
+        if !keep_going {
+            break;
+        }
+    }
+    Ok(())
+}
+
+/// Lit les commandes sur un thread dédié pour ne pas bloquer la lecture ; elles arrivent en minuscules, sans espaces autour.
+fn spawn_stdin_reader() -> mpsc::Receiver<String> {
     let (tx, rx) = mpsc::channel::<String>();
     thread::spawn(move || {
         for line in std::io::stdin().lock().lines().map_while(Result::ok) {
@@ -373,81 +393,82 @@ fn run_player(album: bandcamp::Album) -> Result<()> {
             }
         }
     });
+    rx
+}
 
-    loop {
-        match rx.recv_timeout(Duration::from_millis(250)) {
-            Ok(cmd) => match cmd.as_str() {
-                "" | "p" => {
-                    let paused = player.toggle_pause();
-                    println!("{}", if paused { "⏸ pause" } else { "▶ lecture" });
-                }
-                "n" => match player.next_skipping_errors() {
-                    Ok(true) => {
-                        for s in player.drain_skipped() {
-                            println!("Piste sautée (flux illisible) : {s}");
-                        }
-                        announce(&player);
-                    }
-                    Ok(false) => println!("Dernière piste."),
-                    Err(e) => println!("{e:#}"),
-                },
-                "b" => {
-                    player.previous()?;
-                    announce(&player);
-                }
-                "s" => {
-                    let on = player.toggle_shuffle();
-                    println!("Lecture aléatoire : {}", if on { "activée" } else { "désactivée" });
-                }
-                "r" => {
-                    let r = player.cycle_repeat();
-                    println!("Répétition : {}", r.label());
-                }
-                "+" => println!("Volume : {:.0} %", player.change_volume(0.1) * 100.0),
-                "-" => println!("Volume : {:.0} %", player.change_volume(-0.1) * 100.0),
-                "l" => list_queue(&player, ""),
-                other if other.starts_with("l ") => list_queue(&player, other[2..].trim()),
-                "q" => break,
-                other => match other.parse::<usize>() {
-                    Ok(n) if n >= 1 && n <= player.queue().len() => {
-                        player.play_index(n - 1)?;
-                        announce(&player);
-                    }
-                    _ => println!("{HELP}"),
-                },
-            },
-            Err(mpsc::RecvTimeoutError::Timeout) => {
-                match player.poll() {
-                    // Piste suivante déjà enchaînée en gapless : elle vient de commencer.
-                    Poll::Advanced(_) => announce(&player),
-                    Poll::Ended => {
-                        // Passage automatique à la piste suivante (en sautant les flux illisibles).
-                        match player.next_auto_skipping_errors() {
-                            Ok(true) => {
-                                for s in player.drain_skipped() {
-                                    println!("Piste sautée (flux illisible) : {s}");
-                                }
-                                announce(&player);
-                            }
-                            Ok(false) => {
-                                println!("Fin de l'album.");
-                                break;
-                            }
-                            Err(e) => {
-                                println!("{e:#}");
-                                break;
-                            }
-                        }
-                    }
-                    Poll::Playing => {
-                        player.prefetch_next(); // relance si le pré-chargement a échoué
-                    }
-                }
-            }
-            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+/// Exécute une commande tapée. `Ok(false)` : quitter.
+fn run_command(player: &mut Player, cmd: &str) -> Result<bool> {
+    match cmd {
+        "" | "p" => {
+            let paused = player.toggle_pause();
+            println!("{}", if paused { "⏸ pause" } else { "▶ lecture" });
         }
+        "n" => match player.next_skipping_errors() {
+            Ok(true) => {
+                announce_skipped(player);
+                announce(player);
+            }
+            Ok(false) => println!("Dernière piste."),
+            Err(e) => println!("{e:#}"),
+        },
+        "b" => {
+            player.previous()?;
+            announce(player);
+        }
+        "s" => {
+            let on = player.toggle_shuffle();
+            println!("Lecture aléatoire : {}", if on { "activée" } else { "désactivée" });
+        }
+        "r" => {
+            let r = player.cycle_repeat();
+            println!("Répétition : {}", r.label());
+        }
+        "+" => println!("Volume : {:.0} %", player.change_volume(0.1) * 100.0),
+        "-" => println!("Volume : {:.0} %", player.change_volume(-0.1) * 100.0),
+        "l" => list_queue(player, ""),
+        other if other.starts_with("l ") => list_queue(player, other[2..].trim()),
+        "q" => return Ok(false),
+        other => match other.parse::<usize>() {
+            Ok(n) if n >= 1 && n <= player.queue().len() => {
+                player.play_index(n - 1)?;
+                announce(player);
+            }
+            _ => println!("{HELP}"),
+        },
     }
-    Ok(())
+    Ok(true)
+}
+
+/// Entre deux commandes : suit la lecture (enchaînement, fin de piste). `false` : la lecture est terminée.
+fn on_idle(player: &mut Player) -> bool {
+    match player.poll() {
+        // Piste suivante déjà enchaînée en gapless : elle vient de commencer.
+        Poll::Advanced(_) => announce(player),
+        // Passage automatique à la piste suivante (en sautant les flux illisibles).
+        Poll::Ended => match player.next_auto_skipping_errors() {
+            Ok(true) => {
+                announce_skipped(player);
+                announce(player);
+            }
+            Ok(false) => {
+                println!("Fin de l'album.");
+                return false;
+            }
+            Err(e) => {
+                println!("{e:#}");
+                return false;
+            }
+        },
+        Poll::Playing => player.prefetch_next(), // relance si le pré-chargement a échoué
+    }
+    true
+}
+
+/// Signale les pistes que le lecteur vient de sauter (flux illisible).
+fn announce_skipped(p: &mut Player) {
+    for s in p.drain_skipped() {
+        println!("Piste sautée (flux illisible) : {s}");
+    }
 }
 
 fn list_queue(p: &Player, query: &str) {
