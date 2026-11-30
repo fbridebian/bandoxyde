@@ -60,7 +60,7 @@ pub(super) async fn on_playback(ui: &Ui, mpris: &Option<MprisPlayer>, ev: Event)
             playing.set(false);
             cur_pos.set(0.0);
             play_btn.set_icon_name("media-playback-start-symbolic");
-            now_sub.set_label("Lecture terminée");
+            now_sub.set_label(if ui.tracks.borrow().is_empty() { "" } else { "Lecture terminée" }); // file vidée : rien à dire
             progress.set_value(0.0);
             elapsed.set_label("0:00");
             if let Some(m) = &mpris {
@@ -97,15 +97,18 @@ async fn on_now(ui: &Ui, mpris: &Option<MprisPlayer>, idx: usize) {
     // Clone : aucun borrow de `tracks` ne doit rester actif pendant les await MPRIS
     // ci-dessous (un borrow_mut d'un callback du main context paniquerait sinon).
     let tr: Vec<bandcamp::Track> = tracks.borrow().clone();
-    for (j, (_, num)) in rows.borrow().iter().enumerate() {
+    for (j, (row, num)) in rows.borrow().iter().enumerate() {
         if let Some(t) = tr.get(j) {
             if j == idx {
                 num.set_label("▶");
+                row.add_css_class("queue-current");
             } else {
                 num.set_label(&t.number.to_string());
+                row.remove_css_class("queue-current");
             }
         }
     }
+    scroll_to_current(ui); // la ligne jouée reste visible (pas de saut si elle l'est déjà)
     playing.set(true);
     cur_pos.set(0.0);
     play_btn.set_icon_name("media-playback-pause-symbolic");

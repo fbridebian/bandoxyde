@@ -22,6 +22,8 @@ mod local_page;
 mod mpris;
 mod playlists_page;
 mod prelude;
+mod queue;
+mod tabs;
 mod ui;
 mod wiring;
 
@@ -55,17 +57,20 @@ fn build_ui(app: &adw::Application) {
     // Câblage : chaque fonction relie un groupe de widgets à ses actions.
     (act.rebuild_playlists)(); // onglet Local rempli depuis le disque dès le départ
     (act.rebuild_albums)();
-    wiring::wire_header(&ui, &act);
     wiring::wire_local(&ui);
     wiring::wire_lists(&ui, &act);
     wiring::wire_playlists(&ui, &act);
+    wiring::wire_start_tab(&ui);
     wiring::wire_account(&ui);
+    wiring::wire_menu(&ui);
     wiring::wire_playback(&ui);
     wiring::wire_shortcuts(&ui);
     wiring::wire_volume(&ui);
     wiring::wire_progress(&ui);
     wiring::wire_add_buttons(&ui);
     wiring::wire_queue_search(&ui);
+    queue::wire_queue_scroll(&ui);
+    queue::wire_queue_tools(&ui);
     wiring::wire_explorer(&ui, &act);
     (act.request_discover)(0, false);
     wiring::wire_downloads(&ui);
@@ -90,7 +95,10 @@ fn build_ui(app: &adw::Application) {
 fn main() -> glib::ExitCode {
     glib::set_application_name(APP_NAME); // nom affiché par le bureau (sélecteur de fenêtres, notifications…)
     let app = adw::Application::builder().application_id(APP_ID).build();
-    app.connect_startup(|_| gtk::Window::set_default_icon_name(APP_ID)); // logo : data/io.github.bandoxyde.svg
+    app.connect_startup(|_| {
+        gtk::Window::set_default_icon_name(APP_ID); // logo : data/io.github.bandoxyde.svg
+        load_css(); // style.css
+    });
     app.connect_activate(build_ui);
     app.run()
 }

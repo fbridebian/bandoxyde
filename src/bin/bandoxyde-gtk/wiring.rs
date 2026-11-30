@@ -8,28 +8,6 @@ use crate::prelude::*;
 /// Délai de frappe avant de lancer la recherche de l'Explorer.
 const SEARCH_DEBOUNCE: Duration = Duration::from_millis(300);
 
-/// Champ d'URL et bouton « Charger ».
-pub(crate) fn wire_header(ui: &Ui, act: &Actions) {
-    let Ui { entry, load_btn, .. } = ui.clone();
-    let Actions { load_url, .. } = act.clone();
-    let submit_entry = glib::clone!(
-        #[strong]
-        entry,
-        move || {
-            let url = entry.text().trim().to_string();
-            if !url.is_empty() {
-                load_url(url);
-            }
-        }
-    );
-    load_btn.connect_clicked(glib::clone!(
-        #[strong]
-        submit_entry,
-        move |_| submit_entry()
-    ));
-    entry.connect_activate(move |_| submit_entry());
-}
-
 /// Création d'une playlist locale (onglet Local).
 pub(crate) fn wire_local(ui: &Ui) {
     let Ui { local_view, ev_tx, .. } = ui.clone();
@@ -230,6 +208,41 @@ pub(crate) fn wire_account(ui: &Ui) {
             Err(e) => Event::Account(Err(format!("Session Bandcamp refusée ({e:#}). Reconnecte-toi."))),
         },
     });
+}
+
+/// Dès que l'onglet affiché change (clic, raccourci, lecture d'un album…), l'onglet de départ n'est plus à choisir : voir `pick_start_tab`.
+pub(crate) fn wire_start_tab(ui: &Ui) {
+    let Ui { view_stack, start_tab_pending, .. } = ui.clone();
+    view_stack.connect_visible_child_name_notify(glib::clone!(
+        #[strong]
+        start_tab_pending,
+        move |_| start_tab_pending.set(false)
+    ));
+}
+
+/// Entrées « Raccourcis clavier » et « À propos » du menu d'en-tête.
+pub(crate) fn wire_menu(ui: &Ui) {
+    let Ui { account_btn, shortcuts_item, about_item, window, .. } = ui.clone();
+    shortcuts_item.connect_clicked(glib::clone!(
+        #[strong]
+        account_btn,
+        #[strong]
+        window,
+        move |_| {
+            account_btn.popdown();
+            show_shortcuts(&window);
+        }
+    ));
+    about_item.connect_clicked(glib::clone!(
+        #[strong]
+        account_btn,
+        #[strong]
+        window,
+        move |_| {
+            account_btn.popdown();
+            show_about(&window);
+        }
+    ));
 }
 
 /// Envoie `cmd` au thread audio à chaque clic sur `btn`.
@@ -554,9 +567,10 @@ fn wire_explorer_rows(ui: &Ui, act: &Actions) {
     ));
 }
 
-/// Explorer : champ de recherche (avec debounce) et choix du genre Tout / Artistes / Albums / Morceaux.
+/// Explorer : champ de recherche de l'en-tête (avec debounce) et choix du type Tout / Artistes / Albums / Morceaux.
+/// Dès qu'on y saisit quelque chose, l'onglet Explorer passe au premier plan, sans attendre le délai.
 fn wire_explorer_search(ui: &Ui, act: &Actions) {
-    let Ui { xv, artist_guard, search_gen, .. } = ui.clone();
+    let Ui { xv, artist_guard, search_gen, view_stack, .. } = ui.clone();
     let Actions { request_search, request_discover, .. } = act.clone();
     // Changer de genre dans une recherche relance la recherche (le filtre est côté serveur). Dans la vue d'un artiste,
     // le filtre est local et déjà appliqué par `explorer`.
@@ -586,10 +600,15 @@ fn wire_explorer_search(ui: &Ui, act: &Actions) {
         request_discover,
         #[strong]
         artist_guard,
+        #[strong]
+        view_stack,
         move |s| {
             let id = search_gen.get().wrapping_add(1);
             search_gen.set(id);
             let text = s.text().to_string();
+            if !text.trim().is_empty() {
+                view_stack.set_visible_child_name("explorer");
+            }
             glib::timeout_add_local_once(
                 SEARCH_DEBOUNCE,
                 glib::clone!(
@@ -622,12 +641,12 @@ fn wire_explorer_search(ui: &Ui, act: &Actions) {
     ));
 }
 
-/// Explorer : filtres de « Découvrir » (genre, tri, période, tag, lieu), actualisation et « Charger plus ».
+/// Explorer : filtres de « Découvrir » (tri, période, tag, lieu), actualisation et « Charger plus ».
 fn wire_explorer_filters(ui: &Ui, act: &Actions) {
     let Ui { xv, x_state, ev_tx, .. } = ui.clone();
     let Actions { request_discover, .. } = act.clone();
     // Filtres discover : combos = relance page 0 ; champs texte = Entrée ; bouton refresh.
-    for combo in [&xv.genre, &xv.sort, &xv.time] {
+    for combo in [&xv.sort, &xv.time] {
         combo.connect_notify_local(
             Some("selected"),
             glib::clone!(
@@ -766,11 +785,14 @@ pub(crate) fn wire_downloads(ui: &Ui) {
         }
     ));
     // --- Explorer : le bouton ⤓ télécharge les résultats affichés (même confirmation et même bandeau que les autres lots).
-    ui.xv.dl_btn.connect_clicked(glib::clone!(
-        #[strong]
-        ui,
-        move |_| download_explorer_results(&ui, &ui.xv)
-    ));
+    // Deux boutons, une action : celui du discover (ligne des filtres) et celui de la recherche (ligne Tout / Albums / Morceaux).
+    for btn in [&ui.xv.dl_btn, &ui.xv.kind_dl_btn] {
+        btn.connect_clicked(glib::clone!(
+            #[strong]
+            ui,
+            move |_| download_explorer_results(&ui, &ui.xv)
+        ));
+    }
     // --- Téléchargement de l'album affiché en mp3 (hors ligne), dans le dossier de téléchargement
     album_header.dl_btn.connect_clicked(glib::clone!(
         #[strong]

@@ -1,4 +1,4 @@
-//! Onglet Explorer : recherche globale, découverte par genre/lieu/période, albums d'un artiste.
+//! Onglet Explorer : recherche globale, découverte par tag/lieu/période, albums d'un artiste.
 
 use crate::prelude::*;
 
@@ -53,12 +53,11 @@ pub(crate) fn xrow_from_discover(it: &discover::DiscoverItem) -> XRow {
     }
 }
 
-/// Onglet « Explorer » : recherche globale Bandcamp + discover (genre/tri/tag/lieu/période).
+/// Onglet « Explorer » : recherche globale Bandcamp + discover (tri/tag/lieu/période).
 pub(crate) struct ExplorerView {
     pub(crate) page: gtk::ScrolledWindow,
     pub(crate) search: gtk::SearchEntry,
     pub(crate) filters: gtk::Box,
-    pub(crate) genre: gtk::DropDown,
     pub(crate) sort: gtk::DropDown,
     pub(crate) time: gtk::DropDown,
     pub(crate) tag: gtk::Entry,
@@ -74,8 +73,12 @@ pub(crate) struct ExplorerView {
     pub(crate) refresh_btn: gtk::Button,
     pub(crate) more_btn: gtk::Button,
     pub(crate) status: gtk::Label,
-    /// Bouton ⤓ à droite de l'état : télécharge en mp3 les résultats affichés (voir `download_explorer_results`).
+    /// Bouton ⤓ de la ligne des filtres du discover : télécharge en mp3 les résultats affichés (voir `download_explorer_results`).
     pub(crate) dl_btn: gtk::Button,
+    /// Ligne « Tout / Artistes / Albums / Morceaux » + son propre bouton ⤓ (`kind_dl_btn`, même action que `dl_btn`) : visible en
+    /// recherche, où les filtres du discover (donc `dl_btn`) sont masqués.
+    pub(crate) kind_row: gtk::Box,
+    pub(crate) kind_dl_btn: gtk::Button,
     /// Tous les résultats ; `shown` en est la vue filtrée (type album / morceau en vue artiste).
     pub(crate) store: gtk::gio::ListStore,
     pub(crate) shown: gtk::FilterListModel,
@@ -150,10 +153,9 @@ pub(crate) fn combo_of_labels(labels: &[&str]) -> gtk::DropDown {
     gtk::DropDown::builder().model(&model).hexpand(true).build()
 }
 
-/// Widgets de la zone de filtres du discover (genre / tri / période, tag, lieu avec ses suggestions, relance).
+/// Widgets de la zone de filtres du discover (tri / période, tag, lieu avec ses suggestions, relance).
 struct FilterWidgets {
     filters: gtk::Box,
-    genre: gtk::DropDown,
     sort: gtk::DropDown,
     time: gtk::DropDown,
     tag: gtk::Entry,
@@ -161,24 +163,34 @@ struct FilterWidgets {
     loc_pop: gtk::Popover,
     loc_list: gtk::ListBox,
     refresh_btn: gtk::Button,
+    /// ⤓ : télécharger les résultats affichés ; sur la ligne de ↻, tout à droite.
+    dl_btn: gtk::Button,
+}
+
+/// Bouton ⤓ des résultats de l'Explorer. Il prend l'espace libre de sa rangée et se cale à droite.
+fn new_download_button() -> gtk::Button {
+    let btn = gtk::Button::from_icon_name("folder-download-symbolic");
+    btn.add_css_class("flat");
+    btn.set_tooltip_text(Some("Télécharger en mp3 les albums et morceaux affichés (hors artistes), dans le dossier de téléchargement"));
+    btn.set_hexpand(true);
+    btn.set_halign(gtk::Align::End);
+    btn
 }
 
 fn build_filter_widgets() -> FilterWidgets {
-    let genre = combo_of_labels(&GENRES.iter().map(|(_, l)| *l).collect::<Vec<_>>());
-    genre.set_tooltip_text(Some("Genre"));
     let sort = combo_of_labels(&SORTS.iter().map(|(_, l)| *l).collect::<Vec<_>>());
     sort.set_tooltip_text(Some("Tri"));
     sort.set_selected(1); // best-sellers
     let time = combo_of_labels(&TIME_WINDOWS.iter().map(|(_, l)| *l).collect::<Vec<_>>());
     time.set_tooltip_text(Some("Période"));
-    // Genre / tri / période côte à côte sur une seule ligne, à largeur égale.
+    // Tri / période côte à côte sur une seule ligne, à largeur égale.
     let row1 = gtk::Box::new(gtk::Orientation::Horizontal, 6);
     row1.set_homogeneous(true);
-    row1.append(&genre);
     row1.append(&sort);
     row1.append(&time);
 
     let tag = gtk::Entry::builder().placeholder_text("Tag…").width_request(110).build();
+    tag.set_tooltip_text(Some("Tag ou genre (ex. ambient) ; plusieurs, séparés par des virgules (ex. dark ambient, drone)"));
     let loc = gtk::Entry::builder().placeholder_text("Lieu…").width_request(120).build();
     loc.set_tooltip_text(Some("Lieu : tapez une ville et choisissez une suggestion (Entrée = filtre sur le texte)"));
     let loc_list = gtk::ListBox::new();
@@ -209,14 +221,16 @@ fn build_filter_widgets() -> FilterWidgets {
     let refresh_btn = gtk::Button::from_icon_name("view-refresh-symbolic");
     refresh_btn.add_css_class("flat");
     refresh_btn.set_tooltip_text(Some("Relancer la recherche discover"));
+    let dl_btn = new_download_button();
     let row2 = gtk::Box::new(gtk::Orientation::Horizontal, 6);
     row2.append(&tag);
     row2.append(&loc);
     row2.append(&refresh_btn);
+    row2.append(&dl_btn);
     let filters = gtk::Box::new(gtk::Orientation::Vertical, 6);
     filters.append(&row1);
     filters.append(&row2);
-    FilterWidgets { filters, genre, sort, time, tag, loc, loc_pop, loc_list, refresh_btn }
+    FilterWidgets { filters, sort, time, tag, loc, loc_pop, loc_list, refresh_btn, dl_btn }
 }
 
 /// Barre « Tout / Artistes / Albums / Morceaux » (liée, masquée par défaut) et ses boutons, avec leur genre.
@@ -379,22 +393,15 @@ fn bind_result_row(item: &gtk::ListItem, covers: &CoverCache) {
     covers.show(&img, r.art.as_deref());
 }
 
-/// Construit l'onglet Explorer : recherche globale, filtres du discover (genre, tri, tag, lieu, période), liste des résultats et statut.
-pub(crate) fn build_explorer_page(covers: Rc<CoverCache>) -> Rc<ExplorerView> {
-    let search = gtk::SearchEntry::builder().placeholder_text("Rechercher sur Bandcamp…").hexpand(true).build();
-
-    let FilterWidgets { filters, genre, sort, time, tag, loc, loc_pop, loc_list, refresh_btn } = build_filter_widgets();
+/// Construit l'onglet Explorer : recherche globale, filtres du discover (tri, tag, lieu, période), liste des résultats et statut.
+/// `search` : le champ de recherche de l'en-tête de la fenêtre (voir `build_header` dans `ui.rs`), pas un champ de la page.
+pub(crate) fn build_explorer_page(covers: Rc<CoverCache>, search: gtk::SearchEntry) -> Rc<ExplorerView> {
+    let FilterWidgets { filters, sort, time, tag, loc, loc_pop, loc_list, refresh_btn, dl_btn } = build_filter_widgets();
 
     let status = gtk::Label::builder().xalign(0.0).build();
     status.add_css_class("dim-label");
     status.add_css_class("caption");
     status.set_hexpand(true);
-    let dl_btn = gtk::Button::from_icon_name("folder-download-symbolic");
-    dl_btn.add_css_class("flat");
-    dl_btn.set_tooltip_text(Some("Télécharger en mp3 les albums et morceaux affichés (hors artistes), dans le dossier de téléchargement"));
-    let status_row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-    status_row.append(&status);
-    status_row.append(&dl_btn);
     let more_btn = gtk::Button::with_label("Charger plus");
     more_btn.add_css_class("flat");
     more_btn.set_halign(gtk::Align::Center);
@@ -409,6 +416,11 @@ pub(crate) fn build_explorer_page(covers: Rc<CoverCache>) -> Rc<ExplorerView> {
     let kind_mode = Rc::new(Cell::new('*'));
     let artist_view = Rc::new(Cell::new(false));
     let (kind_bar, kind_btns) = build_kind_bar();
+    let kind_dl_btn = new_download_button();
+    let kind_row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    kind_row.append(&kind_bar);
+    kind_row.append(&kind_dl_btn);
+    kind_row.set_visible(false);
     let kind_filter = gtk::CustomFilter::new(glib::clone!(
         #[strong]
         kind_mode,
@@ -431,10 +443,9 @@ pub(crate) fn build_explorer_page(covers: Rc<CoverCache>) -> Rc<ExplorerView> {
     let scrolled = gtk::ScrolledWindow::builder().vexpand(true).child(&view).build();
 
     let col = gtk::Box::new(gtk::Orientation::Vertical, 8);
-    col.append(&search);
     col.append(&filters);
-    col.append(&kind_bar);
-    col.append(&status_row);
+    col.append(&kind_row);
+    col.append(&status);
     col.append(&more_btn);
     col.append(&scrolled);
     let clamp =
@@ -467,7 +478,6 @@ pub(crate) fn build_explorer_page(covers: Rc<CoverCache>) -> Rc<ExplorerView> {
         page,
         search,
         filters,
-        genre,
         sort,
         time,
         tag,
@@ -481,6 +491,8 @@ pub(crate) fn build_explorer_page(covers: Rc<CoverCache>) -> Rc<ExplorerView> {
         more_btn,
         status,
         dl_btn,
+        kind_row,
+        kind_dl_btn,
         store,
         shown,
         view,

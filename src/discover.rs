@@ -200,7 +200,8 @@ pub fn parse_artist_albums(html: &str, page_url: &str, artist: &str) -> Vec<Sear
             .find("<p class=\"title\">")
             .map(|i| {
                 let t = &seg[i + "<p class=\"title\">".len()..];
-                t.split('<').next().unwrap_or("").trim().to_string()
+                // Le HTML échappe les apostrophes et les « & » (`L&#39;Hexagone`) : on décode comme pour le reste des pages.
+                bandcamp::text_content(t.split('<').next().unwrap_or(""))
             })
             .filter(|t| !t.is_empty())
             .unwrap_or_else(|| href.trim_start_matches('/').replace('-', " "));
@@ -550,14 +551,17 @@ mod tests {
                 <p class="title">Doublon</p></a></li>
             <li class="music-grid-item"><a href="/track/un-morceau">
                 <p class="title">Un morceau</p></a></li>
+            <li class="music-grid-item"><a href="/album/lhexagone-en-apn-e">
+                <p class="title">L&#39;Hexagone &amp; l&#x27;apnée</p></a></li>
         </div>"##;
         let hits = parse_artist_albums(html, "https://noah390.bandcamp.com/", "Noah");
-        assert_eq!(hits.len(), 3); // doublon exclu, /track/ inclus (kind 't')
+        assert_eq!(hits.len(), 4); // doublon exclu, /track/ inclus (kind 't')
         assert_eq!(hits[0].url, "https://noah390.bandcamp.com/album/lacunae");
         assert_eq!(hits[0].name, "Lacunae");
         assert_eq!(hits[0].art_url.as_deref(), Some("https://f4.bcbits.com/img/a4128034778_2.jpg"));
         assert_eq!(hits[2].kind, 't');
         assert_eq!(hits[2].url, "https://noah390.bandcamp.com/track/un-morceau");
+        assert_eq!(hits[3].name, "L'Hexagone & l'apnée"); // entités décodées dans le titre
         assert!(hits.iter().all(|h| h.band == "Noah"));
         assert!(parse_artist_albums("<html></html>", "https://x.bandcamp.com/", "X").is_empty());
     }

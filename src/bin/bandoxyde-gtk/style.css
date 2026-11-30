@@ -1,0 +1,27 @@
+/* Feuille de style de Bandoxyde, chargée au démarrage (voir `load_css` dans `common.rs`).
+ * Volontairement minimale : tout ce qui existe déjà dans libadwaita (`.card`, `.dim-label`, `.heading`…) reste prioritaire. */
+
+/* File de lecture : ligne de la piste en cours. */
+row.queue-current {
+  background-color: alpha(@accent_bg_color, 0.14);
+}
+
+row.queue-current .title {
+  color: @accent_color;
+  font-weight: bold;
+}
+
+row.queue-current .queue-num {
+  color: @accent_color;
+  opacity: 1;
+}
+
+/* Touches du clavier dans la fenêtre « Raccourcis clavier ». */
+label.keycap {
+  font-family: monospace;
+  padding: 2px 8px;
+  border-radius: 6px;
+  border: 1px solid alpha(currentColor, 0.2);
+  border-bottom-width: 2px;
+  background-color: alpha(currentColor, 0.08);
+}

@@ -3,7 +3,7 @@
 pub(crate) use adw::prelude::*;
 pub(crate) use bandoxyde::account::{Account, Fan, Item, ListKind};
 pub(crate) use bandoxyde::bandcamp::{self, Album, AlbumInfo, Track};
-pub(crate) use bandoxyde::discover::{self, DiscoverParams, GENRES, SORTS, TIME_WINDOWS};
+pub(crate) use bandoxyde::discover::{self, DiscoverParams, SORTS, TIME_WINDOWS};
 pub(crate) use bandoxyde::library::{self, Msg};
 pub(crate) use bandoxyde::local;
 pub(crate) use bandoxyde::offline;
@@ -34,4 +34,6 @@ pub(crate) use crate::info_header::*; // AlbumHeader, sync_header_buttons, set_a
 pub(crate) use crate::list_menu::*; // RowMenu, make_row_menu, toggle_wishlist
 pub(crate) use crate::local_page::*; // LocalView, build_local_page, run_local, add_local_popover
 pub(crate) use crate::playlists_page::*; // PlaylistView, build_playlist_page
+pub(crate) use crate::queue::*; // scroll_to_current, sync_queue_buttons (file de lecture)
+pub(crate) use crate::tabs::*; // TabSwitcher, build_tab_switcher (sélecteur d'onglets, libellés masqués si la fenêtre est étroite)
 pub(crate) use crate::ui::*; // Ui

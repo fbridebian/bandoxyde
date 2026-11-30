@@ -33,7 +33,7 @@ pub(crate) type MenuFn = Rc<dyn Fn(&gtk::Widget, Option<(i32, i32)>, &gtk::Butto
 pub(crate) type RowMenu = Rc<RefCell<Option<MenuFn>>>;
 
 /// Détache un popover de son parent une fois fermé (sinon chaque ouverture en laisserait un accroché à la ligne).
-fn unparent_when_closed(pop: &gtk::Popover) {
+pub(crate) fn unparent_when_closed(pop: &gtk::Popover) {
     pop.connect_closed(|p| {
         let p = p.clone();
         glib::idle_add_local_once(move || p.unparent());

@@ -107,6 +107,7 @@ fn on_explorer(ui: &Ui, mode: XMode, page: u32, result: Result<(Vec<XRow>, u64),
         // bouton « Artistes » (elle ne liste que des albums et morceaux) : s'il était actif, retour à « Tout ».
         xv.artist_view.set(artist && mode == XMode::Search);
         xv.kind_bar.set_visible(mode == XMode::Search);
+        xv.kind_row.set_visible(mode == XMode::Search);
         for (k, b) in &xv.kind_btns {
             if *k == 'b' {
                 b.set_visible(!xv.artist_view.get());

@@ -114,6 +114,14 @@ pub(crate) fn kind_label(k: &str) -> &'static str {
     }
 }
 
+/// Charge la feuille de style de l'appli (`style.css`, compilée dans le binaire) pour toutes les fenêtres.
+pub(crate) fn load_css() {
+    let Some(display) = gtk::gdk::Display::default() else { return };
+    let provider = gtk::CssProvider::new();
+    provider.load_from_string(include_str!("style.css"));
+    gtk::style_context_add_provider_for_display(&display, &provider, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
+}
+
 /// Notification en TEXTE BRUT. Par défaut libadwaita lit le titre comme du balisage Pango : un message
 /// contenant `&` ou `<` (une adresse avec `?a=1&b=2`, une erreur réseau…) s'afficherait alors vide.
 pub(crate) fn toast(msg: &str) -> adw::Toast {

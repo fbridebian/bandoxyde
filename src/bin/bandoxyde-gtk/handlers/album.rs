@@ -24,6 +24,7 @@ fn append_track_rows(
             .build();
         let num = gtk::Label::new(Some(&t.number.to_string()));
         num.add_css_class("dim-label");
+        num.add_css_class("queue-num");
         num.set_width_chars(3);
         row.add_prefix(&num);
         let tx = tx.clone();
@@ -37,13 +38,13 @@ fn append_track_rows(
 
 /// Chargement d'un album ou d'une playlist dans l'onglet Lecteur.
 pub(super) fn on_album(ui: &Ui, ev: Event) {
-    let Ui { load_btn, album_header, toasts, covers, header_url, current_page_url, .. } = ui;
+    let Ui { album_header, toasts, covers, header_url, current_page_url, .. } = ui;
     match ev {
         Event::Queue(Ok(album)) => enqueue_album(ui, album),
         Event::Queue(Err(msg)) => toasts.add_toast(toast(&msg)),
         Event::Tracks(Ok(album)) => load_album(ui, album),
         Event::Tracks(Err(msg)) => {
-            load_btn.set_sensitive(true);
+            ui.set_loading(false);
             toasts.add_toast(toast(&msg));
         }
         Event::AlbumInfo { url, result } => {
@@ -95,6 +96,7 @@ fn enqueue_album(ui: &Ui, album: Album) {
     }
     append_track_rows(list, rows, tx, start, &added);
     tracks.borrow_mut().extend(added.iter().cloned());
+    sync_queue_buttons(ui);
     let n = added.len();
     let _ = tx.send(Cmd::Enqueue(added));
     queue_search.emit_by_name::<()>("search-changed", &[]); // le filtre de la file s'applique aussi aux nouvelles lignes
@@ -104,12 +106,11 @@ fn enqueue_album(ui: &Ui, album: Album) {
 /// Remplace la file par les pistes d'un album ou d'une playlist, et met l'en-tête à jour.
 fn load_album(ui: &Ui, album: Album) {
     let Ui {
-        load_btn,
         list,
         album_header,
         covers,
         state,
-        view_stack,
+        start_tab_pending,
         now_cover,
         tracks,
         rows,
@@ -127,14 +128,16 @@ fn load_album(ui: &Ui, album: Album) {
     sync_header_buttons(ui);
     covers.show(now_cover, info.art_url.as_deref());
     *album_art.borrow_mut() = info.art_url.clone();
-    load_btn.set_sensitive(true);
-    view_stack.set_visible_child_name("player");
+    ui.set_loading(false);
+    // L'onglet affiché ne change pas : la barre du bas montre ce qui joue (un clic dessus ouvre le Lecteur).
+    start_tab_pending.set(false); // lancer un album vaut choix d'onglet : la vérification de session ne doit plus déplacer la personne
     while let Some(child) = list.first_child() {
         list.remove(&child);
     }
     rows.borrow_mut().clear();
     append_track_rows(list, rows, tx, 0, &new_tracks);
     *tracks.borrow_mut() = new_tracks.clone();
+    sync_queue_buttons(ui);
     // Pré-chargement des infos d'album des premières pistes distinctes (lecture de playlist).
     {
         let identity = identity(state);

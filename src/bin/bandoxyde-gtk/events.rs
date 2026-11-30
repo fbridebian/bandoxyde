@@ -7,6 +7,8 @@ pub(crate) enum Cmd {
     Load(Vec<Track>),
     /// Ajoute des pistes à la fin de la file en cours, sans la remplacer ni interrompre la lecture.
     Enqueue(Vec<Track>),
+    /// Vide la file et arrête la lecture (le thread audio répond par `Event::Ended`).
+    Clear,
     Play(usize),
     Toggle,
     Stop,

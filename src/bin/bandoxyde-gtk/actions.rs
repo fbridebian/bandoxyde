@@ -50,11 +50,11 @@ impl Actions {
 }
 
 fn make_load_url(ui: &Ui) -> Rc<dyn Fn(String)> {
-    let Ui { load_btn, ev_tx, state, .. } = ui.clone();
+    let ui = ui.clone();
     Rc::new(move |url: String| {
-        load_btn.set_sensitive(false);
-        let identity = identity(&state);
-        spawn_event(&ev_tx, move || {
+        ui.set_loading(true);
+        let identity = identity(&ui.state);
+        spawn_event(&ui.ev_tx, move || {
             // Album déjà téléchargé hors ligne ? -> lecture depuis le disque, sans réseau.
             // (Accès disque dans ce thread, pas dans celui de l'interface : un disque lent
             // ou un partage réseau ne doit pas figer la fenêtre.)
@@ -72,11 +72,11 @@ fn make_load_url(ui: &Ui) -> Rc<dyn Fn(String)> {
 
 /// Tous les albums d'un artiste de Collection / Souhaits, réunis en une file sous son nom (voir `fetch_albums`).
 fn make_load_artist(ui: &Ui) -> Rc<dyn Fn(String, Vec<String>)> {
-    let Ui { load_btn, ev_tx, state, .. } = ui.clone();
+    let ui = ui.clone();
     Rc::new(move |name: String, urls: Vec<String>| {
-        load_btn.set_sensitive(false);
-        let identity = identity(&state);
-        let ev_tx = ev_tx.clone();
+        ui.set_loading(true);
+        let identity = identity(&ui.state);
+        let ev_tx = ui.ev_tx.clone();
         thread::spawn(move || fetch_albums(&name, &urls, identity.as_deref(), &ev_tx, Event::Tracks));
     })
 }
@@ -92,15 +92,15 @@ fn make_enqueue(ui: &Ui) -> Rc<dyn Fn(String, Vec<String>)> {
 }
 
 fn make_load_playlist(ui: &Ui) -> Rc<dyn Fn(String)> {
-    let Ui { load_btn, ev_tx, state, .. } = ui.clone();
+    let ui = ui.clone();
     Rc::new(move |url: String| {
-        load_btn.set_sensitive(false);
-        let Some(id) = identity(&state) else {
-            load_btn.set_sensitive(true);
-            let _ = ev_tx.try_send(Event::ShowLogin);
+        ui.set_loading(true);
+        let Some(id) = identity(&ui.state) else {
+            ui.set_loading(false);
+            let _ = ui.ev_tx.try_send(Event::ShowLogin);
             return;
         };
-        spawn_event(&ev_tx, move || {
+        spawn_event(&ui.ev_tx, move || {
             let r = Account::new(&id).playlist(&url).map(|pl| pl.into_album()).map_err(err_text);
             Event::Tracks(r)
         });
@@ -147,11 +147,11 @@ fn make_download_albums(ui: &Ui) -> Rc<dyn Fn(String, Vec<String>)> {
 
 /// Lit une playlist locale (par son nom) comme un album.
 fn make_play_local(ui: &Ui) -> Rc<dyn Fn(String)> {
-    let Ui { load_btn, ev_tx, state, .. } = ui.clone();
+    let ui = ui.clone();
     Rc::new(move |name: String| {
-        load_btn.set_sensitive(false);
-        let identity = identity(&state);
-        spawn_event(&ev_tx, move || {
+        ui.set_loading(true);
+        let identity = identity(&ui.state);
+        spawn_event(&ui.ev_tx, move || {
             let r = local::load_as_album(&name, identity.as_deref()).map_err(err_text);
             Event::Tracks(r)
         });
@@ -263,18 +263,17 @@ fn make_request_playlists(ui: &Ui) -> Rc<dyn Fn(bool)> {
 fn make_request_discover(ui: &Ui) -> Rc<dyn Fn(u32, bool)> {
     let Ui { ev_tx, xv, .. } = ui.clone();
     Rc::new(move |page: u32, append: bool| {
-        let gi = xv.genre.selected() as usize;
         let si = xv.sort.selected() as usize;
         let ti = xv.time.selected() as usize;
         // Lieu choisi dans les suggestions : filtré par le serveur (geoname_id). Sinon, le texte filtre côté client.
         let place = xv.loc_id.get();
         let params = DiscoverParams {
-            genre: GENRES.get(gi).map(|(s, _)| s.to_string()).unwrap_or_else(|| "all".into()),
             sort: SORTS.get(si).map(|(s, _)| s.to_string()).unwrap_or_else(|| "top".into()),
             page,
             tag: xv.tag.text().trim().to_string(),
             window_days: TIME_WINDOWS.get(ti).map(|(d, _)| *d).unwrap_or(0),
             geoname_id: place,
+            ..DiscoverParams::default() // pas de genre : le champ Tag s'en charge
         };
         let loc = if place != 0 { String::new() } else { xv.loc.text().trim().to_string() };
         spawn_event(&ev_tx, move || fetch_discover(params, &loc, append));

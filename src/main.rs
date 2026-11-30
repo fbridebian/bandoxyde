@@ -488,6 +488,11 @@ fn list_queue(p: &Player, query: &str) {
     }
 }
 
+/// Éléments par liste affichés par `bandoxyde account` sans `--count`.
+const DEFAULT_ACCOUNT_COUNT: u32 = 10;
+/// Playlists listées par `bandoxyde playlists` sans `--count`.
+const DEFAULT_PLAYLISTS_COUNT: u32 = 50;
+
 const USAGE: &str = "usage :
   bandoxyde <url d'album ou de morceau>   lire un album
   bandoxyde login [--force]               enregistrer le cookie « identity » copié du navigateur (trousseau)
@@ -634,11 +639,21 @@ fn main() -> Result<()> {
         }
         Some("account") => {
             let debug = args.iter().any(|a| a == "--debug");
-            let count = args.iter().position(|a| a == "--count").and_then(|i| args.get(i + 1)).and_then(|n| n.parse().ok()).unwrap_or(10);
+            let count = args
+                .iter()
+                .position(|a| a == "--count")
+                .and_then(|i| args.get(i + 1))
+                .and_then(|n| n.parse().ok())
+                .unwrap_or(DEFAULT_ACCOUNT_COUNT);
             account(debug, count)
         }
         Some("playlists") => {
-            let count = args.iter().position(|a| a == "--count").and_then(|i| args.get(i + 1)).and_then(|n| n.parse().ok()).unwrap_or(50);
+            let count = args
+                .iter()
+                .position(|a| a == "--count")
+                .and_then(|i| args.get(i + 1))
+                .and_then(|n| n.parse().ok())
+                .unwrap_or(DEFAULT_PLAYLISTS_COUNT);
             playlists_cmd(count)
         }
         Some("playlist") => {

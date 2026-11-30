@@ -94,10 +94,19 @@ Commandes du client terminal (tape puis Entrée) : `p` pause · `n` suivant · `
   | Touche | Action |
   |---|---|
   | **Espace** | lecture / pause (sans effet dans un champ de texte, où il écrit un espace ; sur un bouton, il l'active) |
-  | **Ctrl+F** | place le curseur dans la recherche de l'onglet affiché (file, Collection, Souhaits, Playlists, Local › Albums, Explorer) |
+  | **Ctrl+F** | place le curseur dans la recherche de l'onglet affiché (file, Collection, Souhaits, Playlists, Local › Albums ; Explorer : le champ de l'en-tête) |
   | **Échap** | vide la recherche et les filtres Tag / Lieu de l'onglet affiché ; sans rien à vider, garde son rôle habituel (fermer un popover, une boîte de dialogue) |
   | **Ctrl+1 … Ctrl+6** | Lecteur, Collection, Souhaits, Playlists, Local, Explorer (touches physiques de la rangée des chiffres : fonctionne en AZERTY sans Maj) |
   | **Ctrl+S** / **Ctrl+R** | aléatoire / répétition |
+- **Onglet de départ** : Collection quand la session Bandcamp est valide, Explorer sinon (le Lecteur est vide au lancement). Le choix se fait
+  au résultat de la vérification de session, et seulement si tu n'as pas déjà changé d'onglet (ou lancé un album) entre-temps.
+- **Lancer un album** (depuis n'importe quel onglet) ne change pas d'onglet : la barre du bas montre ce qui joue, et un clic sur son titre
+  ouvre le Lecteur.
+- **Chargement** : pendant qu'un album, un artiste ou une playlist se charge (depuis une ligne ou le menu), une fine barre animée
+  parcourt le haut du contenu et le curseur devient « occupé » ; rien d'autre ne bouge.
+- **Onglets** : icône + nom ; quand la fenêtre est étroite (sous `ICONS_ONLY_BELOW`, dans `tabs.rs`), seules les icônes restent et le nom passe en infobulle.
+- **Menu principal** (en haut à gauche) : compte (avec « Connecté en tant que … » une fois connecté), dossier de téléchargement,
+  fenêtre **Raccourcis clavier** et **À propos**.
 - MPRIS : touches multimédia, applet du bureau, `playerctl` (play/pause/next/previous/seek/volume)
 
 Pour que ton bureau associe l'icône et l'entrée MPRIS à l'appli, installe aussi le fichier `.desktop` et l'icône (voir « Installer les binaires »).
@@ -106,8 +115,10 @@ Test MPRIS : `playerctl -p io.github.bandoxyde status` · `playerctl -p io.githu
 
 ## Interface : onglets
 - **Lecteur** : infos de l'album (pochette, titre, artiste, date de sortie, nombre de pistes et durée, tags, lien vers la page
-  Bandcamp, bloc « À propos » repliable avec les crédits) puis file d'attente ; URL à coller en haut.
-  Champ de recherche au-dessus de la file (filtre les lignes, insensible à la casse et aux accents).
+  Bandcamp, bloc « À propos » repliable avec les crédits) puis file d'attente.
+  Champ de recherche au-dessus de la file (filtre les lignes, insensible à la casse et aux accents). À sa droite : « Enregistrer la file comme
+  playlist locale » (même popover que le « + » de l'en-tête ; une entrée par album de la file, sans doublon) et « Vider la file » (arrête la lecture).
+  La piste en cours est surlignée et la liste défile pour la garder visible.
   Boutons dans l'en-tête, dans cet ordre : « ♥ » (ajouter l'album ou le morceau aux **souhaits Bandcamp**, ou l'en **retirer** en
   recliquant dessus ; compte connecté requis — voir ci-dessous), « + » (ajouter l'album à une playlist locale), téléchargement mp3
   (dans le dossier de téléchargement, voir « Hors ligne » ci-dessous ; une fois l'album téléchargé, le bouton devient une coche
@@ -152,21 +163,22 @@ Test MPRIS : `playerctl -p io.github.bandoxyde status` · `playerctl -p io.githu
   popover pour choisir la playlist ou en créer une. Stockage : `~/.config/bandoxyde/local_playlists.json`
   (droits 0600). Les entrées sont des URL de pages Bandcamp : à la lecture, chaque page est
   rechargée (les URL de flux signées expirent), la piste garde son album d'origine pour l'en-tête.
-- **Explorer** (sans connexion) : champ de recherche globale Bandcamp (albums, morceaux, artistes ;
+- **Explorer** (sans connexion) : la **recherche globale Bandcamp** est le champ de la barre d'en-tête, visible depuis tous les onglets (albums, morceaux, artistes ;
+  dès qu'on y saisit quelque chose, l'onglet Explorer passe au premier plan ; champ vidé = retour au discover ; la page n'a plus de champ de recherche propre ;
   les résultats (albums, morceaux **et artistes**) ont le même **menu contextuel** que Collection / Souhaits (clic droit ou bouton ⋮ : lire, ajouter à la file, playlist locale, ajouter aux / retirer des souhaits, télécharger, ouvrir sur Bandcamp ; sur un artiste, les actions portent sur tous ses albums, cherchés sur Bandcamp au moment du choix) ;
   chaque ligne a un bouton **▶** comme dans Collection / Souhaits (sur un artiste : lit tous ses albums, après lecture de la liste de ses sorties) ;
   une barre **Tout / Artistes / Albums / Morceaux** filtre la recherche (le genre est demandé au serveur ; dans la vue d'un artiste, filtre local
   Tout / Albums / Morceaux) ;
-  un bouton **⤓** à droite de « N résultat(s) » télécharge en mp3 les albums et morceaux affichés (filtre Tout / Albums / Morceaux
+  un bouton **⤓** (tout à droite de la ligne Tout / Artistes / Albums / Morceaux en recherche ; de la ligne Tag / Lieu / ↻ en discover) télécharge en mp3 les albums et morceaux affichés (filtre Tout / Albums / Morceaux
   compris, artistes exclus : leurs albums se téléchargent par le menu de leur ligne), avec la même confirmation, le même bandeau et le même
   bilan que les autres téléchargements en lot (voir « Hors ligne ») ;
   debounce `SEARCH_DEBOUNCE` (`wiring.rs`) ; **un clic sur un artiste affiche la liste de ses sorties** (albums + singles, grille `#music-grid`
   de sa page `/music`, ou repli par recherche filtrée sur le nom du band si la page redirige)) ;
   sinon discover avec filtres
-  genre / tri (nouveautés, best-sellers) / tag(s) / **lieu** / **période** et « Charger plus ».
+  tri (nouveautés, best-sellers) / tag(s) (champ libre : un genre s'y saisit comme un tag) / **lieu** / **période** et « Charger plus ».
   Le discover utilise l'API de la page bandcamp.com/discover (`discover_web`, pagination par curseur), avec
-  l'ancienne API (`discover/2/get`) en repli si elle échoue. Genre et tags sont envoyés ensemble comme tags
-  (plusieurs tags séparés par des virgules, ex. `dark ambient, drone`).
+  l'ancienne API (`discover/2/get`) en repli si elle échoue. Dans l'interface, il n'y a pas de menu de genre : les tags (genres compris) se saisissent dans le champ « Tag… »
+  (plusieurs séparés par des virgules, ex. `dark ambient, drone`) ; le client terminal garde l'argument `[genre]`, envoyé avec les tags.
   **Lieu** : en tapant une ville dans le champ « Lieu… », des suggestions apparaissent (recherche de lieux de
   Bandcamp) ; en choisir une filtre **côté serveur** par son identifiant GeoNames. Entrée sans choix de suggestion
   filtre sur le texte, côté client (champ `location` de chaque résultat). Sans `discover_web`, le filtre par
@@ -262,7 +274,7 @@ Test MPRIS : `playerctl -p io.github.bandoxyde status` · `playerctl -p io.githu
     (titre, dossier, pistes obtenues) ; l'onglet Local › Albums locaux est mis à jour.
   Comme pour le téléchargement d'un album, ce sont les flux mp3 de Bandcamp (voir ci-dessus) qui sont enregistrés.
 - **Lecture hors ligne automatique** : quand on sélectionne une URL déjà téléchargée (clic dans la
-  collection, URL collée, `bandoxyde <url>`, entrée d'une playlist locale, onglet Local › Albums locaux), les pistes sont lues depuis le disque
+  collection, résultat de l'Explorer, `bandoxyde <url>`, entrée d'une playlist locale, onglet Local › Albums locaux), les pistes sont lues depuis le disque
   (`Track::local_file`), sans réseau ; la pochette vient du `cover.jpg` local. En CLI, `l` marque `[hors ligne]`.
   Même quand la file vient du réseau (clic en ligne dans Collection/Explorer), **chaque piste est d'abord cherchée sur le disque** au moment de
   la lire (index des téléchargements, par adresse de page ou par titre d'album puis de piste) : un album téléchargé reste lisible si la connexion tombe
@@ -275,13 +287,13 @@ Test MPRIS : `playerctl -p io.github.bandoxyde status` · `playerctl -p io.githu
 ## Compte Bandcamp en ligne de commande
     bandoxyde login            # colle le cookie « identity » (saisie masquée) ; vérifié puis enregistré
     bandoxyde login --force    # enregistre le cookie même si la vérification échoue
-    bandoxyde account          # nom du compte + 10 derniers éléments de la collection et des souhaits
+    bandoxyde account          # nom du compte + derniers éléments de la collection et des souhaits (`DEFAULT_ACCOUNT_COUNT` dans `main.rs`)
     bandoxyde account --count N   # idem avec N éléments par liste
     bandoxyde account --debug  # idem, avec un extrait des réponses brutes (pour diagnostic)
     bandoxyde logout           # supprime le cookie
     bandoxyde --help           # rappel de toutes les commandes
     bandoxyde info <url>       # infos détectées sur une page (diagnostic : affiche les noms de champs, jamais les valeurs privées)
-    bandoxyde playlists [--count N]   # playlists du compte connecté (privées + publiques), 50 par défaut
+    bandoxyde playlists [--count N]   # playlists du compte connecté (privées + publiques), `DEFAULT_PLAYLISTS_COUNT` par défaut (`main.rs`)
     bandoxyde playlist <url>   # lire une playlist (cookie requis si privée ; publique = jouable sans connexion)
     bandoxyde local            # lister les playlists locales
     bandoxyde local new <nom>  # créer une playlist locale
@@ -294,7 +306,7 @@ Test MPRIS : `playerctl -p io.github.bandoxyde status` · `playerctl -p io.githu
     bandoxyde local move-pl <nom> <haut|bas>         # déplacer une playlist dans la liste
     bandoxyde download <url> [dossier]   # télécharger un album en mp3 (hors ligne)
     bandoxyde download-dir [dossier]     # voir / définir le dossier de téléchargement mp3 par défaut
-    bandoxyde offline [--max N]          # pré-télécharger pochettes + infos de la collection (hors ligne), 100 par défaut
+    bandoxyde offline [--max N]          # pré-télécharger pochettes + infos de la collection (hors ligne), `DEFAULT_PREFETCH_MAX` par défaut (`library.rs`)
     bandoxyde search <texte> [a|t|b]     # recherche globale Bandcamp (a=albums, t=morceaux, b=artistes)
     bandoxyde location <url>             # lieu lu sur la page de l'artiste + extraits du balisage (diagnostic du filtre « Lieu »)
     bandoxyde artist <url-artiste> [nom] # albums et morceaux d'un artiste (grille de sa page Bandcamp)
@@ -310,8 +322,10 @@ Dépendance supplémentaire : libdbus (paquet `dbus` sur Arch, déjà présent).
 **Identification par cookie uniquement** (en CLI `bandoxyde login`, ou « Se connecter » dans la boîte de
 dialogue GTK) : copie le cookie « identity » de ta session navigateur. Bandcamp bloque le login par
 formulaire hors navigateur (reCAPTCHA Enterprise sur `/login_cb` : le jeton exigé ne peut être produit
-que par un vrai navigateur), donc l'appli ne le propose pas. La case
-« Ne pas enregistrer ce compte » ouvre une **session éphémère** : le cookie reste en mémoire, rien n'est écrit
+que par un vrai navigateur), donc l'appli ne le propose pas. La boîte de connexion GTK guide en trois étapes (bouton
+« Ouvrir bandcamp.com », où trouver le cookie, champ masqué) et vérifie le cookie **sans se fermer** : indicateur d'attente pendant
+la vérification, et en cas de refus l'erreur s'affiche dans la boîte, saisie conservée. L'option
+« Session éphémère » ouvre une **session éphémère** : le cookie reste en mémoire, rien n'est écrit
 sur disque, et la déconnexion est implicite à la fermeture.
 
 ## Ordre de lecture (`src/sequence.rs`)

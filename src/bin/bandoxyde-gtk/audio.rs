@@ -90,6 +90,11 @@ fn handle_cmd(player: &mut impl Playback, cmd: Cmd, send: &impl Fn(Event)) -> an
             report(player, step, send)?;
         }
         Cmd::Enqueue(tracks) => player.enqueue(tracks),
+        Cmd::Clear => {
+            player.cancel_load(); // une piste en cours de téléchargement ne doit pas démarrer dans une file vide
+            player.set_queue(vec![]); // arrête aussi la lecture (voir `Player::set_queue`)
+            send(Event::Ended);
+        }
         Cmd::Play(i) => {
             let step = player.request_play(i);
             report(player, step, send)?;
@@ -362,6 +367,15 @@ mod tests {
         assert!(res.is_ok());
         assert_eq!(p.calls, ["set_queue", "play:0"]);
         assert_eq!(ev, ["now:0"]);
+    }
+
+    #[test]
+    fn vider_la_file_abandonne_le_chargement_arrete_et_annonce_la_fin() {
+        let mut p = Fake::new();
+        let (ev, res) = cmd(&mut p, Cmd::Clear);
+        assert!(res.is_ok());
+        assert_eq!(p.calls, ["cancel", "set_queue"]);
+        assert_eq!(ev, ["ended"]);
     }
 
     #[test]
