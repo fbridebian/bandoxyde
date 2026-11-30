@@ -157,6 +157,9 @@ Test MPRIS : `playerctl -p io.github.bandoxyde status` · `playerctl -p io.githu
   chaque ligne a un bouton **▶** comme dans Collection / Souhaits (sur un artiste : lit tous ses albums, après lecture de la liste de ses sorties) ;
   une barre **Tout / Artistes / Albums / Morceaux** filtre la recherche (le genre est demandé au serveur ; dans la vue d'un artiste, filtre local
   Tout / Albums / Morceaux) ;
+  un bouton **⤓** à droite de « N résultat(s) » télécharge en mp3 les albums et morceaux affichés (filtre Tout / Albums / Morceaux
+  compris, artistes exclus : leurs albums se téléchargent par le menu de leur ligne), avec la même confirmation, le même bandeau et le même
+  bilan que les autres téléchargements en lot (voir « Hors ligne ») ;
   debounce `SEARCH_DEBOUNCE` (`wiring.rs`) ; **un clic sur un artiste affiche la liste de ses sorties** (albums + singles, grille `#music-grid`
   de sa page `/music`, ou repli par recherche filtrée sur le nom du band si la page redirige)) ;
   sinon discover avec filtres
@@ -226,23 +229,30 @@ Test MPRIS : `playerctl -p io.github.bandoxyde status` · `playerctl -p io.githu
   Pour les pages d'album, la meilleure qualité de flux proposée est retenue (`BANDOXYDE_DEBUG=1` l'affiche).
 
 ## Hors ligne
-- **Téléchargement d'un album en mp3** : bouton dans l'en-tête de l'album (toujours dans le dossier de téléchargement,
-  `~/.local/share/bandoxyde/music` tant qu'il n'est pas réglé) ou `bandoxyde download <url> [dossier]`.
+- **Téléchargement d'un album en mp3** : bouton dans l'en-tête de l'album ou entrée « Télécharger (mp3) » du menu contextuel (toujours dans
+  le dossier de téléchargement, `~/.local/share/bandoxyde/music` tant qu'il n'est pas réglé) ou `bandoxyde download <url> [dossier]`.
+  Si l'album est **déjà téléchargé**, une boîte demande d'abord de confirmer (le retéléchargement remplace ses fichiers) ; l'avancement
+  s'affiche dans le même bandeau que les lots (voir ci-dessous). Une piste en échec n'empêche pas les autres : l'album est enregistré
+  avec les pistes obtenues, le message dit « téléchargé en partie (7 piste(s) sur 9) » et le détail va dans le terminal.
   Le **dossier de téléchargement est réglable dans l'appli** (menu en haut à gauche, entrée « Dossier de téléchargement ») et persistant
   (`~/.config/bandoxyde/config.json`, droits 0600) ; en CLI : `bandoxyde download-dir [dossier]`.
   La lecture hors ligne consulte ce dossier **et** le dossier par défaut d'usine. L'album est enregistré
   sous `<dossier>/<Artiste>/<Album>/NN - Titre.mp3` + `cover.jpg` + `album.json` (infos complètes : date, tags,
   « À propos », crédits), et un index `<dossier>/index.json` associe les URL de page (album et chaque
   morceau) au dossier.
-- **Téléchargement en lot, en tâche de fond** : *Télécharger tous les albums (mp3)* dans le menu d'un artiste (Collection et Souhaits),
-  ou le bouton ⤓ de la barre de la Collection (liste affichée, filtres compris), ou le bouton ⤓ d'une **playlist** (locale ou du compte : un album par
+- **Téléchargement en lot, en tâche de fond** : *Télécharger tous les albums (mp3)* dans le menu d'un artiste (Collection, Souhaits, Explorer),
+  ou le bouton ⤓ de la barre de la Collection (liste affichée, filtres compris), ou le bouton ⤓ de l'Explorer (résultats affichés, hors
+  artistes), ou le bouton ⤓ d'une **playlist** (locale ou du compte : un album par
   album cité, une seule fois même si plusieurs de ses morceaux y figurent ; pour un morceau, c'est son album d'origine qui est téléchargé, ou la
-  page du morceau quand elle n'indique pas d'album ; une playlist du compte est d'abord lue sur sa page, une requête). Une confirmation précède le lot. Les albums sont téléchargés **un par un** dans le dossier
-  de téléchargement (menu d'un artiste ou bouton ⤓), sans bloquer l'interface ; un **bandeau en haut de la fenêtre** indique l'avancement (« Téléchargement 12/87 : Artiste – Album »)
-  et porte un bouton **Annuler** (effectif à la fin de la piste en cours ; l'album interrompu n'est pas écrit). Le bandeau est le même pour un **album seul** (« Téléchargement : Artiste – Album (piste 3/9) »). Règles :
+  page du morceau quand elle n'indique pas d'album ; une playlist du compte est d'abord lue sur sa page, une requête). **Tout lot demande d'abord une confirmation** (nombre d'albums, dossier, durée possible) ; elle est refusée tout de suite si un
+  téléchargement est déjà en cours. Les albums sont téléchargés **un par un** dans le dossier
+  de téléchargement (menu d'un artiste ou bouton ⤓), sans bloquer l'interface ; un **bandeau en haut de la fenêtre** indique l'avancement
+  (« Téléchargement 12/87 : Artiste – Album (piste 3/9) ») et porte un bouton **Annuler** (effectif à la fin de la piste en cours ; l'album
+  interrompu n'est pas écrit). Le bandeau est **le même pour un album seul** (« Téléchargement : Artiste – Album (piste 3/9) ») : un album et
+  un lot suivent le même chemin. Règles :
   - un album déjà présent dans le dossier (index des téléchargements) est **ignoré**, donc on peut relancer un lot interrompu pour le
     reprendre là où il s'était arrêté ; un album n'est jamais laissé tronqué (écriture dans un dossier `.part`, mise en place à la fin) ;
-  - un seul téléchargement à la fois : tant qu'un lot tourne, un autre téléchargement est refusé (message dans l'interface) ;
+  - un seul téléchargement à la fois (album seul ou lot) : tant qu'un téléchargement tourne, un autre est refusé (message dans l'interface) ;
   - pause `bulk_pause` entre deux albums (`bandcamp/http.rs` ; en plus de la limitation de débit habituelle, voir « Anti-429 ») ;
   - une page définitivement inaccessible (album retiré, 404…) est comptée « en échec » mais **n'interrompt pas** le lot ; après
     `BATCH_MAX_FAILS` **échecs de suite** d'un autre type (réseau coupé, limitation de débit), le lot s'arrête et le message indique la dernière cause ;
@@ -318,6 +328,12 @@ Pendant la lecture, `pw-top` (PipeWire) montre la fréquence réellement utilis�
 ## Performances et robustesse
 - Agents HTTP partagés (pool de connexions réutilisées) avec un délai global `REQUEST_TIMEOUT` sur les pages/API (`bandcamp/http.rs`). Les flux audio n'ont **pas de plafond global** (un morceau long doit pouvoir durer) mais des timeouts de connexion (`STREAM_CONNECT_TIMEOUT`) et d'inactivité par lecture (`STREAM_IO_TIMEOUT`) : un flux bloqué échoue vite, un flux lent mais vivant réussit.
 - **Anti-429** : limitation de débit côté client (intervalle minimal `MIN_REQ_INTERVAL` entre deux requêtes vers bandcamp.com) et retries automatiques sur HTTP 429/503 sur les pages, API JSON et formulaires. Après un **429**, l'appli attend au moins `RATE_LIMIT_WAIT` (davantage si `Retry-After` l'exige, plafonné à `RETRY_AFTER_MAX_429_SECS`), affiche un message dans l'interface (« Bandcamp limite les requêtes, nouvelle tentative dans N min ») et abandonne après `MAX_429_RETRIES` nouvelles tentatives. Après un 503 : `Retry-After` plafonné à `RETRY_AFTER_MAX_503_SECS`, sinon backoff 2^n, `MAX_503_RETRIES` tentatives max. Pendant une pause, **toutes** les requêtes bandcamp.com sont suspendues : Bandcamp limite aussi le volume (≈100 pages HTML d'affilée avant 429, mesuré), cette pause laisse le compteur se remplir au lieu d'enchaîner les échecs. Le pré-téléchargement hors-ligne (arrière-plan, après synchro) est allégé et espacé (`DEFAULT_PREFETCH_MAX` éléments par liste, pause `bulk_pause` entre chaque, voir `library.rs`) pour ne pas saturer.
+- **Le thread audio ne fait jamais de réseau ni de lecture de fichier.** Cliquer une piste dont les octets ne sont pas déjà en mémoire
+  (pré-téléchargés) lance son chargement dans un fil à part (`src/requests.rs`, testé sans carte son) : pause, volume, arrêt et déplacement
+  restent réactifs pendant le chargement, y compris pendant une attente « Bandcamp limite les requêtes ». La lecture en cours continue
+  jusqu'à ce que la nouvelle piste soit prête ; une nouvelle demande, un arrêt ou une nouvelle file abandonnent la demande en attente (son
+  résultat, à son arrivée, est ignoré). Les pistes locales (même sur un NAS) passent par le même chargement : une piste locale non
+  pré-téléchargée démarre donc avec un très court délai.
 - Si le téléchargement d'une piste échoue (URL signée expirée…), la lecture en cours n'est pas interrompue. Si l'album est téléchargé, la piste est lue depuis le disque ; sinon l'appli relit la page
   d'origine de la piste (une seule fois) pour obtenir une adresse fraîche, avec ton cookie si tu es connecté. Si cela échoue aussi, la
   piste est **sautée** (signalée) et la suivante est essayée : le saut fonctionne dans tous les modes (normal, aléatoire, répétition).
@@ -325,10 +341,14 @@ Pendant la lecture, `pw-top` (PipeWire) montre la fréquence réellement utilis�
 - La piste suivante est pré-téléchargée en arrière-plan (`MAX_PREFETCH_TRIES` tentatives max par piste dans `player.rs`, un seul téléchargement à la fois par piste). Les octets
   sont repérés par l'**identité de la piste** (son flux ou son fichier), jamais par sa position dans la file : changer d'album ne peut donc pas
   faire jouer la piste d'un autre album. Les infos d'album des pistes à venir sont pré-chargées dans le même cache, sans bloquer l'interface.
+  Demander une piste que le pré-téléchargement est en train de charger **attend ce téléchargement** (au plus `PREFETCH_WAIT`) au lieu d'en
+  lancer un second ; un fil de pré-téléchargement qui panique lève quand même sa réservation. **Répéter le morceau** et un clic sur la ligne
+  jouée relancent la piste depuis la mémoire, sans la retélécharger.
 - **Lecture gapless** : à moins de `GAPLESS_AHEAD_SECS` (`player.rs`) de la fin d'une piste, la suivante (déjà pré-téléchargée) est ajoutée à la suite dans le même sink rodio — aucun blanc entre les pistes quand leur format est identique à la sortie (cas général : mp3 44,1 kHz stéréo). Sinon (fréquence/canaux différents), repli sur le remplacement de sink habituel. Désactivable avec la variable d'environnement `BANDOXYDE_NOGAPLESS=1`.
 - Lecture d'une playlist locale : les pages de ses entrées sont rechargées en parallèle borné (`LOAD_THREADS` threads, `local.rs`).
 - Caches disque plafonnés : pochettes `MAX_COVER_FILES` fichiers dans `covers.rs` (éviction des **moins récemment utilisées** : chaque lecture depuis le cache rafraîchit la date du fichier), infos d'album `MAX_ENTRIES` dans `infocache.rs` (éviction des plus anciennes). Le ménage ne se fait que toutes les `EVICT_EVERY` écritures, valeur de `fsutil.rs` (et à la première de chaque lancement) : le plafond peut être dépassé de `EVICT_EVERY − 1` fichiers au plus entre deux ménages. Textures en mémoire : `MAX_TEXTURES`.
-- Écritures atomiques (tmp unique + rename) en 0600 ; celles des données de la personne (playlists, index des téléchargements, réglages) sont en plus durables (`fsync`), et un `index.json` illisible est mis de côté (`index.json.corrupt-<date>`) au lieu d'être écrasé ; les pochettes ne sont mises en cache que si les octets ressemblent à une image (magic JPEG/PNG/GIF/WebP), et une pochette en échec peut être réessayée plus tard.
+- Écritures atomiques (tmp unique + rename) en 0600 ; celles des données de la personne (playlists, index des téléchargements, réglages) sont en plus durables (`fsync`), et un `index.json` ou un `config.json` illisible est mis de côté (`<nom>.corrupt-<date>`) avant d'être réécrit, au lieu d'être écrasé (les playlists locales illisibles ne sont jamais réécrites : erreur affichée) ; les pochettes ne sont mises en cache que si les octets ressemblent à une image (magic JPEG/PNG/GIF/WebP), et une pochette en échec peut être réessayée plus tard.
+- Redirections HTTP suivies à la main (le cookie n'est jamais envoyé hors de bandcamp.com) ; une adresse de redirection relative (`/x`, `x`, `//hote/x`) est résolue par rapport à la page d'origine.
 - Un cache disque illisible ou édité à la main ne fait jamais planter l'appli (repli propre).
 - Release : `lto`, `strip`, `opt-level = 3`, `codegen-units = 1`.
 
@@ -343,7 +363,7 @@ La carte des modules (noyau, client terminal, interface GTK) est dans [`ARCHITEC
     xvfb-run -a dbus-run-session -- bash scripts/smoke-gui.sh   # test de fumée de l'interface (écran virtuel)
 
 `CLAUDE.md` : consignes pour les agents de code (commandes de vérification, conventions, pièges de l'interface).
-`ARCHITECTURE.md` : carte des modules.
+`ARCHITECTURE.md` : carte des modules. `THREADS.md` : threads et verrous (qui possède quoi, quels verrous ne jamais imbriquer).
 
 Ne modifie pas `Cargo.lock` à la main : il est au format 4 et fixe les versions de dépendances avec lesquelles le projet est testé.
 

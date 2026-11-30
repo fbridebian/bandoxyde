@@ -765,6 +765,12 @@ pub(crate) fn wire_downloads(ui: &Ui) {
             batch_banner.set_button_label(None);
         }
     ));
+    // --- Explorer : le bouton ⤓ télécharge les résultats affichés (même confirmation et même bandeau que les autres lots).
+    ui.xv.dl_btn.connect_clicked(glib::clone!(
+        #[strong]
+        ui,
+        move |_| download_explorer_results(&ui, &ui.xv)
+    ));
     // --- Téléchargement de l'album affiché en mp3 (hors ligne), dans le dossier de téléchargement
     album_header.dl_btn.connect_clicked(glib::clone!(
         #[strong]

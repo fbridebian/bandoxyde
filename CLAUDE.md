@@ -58,7 +58,7 @@ mets-la à jour si tu ajoutes, renommes ou supprimes un module.
 | Câblage des signaux, raccourcis clavier, onglets Ctrl+1…6 | `wiring.rs` (`wire_*`, `TABS`, `tab_fields`) ; appels dans `main.rs` |
 | Chargement en arrière-plan déclenché par l'interface | `actions.rs` (`make_*`, `Actions::new`) |
 | Messages du thread audio ou des tâches de fond | `events.rs` (`Cmd` / `Event`) ; `handlers/` (`handle_event` aiguille) |
-| Téléchargements mp3 (album, lot, playlist, dossier) | `downloads.rs` ; liste d'albums d'une playlist : `local::album_urls`, `Playlist::album_urls` |
+| Téléchargements mp3 (album, lot, liste de la Collection ou de l'Explorer, playlist, dossier) | `downloads.rs` ; liste d'albums d'une playlist : `local::album_urls`, `Playlist::album_urls` |
 | Menu contextuel des lignes (clic droit, ⋮), ♥ | `list_menu.rs` |
 | Filtres texte / lieu / tag ; lecture des lieux et tags en fond | `collection/filters.rs` ; `collection/workers.rs` |
 | Regroupement par artiste | `collection/tree.rs` |
@@ -67,6 +67,7 @@ mets-la à jour si tu ajoutes, renommes ou supprimes un module.
 | Réseau Bandcamp : requêtes / analyse des pages | `bandcamp/http.rs` / `bandcamp/parse.rs` |
 | Albums téléchargés (disque, index) | `offline/` |
 | Sous-commandes du client terminal | `main.rs` (racine de `src/`) |
+| Threads, verrous, ordre des verrous | `THREADS.md` |
 
 ## Interface GTK : où toucher, et les pièges
 - `ui.rs` : widgets et état partagé `Ui` (construction seulement, aucun câblage). `wiring.rs` : une fonction `wire_*` par groupe
@@ -82,7 +83,7 @@ mets-la à jour si tu ajoutes, renommes ou supprimes un module.
   le résultat (`*garde = résultat`) et ne renvoie pas toi-même l'événement de fin : la garde l'envoie à sa destruction.
 - Nouvel événement : variante dans `events.rs` **et** ligne dans le `match` exhaustif de `handlers::handle_event`, sinon ça ne compile pas.
 - Le `Player` (rodio) n'est pas `Send` : il vit dans le thread audio (`audio.rs`) ; l'interface lui parle par `Cmd` / `Event`.
-- **Téléchargements** : tout est dans `downloads.rs` (album seul : `download_page`, qui demande confirmation s'il est déjà téléchargé ; lot : `confirm_batch_download`, point d'entrée unique avec confirmation, pour les albums d'un artiste, la liste affichée ou une playlist ; choix du dossier). `Ui::downloading` est le verrou
+- **Téléchargements** : tout est dans `downloads.rs` (album seul : `download_page`, qui demande confirmation s'il est déjà téléchargé ; lot : `confirm_batch_download`, point d'entrée unique avec confirmation, pour les albums d'un artiste, la liste affichée de la Collection, les résultats affichés de l'Explorer (`download_explorer_results`) ou une playlist ; choix du dossier). `Ui::downloading` est le verrou
   (un seul téléchargement à la fois) : pris par `try_lock`, relâché par le gestionnaire de `Event::BatchDone` (album seul et lot suivent le même chemin : `start_download`, `run_batch`, bandeau avec « Annuler »).
   Le dossier est toujours `config::download_dir()` : l'interface ne propose pas de dossier par téléchargement (la CLI accepte un
   argument `[dossier]`).
@@ -96,6 +97,10 @@ mets-la à jour si tu ajoutes, renommes ou supprimes un module.
   thème ; côté émetteur, `spawn_event`, `DoneGuard` (verrou à relâcher) ou `try_send` (depuis le fil GTK).
 - **Nouvelle sous-commande du client terminal** : fonction `xxx_cmd` dans `src/main.rs`, branche dans le `match` de `main()`, ligne dans `USAGE`,
   et la liste de commandes du README (section « Compte Bandcamp en ligne de commande »). La logique réutilisable va dans le noyau, pas dans `main.rs`.
+- **Nouvelle façon de lancer un téléchargement** (bouton, menu…) : appelle `download_page` (un album) ou `confirm_batch_download` (un lot : une
+  petite fonction qui rassemble les adresses, comme `download_displayed` ou `download_explorer_results`). Ne réécris ni le verrou, ni la
+  confirmation, ni le bandeau, ni le message de fin (`BatchSummary::message`) : un téléchargement doit se comporter pareil quel que soit
+  le bouton, et le bouton « Annuler » du bandeau doit rester valable pour tous.
 - **Nouvel onglet** : module de page (`build_xxx_page`) avec `mod x;` dans `main.rs` et sa ligne dans `prelude.rs` ; champ dans `Ui` et
   `view_stack.add_titled_with_icon` dans `Ui::build` ; entrée dans `TABS` et `tab_fields` (`wiring.rs`) ; fonction `wire_xxx` appelée depuis `main.rs`.
   Les raccourcis Ctrl+1…6 de `wire_shortcuts` ont leurs bornes écrites en dur (codes de touches 10 à 15, chiffres 1 à 6) : à étendre, et le
@@ -108,10 +113,14 @@ mets-la à jour si tu ajoutes, renommes ou supprimes un module.
   `bandcamp/http.rs`) et pause `bandcamp::bulk_pause` (`BULK_PAUSE`, même fichier) entre deux éléments d'un travail de fond long (lot,
   pré-téléchargement, lectures de tags/lieux) : ne les contourne pas, et n'ajoute pas de pause propre à un module.
 - Threads et verrous (qui possède quoi, ordre des verrous, règles) : `THREADS.md`, à relire avant d'ajouter un thread, un `Mutex` ou un `static`.
-- Thread audio : il ne fait jamais de réseau. Une demande de lecture (`Player::request_*`) dont les octets ne sont pas déjà en mémoire (pré-téléchargés) lance
+- Thread audio : il ne fait jamais de réseau ni de lecture de fichier. La logique des demandes de lecture est dans `requests.rs` (sans audio, testée
+  avec un faux `Deck`) ; `Player` l'appelle par `drive`. Une demande de lecture (`Player::request_*`) dont les octets ne sont pas déjà en mémoire (pré-téléchargés) lance
   leur chargement (fichier ou réseau) dans un fil et rend la main ; `poll_load` rend le résultat. Ne rappelle pas `play_index` & co (API synchrone du client
   terminal) depuis le thread audio.
+- Un fichier de la personne qu'on relit pour le modifier puis le réécrire (config, index) se lit par `fsutil::load_json_for_update` : un fichier
+  illisible est mis de côté (`<nom>.corrupt-<date>`), jamais écrasé par un `unwrap_or_default()` suivi d'un `save`. `load_json` reste pour la
+  simple consultation. Les playlists locales (`local.rs`) refusent de réécrire un fichier illisible.
 - Pochettes en échec : cache négatif de durée `FAILED_RETRY_DELAY` dans `cover_cache.rs`, pour ne pas les retélécharger à chaque
   défilement. Ne le contourne pas en vidant `requested` ailleurs que dans `CoverCache`.
-- Le cookie de compte n'est envoyé qu'aux domaines bandcamp.com. Les fichiers de configuration et de cache s'écrivent par
+- Redirections HTTP : suivies à la main, adresse relative résolue par `join_location` (`bandcamp/http.rs`). Le cookie de compte n'est envoyé qu'aux domaines bandcamp.com. Les fichiers de configuration et de cache s'écrivent par
   `fsutil` (écriture atomique, droits 0600 ; `*_durable` avec `fsync` pour les données de la personne : playlists, index, réglages).

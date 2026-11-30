@@ -12,13 +12,14 @@ Page de référence : qui possède quoi, qui parle à qui, et quels verrous ne j
 | **Fils de chargement de piste** (un par demande, `Player::spawn_load`) | Rien : ils renvoient leurs octets au `Player` par un canal (`loaded_tx` → `poll_load`) | Toucher au `Player` |
 | **Fils d'action** (`spawn_event`, `thread::spawn` des modules `actions`, `downloads`, `local_page`…) | Un travail ponctuel (requête, lecture ou écriture de fichiers) | Toucher aux widgets : le résultat revient par `Event` |
 | **Fils de pochettes** (`cover_cache.rs`, `COVER_WORKERS`) | Le récepteur partagé des URLs (`Arc<Mutex<Receiver>>`) | Tenir ce verrou pendant `covers::fetch` : un seul fil téléchargerait à la fois |
-| **Fils de lecture de fond** (`collection/workers.rs`, lot de téléchargements) | Un travail long, entrecoupé de `bandcamp::bulk_pause()` | Enchaîner des requêtes sans pause |
+| **Fils de lecture de fond** (`collection/workers.rs`, téléchargements `run_batch` : album seul ou lot) | Un travail long, entrecoupé de `bandcamp::bulk_pause()` | Enchaîner des requêtes sans pause |
 
 ## Qui parle à qui
 
 - **Interface → thread audio** : `mpsc::Sender<Cmd>` (`events.rs`). Une commande n'attend jamais de réponse.
 - **Thread audio → interface** et **tout fil de fond → interface** : `async_channel::Sender<Event>`, traité par `handlers/` sur le fil
   GTK. Depuis un fil : `send_blocking` (ou `spawn_event`) ; depuis le fil GTK : `try_send`, jamais `send_blocking`.
+- **Bouton « Annuler » du bandeau → fil de téléchargement** : `Arc<AtomicBool>` (`Ui::batch_stop`), lu entre deux pistes (`download_album_with`).
 - **Fils de chargement → `Player`** : un canal `mpsc` interne. Chaque demande de lecture porte un numéro (`ticket`) ; le résultat d'une
   demande abandonnée (nouvelle demande, arrêt, nouvelle file) est ignoré à son arrivée.
 - **Fin de fil de fond qui relâche un verrou logique** : `DoneGuard` (`guard.rs`), pour que l'événement de fin parte même si le fil

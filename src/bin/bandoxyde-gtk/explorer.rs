@@ -74,6 +74,8 @@ pub(crate) struct ExplorerView {
     pub(crate) refresh_btn: gtk::Button,
     pub(crate) more_btn: gtk::Button,
     pub(crate) status: gtk::Label,
+    /// Bouton ⤓ à droite de l'état : télécharge en mp3 les résultats affichés (voir `download_explorer_results`).
+    pub(crate) dl_btn: gtk::Button,
     /// Tous les résultats ; `shown` en est la vue filtrée (type album / morceau en vue artiste).
     pub(crate) store: gtk::gio::ListStore,
     pub(crate) shown: gtk::FilterListModel,
@@ -386,6 +388,13 @@ pub(crate) fn build_explorer_page(covers: Rc<CoverCache>) -> Rc<ExplorerView> {
     let status = gtk::Label::builder().xalign(0.0).build();
     status.add_css_class("dim-label");
     status.add_css_class("caption");
+    status.set_hexpand(true);
+    let dl_btn = gtk::Button::from_icon_name("folder-download-symbolic");
+    dl_btn.add_css_class("flat");
+    dl_btn.set_tooltip_text(Some("Télécharger en mp3 les albums et morceaux affichés (hors artistes), dans le dossier de téléchargement"));
+    let status_row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    status_row.append(&status);
+    status_row.append(&dl_btn);
     let more_btn = gtk::Button::with_label("Charger plus");
     more_btn.add_css_class("flat");
     more_btn.set_halign(gtk::Align::Center);
@@ -425,7 +434,7 @@ pub(crate) fn build_explorer_page(covers: Rc<CoverCache>) -> Rc<ExplorerView> {
     col.append(&search);
     col.append(&filters);
     col.append(&kind_bar);
-    col.append(&status);
+    col.append(&status_row);
     col.append(&more_btn);
     col.append(&scrolled);
     let clamp =
@@ -471,6 +480,7 @@ pub(crate) fn build_explorer_page(covers: Rc<CoverCache>) -> Rc<ExplorerView> {
         refresh_btn,
         more_btn,
         status,
+        dl_btn,
         store,
         shown,
         view,

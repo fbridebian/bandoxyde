@@ -2,8 +2,8 @@
 //! - un album seul (bouton de l'en-tête du lecteur, menu contextuel) : `download_page`. Un album déjà téléchargé demande d'abord
 //!   confirmation (le retéléchargement remplace ses fichiers) ;
 //! - un lot : `confirm_batch_download` (une confirmation), pour tous les albums d'un artiste (`confirm_artist_download`), toute la
-//!   liste affichée de la Collection (`download_displayed`) ou les albums d'une playlist, locale ou du compte
-//!   (`download_playlist_albums`). Les albums déjà présents sur le disque sont ignorés ;
+//!   liste affichée de la Collection (`download_displayed`), résultats affichés de l'Explorer (`download_explorer_results`) ou les
+//!   albums d'une playlist, locale ou du compte (`download_playlist_albums`). Les albums déjà présents sur le disque sont ignorés ;
 //! - le choix du dossier de téléchargement : `choose_download_dir`.
 //!
 //! Un album seul et un lot suivent le MÊME chemin (`start_download` puis `run_batch`, un album à la fois en arrière-plan), donc le
@@ -267,6 +267,25 @@ pub(crate) fn confirm_artist_download(ui: &Ui, artist: &str, urls: Vec<String>) 
 pub(crate) fn download_displayed(ui: &Ui, lv: &ListView) {
     let urls: Vec<String> = list_entries(&lv.filtered).filter_map(|o| o.borrow::<ListEntry>().url.clone()).collect();
     confirm_batch_download(ui, "Télécharger la liste ?", "élément(s) de la liste affichée (filtres compris)", urls);
+}
+
+/// Télécharge, après confirmation, les albums et morceaux affichés dans l'Explorer (résultats de la recherche ou du discover, filtre
+/// Albums / Morceaux compris). Les artistes sont exclus : leurs albums se téléchargent par le menu de leur ligne. Même chemin que
+/// la liste de la Collection (`download_displayed`) : confirmation, refus si un téléchargement est en cours, bandeau, bilan.
+pub(crate) fn download_explorer_results(ui: &Ui, xv: &ExplorerView) {
+    let urls: Vec<String> = (0..xv.shown.n_items())
+        .filter_map(|i| xv.shown.item(i).and_downcast::<glib::BoxedAnyObject>())
+        .filter_map(|o| {
+            let r = o.borrow::<XRow>();
+            if r.kind != 'b' && r.url.starts_with("https://") {
+                Some(r.url.clone())
+            } else {
+                None
+            }
+        })
+        .collect();
+    let what = "album(s) ou morceau(x) affiché(s) dans l'Explorer (hors artistes)";
+    confirm_batch_download(ui, "Télécharger les résultats ?", what, urls);
 }
 
 /// Télécharge, après confirmation, les albums d'une playlist (locale ou du compte). `what` la désigne dans le message
