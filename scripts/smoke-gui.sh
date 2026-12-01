@@ -31,7 +31,7 @@ if command -v xdotool >/dev/null 2>&1; then
   if [ -n "$WIN" ]; then
     eval "$(xdotool getwindowgeometry --shell "$WIN")"   # X, Y, WIDTH, HEIGHT
     # La barre d'onglets est à ~60 px du haut ; on clique à 6 positions réparties sur sa largeur
-    # (Lecteur, Collection, Souhaits, Playlists, Local, Explorer), puis on revient au premier.
+    # (Lecteur, Collection, Souhaits, Playlists, Téléchargés, Explorer), puis on revient au premier.
     for frac in 0.31 0.46 0.60 0.76 0.90 0.15; do
       X_CLICK=$(awk -v x="$X" -v w="$WIDTH" -v f="$frac" 'BEGIN { printf "%d", x + w * f }')
       xdotool mousemove "$X_CLICK" $((Y + 59)) click 1

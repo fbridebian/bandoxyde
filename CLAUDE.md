@@ -2,15 +2,29 @@
 
 Lecteur Bandcamp pour Linux : client terminal `bandoxyde` et interface GTK4/libadwaita `bandoxyde-gtk`. Le noyau (crate `bandoxyde`,
 `src/`) ne dépend pas de l'interface ; l'interface vit dans `src/bin/bandoxyde-gtk/`. La liste des modules est dans `ARCHITECTURE.md` :
-mets-la à jour si tu ajoutes, renommes ou supprimes un module.
+mets-la à jour si tu ajoutes, renommes ou supprimes un module (`scripts/check-docs.sh` signale un module oublié).
+
+## Livraison (prioritaire sur le reste du fichier)
+- **Ne compile pas de ton côté** : ni `cargo build`, `cargo clippy`, `cargo test`, ni `make check` / `make smoke`. La personne compile et teste
+  chez elle. Les seules vérifications à lancer sont celles qui ne compilent pas : `cargo fmt --check` (si `cargo` est présent) et
+  `bash scripts/check-docs.sh`.
+- **Livre les modifications sous forme d'un fichier `.patch`** (diff unifié, chemins `a/…` et `b/…`, applicable depuis la racine du projet par
+  `git apply` ou `patch -p1`), et non en fichiers entiers. Nomme-le d'après le changement, mets-y aussi les mises à jour de documentation
+  (`README.md`, `ARCHITECTURE.md`…) et vérifie qu'il s'applique avec `patch -p1 --dry-run`.
+- Dis dans ta réponse que le code n'a pas été compilé : ne le présente pas comme vérifié.
 
 ## Vérifier avant de rendre
+`make check` enchaîne les quatre premières lignes ci-dessous et `scripts/check-docs.sh` (voir le `Makefile` ; `make help`). C'est la liste
+que **la personne** lance après avoir appliqué ton patch : toi, tu ne compiles pas (voir « Livraison »).
+Lance seulement `cargo fmt --check` et `bash scripts/check-docs.sh` : ni l'un ni l'autre ne compile.
+
     cargo fmt --check                            # style (rustfmt.toml : 140 colonnes) ; `cargo fmt` pour corriger
     cargo clippy --all-targets -- -D warnings    # aucun avertissement toléré : supprime le code mort, ne le masque pas (voir exceptions)
     cargo test                                   # sans réseau ; les tests `live_*` (`#[ignore]`) interrogent Bandcamp
     cargo test sequence                          # un seul module : le filtre porte sur le chemin du test (`sequence::tests::…`)
     cargo test --lib offline                     # noyau seul (crate `bandoxyde`) ; interface : `cargo test --bin bandoxyde-gtk filters`
-    xvfb-run -a dbus-run-session -- bash scripts/smoke-gui.sh   # test de fumée de l'interface
+    bash scripts/check-docs.sh                   # doc ↔ code, sans compiler : constantes citées, modules, sous-commandes du CLI, tutoiement
+    xvfb-run -a dbus-run-session -- bash scripts/smoke-gui.sh   # test de fumée de l'interface (`make smoke`)
 
 - Prérequis : Rust ≥ 1.89, en-têtes ALSA, GTK ≥ 4.12, libadwaita ≥ 1.4, libdbus, `pkg-config`. Sans l'interface :
   `--no-default-features` (le binaire GTK exige la feature `gui`, voir `Cargo.toml`).
@@ -22,8 +36,9 @@ mets-la à jour si tu ajoutes, renommes ou supprimes un module.
 - Le projet ne contient aucun `unsafe` : le verrou inter-processus de `fsutil.rs` passe par `File::lock` de la bibliothèque standard.
   Ne réintroduis pas d'appel système direct (`extern "C"`) : cherche d'abord l'équivalent dans `std`.
 - Ne modifie pas `Cargo.lock` à la main.
-- Si l'environnement ne peut pas compiler (bibliothèques GTK absentes, pas de Rust), dis-le : ne présente pas un code non compilé
-  comme vérifié. `cargo fmt --check` fonctionne sans compiler.
+- Tu ne compiles pas (voir « Livraison ») : dis-le, ne présente pas un code non compilé comme vérifié. `cargo fmt --check` et
+  `scripts/check-docs.sh` fonctionnent sans compiler. Pour la personne qui compile sans `rustup` (Rust versionné, `PATH`, première
+  compilation longue) : `docs/ENVIRONNEMENT.md`.
 
 ## Conventions
 - Tout est en français : commentaires, doc comments, messages de l'interface (tutoiement), README. Typographie française (« », …).
@@ -40,6 +55,11 @@ mets-la à jour si tu ajoutes, renommes ou supprimes un module.
 - Erreurs : `anyhow`, affichées à l'utilisateur avec `err_text` (`common.rs`, = `format!("{e:#}")`) : `.map_err(err_text)`.
 - Travail de fond qui n'envoie qu'un événement à la fin : `spawn_event(&ev_tx, move || -> Event { … })` (`common.rs`), pas de
   `thread::spawn` + `send_blocking` écrits à la main. Si le thread doit relâcher un verrou même en cas de panique : `DoneGuard`.
+- Résultat qui ne peut pas voyager dans un `Event` (il est traité par une fermeture qui capture des widgets ou des `Rc`) :
+  `spawn_then(work, then)` (`common.rs`), pas de `thread::spawn` + `async_channel::bounded(1)` + `glib::spawn_future_local` écrits à la main.
+  Écriture d'un réglage sans rien à rapporter : `spawn_save(move || config::set_…(…))` (`common.rs`), pas de `thread::spawn` nu.
+  Une lecture dont une réponse périmée doit être écartée : un numéro de génération dans l'`Event`, comparé dans le gestionnaire
+  (`Event::LocalPlaylists`, `PlaylistView::next_local_generation`).
 - Fermetures GTK : capture par `glib::clone!(#[strong] a, #[strong] b, move |…| …)` (syntaxe de glib ≥ 0.20 ; l'ancienne forme
   `@strong a => …` n'existe plus), jamais par un `let (a, b) = (a.clone(), b.clone());` avant la fermeture. `#[strong]` seulement : c'est un
   clone ordinaire, alors que `#[weak]` ignorerait la fermeture une fois le widget détruit. Dans une fonction qui reçoit `ui: &Ui`, on prend
@@ -59,55 +79,26 @@ mets-la à jour si tu ajoutes, renommes ou supprimes un module.
 | Chargement en arrière-plan déclenché par l'interface | `actions.rs` (`make_*`, `Actions::new`) |
 | Messages du thread audio ou des tâches de fond | `events.rs` (`Cmd` / `Event`) ; `handlers/` (`handle_event` aiguille) |
 | Téléchargements mp3 (album, lot, liste de la Collection ou de l'Explorer, playlist, dossier) | `downloads.rs` ; liste d'albums d'une playlist : `local::album_urls`, `Playlist::album_urls` |
-| Menu contextuel des lignes (clic droit, ⋮), ♥ | `list_menu.rs` |
-| Onglet Playlists (playlists locales + du compte, sélecteur de sources) ; actions des playlists locales (renommer, supprimer, déplacer, retirer) | `playlists_page.rs` (lignes, filtre, `PlaylistView::replace_local` / `replace_online`) ; `local_playlists.rs` (`handle_local_action`) ; lecture du fichier : `actions.rs` (`make_rebuild_playlists`) |
+| Menu contextuel des lignes (clic droit, ⋮), ♥ ; menu des lignes de l'onglet Téléchargés (`make_local_menu`) | `list_menu.rs` |
+| Onglet Playlists (playlists locales + du compte, sélecteur de sources) ; actions des playlists locales (renommer, supprimer, déplacer, retirer, ajouter à une playlist : `run_local`, `add_local_popover`) | `playlists_page.rs` (lignes, filtre, `PlaylistView::replace_local` / `replace_online`) ; `local_playlists.rs` (`handle_local_action`) ; lecture du fichier : `actions.rs` (`make_rebuild_playlists`), résultat : `Event::LocalPlaylists` |
 | Filtres texte / lieu / tag ; lecture des lieux et tags en fond | `collection/filters.rs` ; `collection/workers.rs` |
 | Regroupement par artiste | `collection/tree.rs` |
 | Pochettes (textures, échecs, cache disque) | `cover_cache.rs` ; noyau : `covers.rs` |
 | Lecture, file, ordre aléatoire / répétition | `player.rs`, `requests.rs` (demandes de lecture, testées sans audio), `sequence.rs` (noyau) ; thread audio : `audio.rs` ; MPRIS : `mpris.rs` |
 | Réseau Bandcamp : requêtes / analyse des pages | `bandcamp/http.rs` / `bandcamp/parse.rs` |
-| Albums téléchargés (disque, index) | `offline/` |
+| Albums téléchargés (disque, index, tailles, pistes attendues) ; onglet Téléchargés (liste, tri, dossier, pastille « Incomplet ») | `offline/` ; `local_page.rs` |
 | Sous-commandes du client terminal | `main.rs` (racine de `src/`) |
 | Threads, verrous, ordre des verrous | `THREADS.md` |
+| Ajout fréquent pas à pas (événement, sous-commande, onglet, téléchargement) | `docs/RECETTES.md` |
+| Compiler sans `rustup`, première compilation, test de fumée | `docs/ENVIRONNEMENT.md` |
+| Vérifier que la doc dit vrai (sans compiler) | `scripts/check-docs.sh` |
 
-## Interface GTK : où toucher, et les pièges
-- `ui.rs` : widgets et état partagé `Ui` (construction seulement, aucun câblage). `wiring.rs` : une fonction `wire_*` par groupe
-  de widgets. `events.rs` : `Cmd` (vers le thread audio) et `Event` (vers l'interface). `handlers/` : un gestionnaire par thème
-  d'événement. `actions.rs` : chargements en arrière-plan (une fonction `make_*` par action, assemblées par `Actions::new`). Une page par module (`collection/`, `local_page.rs`, `explorer.rs`…).
-- Fonctions de construction ou de câblage : une par groupe de widgets, petites (`build_header`, `build_player_bar`, `wire_explorer_filters`…).
-  Ne regrossis pas `Ui::build` ni les `wire_*` : ajoute une fonction.
-- Logique pure de l'interface (filtres, regroupement) : fonctions sans GTK (`entry_matches`, `group_by_artist`), testées dans le même fichier.
-- **Ne jamais bloquer le fil GTK** (réseau, disque, trousseau D-Bus) : `thread::spawn`, puis le résultat revient par
-  `ev_tx.send_blocking(Event::…)` (depuis un thread) ou `try_send` (depuis le fil GTK), et se traite dans `handlers/`.
-- **Thread de fond qui relâche un verrou** (`downloading`, `syncing`, `busy`) : l'événement de fin doit partir même en cas de panique, sinon
-  l'interface reste bloquée jusqu'au redémarrage. Crée dans le thread une `DoneGuard` (`guard.rs`) avec l'état d'échec, remplace-le par
-  le résultat (`*garde = résultat`) et ne renvoie pas toi-même l'événement de fin : la garde l'envoie à sa destruction.
-- Nouvel événement : variante dans `events.rs` **et** ligne dans le `match` exhaustif de `handlers::handle_event`, sinon ça ne compile pas.
-- Le `Player` (rodio) n'est pas `Send` : il vit dans le thread audio (`audio.rs`) ; l'interface lui parle par `Cmd` / `Event`.
-- **Téléchargements** : tout est dans `downloads.rs` (album seul : `download_page`, qui demande confirmation s'il est déjà téléchargé ; lot : `confirm_batch_download`, point d'entrée unique avec confirmation, pour les albums d'un artiste, la liste affichée de la Collection, les résultats affichés de l'Explorer (`download_explorer_results`) ou une playlist ; choix du dossier). `Ui::downloading` est le verrou
-  (un seul téléchargement à la fois) : pris par `try_lock`, relâché par le gestionnaire de `Event::BatchDone` (album seul et lot suivent le même chemin : `start_download`, `run_batch`, bandeau avec « Annuler »).
-  Le dossier est toujours `config::download_dir()` : l'interface ne propose pas de dossier par téléchargement (la CLI accepte un
-  argument `[dossier]`).
-- État des boutons de l'en-tête du lecteur (♥ ou icône « possédé », « + », téléchargement) : un seul point d'entrée,
-  `sync_header_buttons(ui)` dans `info_header.rs`. Rappelle-la après tout changement d'album affiché, de liste (souhaits,
-  collection) ou de disque (téléchargement, suppression, autre dossier). Ne règle pas ces boutons à la main (`set_sensitive`,
-  `set_wish_state`, `set_download_state` sont des détails internes de `info_header.rs`).
-
-## Recettes
-- **Nouvel événement** : variante dans `events.rs`, ligne dans le `match` de `handlers::handle_event`, traitement dans le fichier de `handlers/` du
-  thème ; côté émetteur, `spawn_event`, `DoneGuard` (verrou à relâcher) ou `try_send` (depuis le fil GTK).
-- **Nouvelle sous-commande du client terminal** : fonction `xxx_cmd` dans `src/main.rs`, branche dans le `match` de `main()`, ligne dans `USAGE`,
-  et la liste de commandes du README (section « Compte Bandcamp en ligne de commande »). La logique réutilisable va dans le noyau, pas dans `main.rs`.
-- **Nouvelle façon de lancer un téléchargement** (bouton, menu…) : appelle `download_page` (un album) ou `confirm_batch_download` (un lot : une
-  petite fonction qui rassemble les adresses, comme `download_displayed` ou `download_explorer_results`). Ne réécris ni le verrou, ni la
-  confirmation, ni le bandeau, ni le message de fin (`BatchSummary::message`) : un téléchargement doit se comporter pareil quel que soit
-  le bouton, et le bouton « Annuler » du bandeau doit rester valable pour tous.
-- **Nouvel onglet** : module de page (`build_xxx_page`) avec `mod x;` dans `main.rs` et sa ligne dans `prelude.rs` ; champ dans `Ui` et
-  `view_stack.add_titled_with_icon` dans `Ui::build` ; entrée dans `TABS` et `tab_fields` (`wiring.rs`) ; fonction `wire_xxx` appelée depuis `main.rs`.
-  Les raccourcis Ctrl+1…6 de `wire_shortcuts` ont leurs bornes écrites en dur (codes de touches 10 à 15, chiffres 1 à 6) : à étendre, et le
-  tableau des raccourcis du README aussi.
-- **Nouvelle fonction ou type public du noyau** : un `///` (une phrase sur le contrat) ; dans `bandcamp/` ou `offline/`, ajoute-le aussi à la liste
-  `pub use` du `mod.rs`.
+## Interface GTK, recettes, environnement : documents à part
+Ces trois sujets ont leur page, à lire **quand tu touches à ce domaine** (pas besoin de tout lire avant de commencer) :
+- `docs/INTERFACE-GTK.md` : où toucher dans l'interface (`ui.rs`, `wiring.rs`, `events.rs`, `handlers/`, `actions.rs`), ne jamais bloquer le fil GTK,
+  `DoneGuard`, téléchargements (`downloads.rs`), boutons de l'en-tête (`sync_header_buttons`), taille minimale de la fenêtre.
+- `docs/RECETTES.md` : nouvel événement, nouvelle sous-commande du client terminal, nouveau téléchargement, nouvel onglet, nouvelle API publique du noyau.
+- `docs/ENVIRONNEMENT.md` : compiler sans `rustup` (Rust versionné des dépôts, `PATH`), durée de la première compilation, test de fumée, mesures.
 
 ## Réseau et données
 - Limitation de débit côté client (`MIN_REQ_INTERVAL` entre deux requêtes vers bandcamp.com et `RATE_LIMIT_WAIT` après un 429, dans

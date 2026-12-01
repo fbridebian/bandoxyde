@@ -136,7 +136,14 @@ pub fn download_album_with(album: &Album, root: &Path, progress: &mut dyn FnMut(
     // (verrou tenu pendant tout le cycle : un autre téléchargement terminé en même temps ne doit pas écraser cette mise à jour)
     let _guard = crate::fsutil::store_lock();
     let mut idx = load_index_for_update(root)?;
-    let entry = IndexEntry { dir: dir.clone(), title: album.info.title.clone(), artist: album.info.artist.clone(), at: now(), tracks: ok };
+    let entry = IndexEntry {
+        dir: dir.clone(),
+        title: album.info.title.clone(),
+        artist: album.info.artist.clone(),
+        at: now(),
+        tracks: ok,
+        expected: album.tracks.len(),
+    };
     idx.albums.insert(album.info.url.clone(), entry.clone());
     if let Some(u) = &album.info.page_album_url {
         idx.albums.insert(u.clone(), entry.clone()); // page de l'album aussi (téléchargé via une page de morceau)

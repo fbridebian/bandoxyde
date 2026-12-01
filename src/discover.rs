@@ -22,35 +22,6 @@ use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::Mutex;
 
-/// Genres de la page discover de Bandcamp (slug, libellé).
-pub const GENRES: &[(&str, &str)] = &[
-    ("all", "Tous"),
-    ("electronic", "Electronic"),
-    ("rock", "Rock"),
-    ("metal", "Metal"),
-    ("alternative", "Alternative"),
-    ("hip-hop-rap", "Hip-Hop/Rap"),
-    ("experimental", "Experimental"),
-    ("punk", "Punk"),
-    ("folk", "Folk"),
-    ("pop", "Pop"),
-    ("ambient", "Ambient"),
-    ("soundtrack", "Soundtrack"),
-    ("world", "World"),
-    ("jazz", "Jazz"),
-    ("acoustic", "Acoustic"),
-    ("funk", "Funk"),
-    ("r-b-soul", "R&B/Soul"),
-    ("devotional", "Devotional"),
-    ("classical", "Classical"),
-    ("reggae", "Reggae"),
-    ("podcasts", "Podcasts"),
-    ("country", "Country"),
-    ("spoken-word", "Spoken Word"),
-    ("comedy", "Comedy"),
-    ("blues", "Blues"),
-];
-
 /// Tris discover (slug, libellé). « Recommandés » (`rec`) est retiré : il ne fonctionne pas avec discover_web.
 pub const SORTS: &[(&str, &str)] = &[("new", "Nouveautés"), ("top", "Best-sellers")];
 

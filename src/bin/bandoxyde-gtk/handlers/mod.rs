@@ -29,7 +29,7 @@ pub(crate) async fn handle_event(ui: &Ui, act: &Actions, mpris: &Option<MprisPla
         Event::Location(..) | Event::LocationsDone { .. } | Event::Tags(..) | Event::TagsDone { .. } => on_bg_reads(ui, ev),
         Event::Error(_)
         | Event::Info(_)
-        | Event::Toast(_)
+        | Event::DownloadDirChanged(_)
         | Event::Wishlisted { .. }
         | Event::BatchProgress { .. }
         | Event::BatchDone(_)
@@ -37,8 +37,9 @@ pub(crate) async fn handle_event(ui: &Ui, act: &Actions, mpris: &Option<MprisPla
         | Event::Places { .. }
         | Event::ArtistUrls { .. }
         | Event::Local(_)
+        | Event::LocalPlaylists { .. }
         | Event::LocalAlbumsChanged(_)
-        | Event::LocalAlbums(_)
+        | Event::LocalAlbums { .. }
         | Event::Cover(..)
         | Event::CoverFailed(_) => on_misc(ui, act, ev),
     }

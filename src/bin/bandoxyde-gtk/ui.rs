@@ -155,10 +155,17 @@ fn build_queue_page() -> QueuePage {
     let list = gtk::ListBox::new();
     list.add_css_class("boxed-list");
     list.set_selection_mode(gtk::SelectionMode::None);
-    let placeholder = gtk::Label::new(Some("Colle une URL Bandcamp pour commencer."));
+    // Affiché dès qu'aucune ligne n'est visible : file vide, mais aussi recherche dans la file sans résultat (voir `wire_queue_search`).
+    // Il n'y a plus de champ d'URL : on lance un album depuis un autre onglet ou avec la recherche de l'en-tête.
+    let placeholder =
+        gtk::Label::new(Some("Aucune piste à afficher.\nLance un album depuis un autre onglet, ou cherche-le avec la barre du haut."));
     placeholder.add_css_class("dim-label");
+    placeholder.set_wrap(true);
+    placeholder.set_justify(gtk::Justification::Center);
     placeholder.set_margin_top(48);
     placeholder.set_margin_bottom(48);
+    placeholder.set_margin_start(12);
+    placeholder.set_margin_end(12);
     list.set_placeholder(Some(&placeholder));
 
     let album_header = build_album_header();
@@ -346,7 +353,7 @@ struct Pages {
     tab_labels: Vec<gtk::Label>,
 }
 
-/// Onglets : Lecteur | Collection | Souhaits | Playlists | Local | Explorer (leurs pages, la pile et le sélecteur centré).
+/// Onglets : Lecteur | Collection | Souhaits | Playlists | Téléchargés | Explorer (leurs pages, la pile et le sélecteur centré).
 fn build_pages(
     player_page: &gtk::ScrolledWindow,
     search: gtk::SearchEntry,
@@ -357,14 +364,14 @@ fn build_pages(
     let col_view = build_list_page(ListKind::Collection, covers.clone(), locs.clone(), login_requester(ev_tx));
     let wish_view = build_list_page(ListKind::Wishlist, covers.clone(), locs.clone(), login_requester(ev_tx));
     let pl_view = build_playlist_page(covers.clone(), login_requester(ev_tx));
-    let local_view = Rc::new(build_local_page());
+    let local_view = build_local_page(ev_tx, covers);
     let xv = build_explorer_page(covers.clone(), search);
     let view_stack = adw::ViewStack::new();
     view_stack.add_titled_with_icon(player_page, Some("player"), "Lecteur", "media-playback-start-symbolic");
     view_stack.add_titled_with_icon(&col_view.root, Some("collection"), "Collection", collection_tab_icon());
     view_stack.add_titled_with_icon(&wish_view.root, Some("wishlist"), "Souhaits", wish_icon(true));
     view_stack.add_titled_with_icon(&pl_view.root, Some("playlists"), "Playlists", playlists_tab_icon());
-    view_stack.add_titled_with_icon(&local_view.page, Some("local"), "Local", "view-list-symbolic");
+    view_stack.add_titled_with_icon(&local_view.page, Some("local"), "Téléchargés", "folder-download-symbolic");
     view_stack.add_titled_with_icon(&xv.page, Some("explorer"), "Explorer", "system-search-symbolic");
     let TabSwitcher { root: switcher, labels: tab_labels } = build_tab_switcher(&view_stack);
     let switcher_box = gtk::Box::new(gtk::Orientation::Horizontal, 0);
@@ -374,8 +381,16 @@ fn build_pages(
     Pages { col_view, wish_view, pl_view, local_view, xv, view_stack, switcher_box, tab_labels }
 }
 
+/// Largeur minimale de la fenêtre. Avec un point de rupture, libadwaita ignore le minimum du contenu : sans `width-request`, la fenêtre
+/// pourrait être réduite à presque rien (et il avertit). Valeur mesurée : l'en-tête (champ de recherche + boutons de fenêtre) et la
+/// barre de lecture demandent environ 490 px ; à revoir si l'on élargit l'un ou l'autre.
+const MIN_WINDOW_WIDTH: i32 = 500;
+/// Hauteur minimale de la fenêtre (mesurée : en-tête, sélecteur d'onglets, une page et la barre de lecture demandent environ 350 px).
+const MIN_WINDOW_HEIGHT: i32 = 360;
+
 /// Fenêtre : en-tête, sélecteur d'onglets, bandeau de téléchargement en lot (renvoyé, car piloté plus tard), contenu et barre de lecture.
-/// Sous `ICONS_ONLY_BELOW`, les libellés des onglets (`tab_labels`) sont masqués : il ne reste que les icônes.
+/// Sous `ICONS_ONLY_BELOW`, les libellés des onglets (`tab_labels`) sont masqués : il ne reste que les icônes. La taille minimale
+/// (`MIN_WINDOW_WIDTH` × `MIN_WINDOW_HEIGHT`) est déclarée ici, car le point de rupture empêche libadwaita de la déduire du contenu.
 fn build_window(
     app: &adw::Application,
     header: &adw::HeaderBar,
@@ -392,8 +407,15 @@ fn build_window(
     toolbar.set_content(Some(content));
     toolbar.add_bottom_bar(player_bar);
     toolbar.set_bottom_bar_style(adw::ToolbarStyle::Raised);
-    let window =
-        adw::ApplicationWindow::builder().application(app).title(APP_NAME).default_width(680).default_height(700).content(&toolbar).build();
+    let window = adw::ApplicationWindow::builder()
+        .application(app)
+        .title(APP_NAME)
+        .default_width(680)
+        .default_height(700)
+        .width_request(MIN_WINDOW_WIDTH)
+        .height_request(MIN_WINDOW_HEIGHT)
+        .content(&toolbar)
+        .build();
     let narrow = adw::Breakpoint::new(adw::BreakpointCondition::new_length(
         adw::BreakpointConditionLengthType::MaxWidth,
         ICONS_ONLY_BELOW,

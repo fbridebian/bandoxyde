@@ -146,37 +146,34 @@ fn make_login_submit(
         error.set_visible(false);
         set_busy(true);
         // Réseau et trousseau (D-Bus : peut attendre un déverrouillage) : jamais dans le fil de l'interface.
-        let (tx, rx) = async_channel::bounded(1);
-        thread::spawn(move || {
-            let _ = tx.send_blocking(verify_cookie(id, persist));
-        });
-        glib::spawn_future_local(glib::clone!(
-            #[strong]
-            win,
-            #[strong]
-            error,
-            #[strong]
-            set_busy,
-            #[strong]
-            ev_tx,
-            async move {
-                match rx.recv().await {
-                    Ok(Ok(account)) => {
+        spawn_then(
+            move || verify_cookie(id, persist),
+            glib::clone!(
+                #[strong]
+                win,
+                #[strong]
+                error,
+                #[strong]
+                set_busy,
+                #[strong]
+                ev_tx,
+                move |result: Option<Result<(Fan, String, bool), String>>| match result {
+                    Some(Ok(account)) => {
                         set_busy(false);
                         let _ = ev_tx.try_send(Event::Account(Ok(account)));
                         win.close();
                     }
-                    Ok(Err(msg)) => {
+                    Some(Err(msg)) => {
                         show_login_error(&error, &msg);
                         set_busy(false);
                     }
-                    Err(_) => {
+                    None => {
                         show_login_error(&error, "La vérification a été interrompue.");
                         set_busy(false);
                     }
                 }
-            }
-        ));
+            ),
+        );
     })
 }
 
@@ -277,7 +274,7 @@ const SHORTCUTS: [(&str, &[(&str, &str)]); 2] = [
     (
         "Navigation",
         &[
-            ("Ctrl+1 … Ctrl+6", "Lecteur, Collection, Souhaits, Playlists, Local, Explorer"),
+            ("Ctrl+1 … Ctrl+6", "Lecteur, Collection, Souhaits, Playlists, Téléchargés, Explorer"),
             ("Ctrl+F", "Rechercher dans l'onglet affiché"),
             ("Échap", "Vider la recherche et les filtres de l'onglet affiché"),
         ],

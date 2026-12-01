@@ -40,6 +40,8 @@ pub(crate) struct PlaylistView {
     pub(crate) syncing: Cell<bool>,
     /// Nombre de playlists locales au début de `store`.
     n_local: Cell<u32>,
+    /// Numéro de la dernière lecture des playlists locales demandée (voir `next_local_generation`).
+    local_gen: Cell<u32>,
     /// Sources affichées (lues par le filtre, réglées par le sélecteur) : mémorisées dans la config (voir `sources_changed`).
     show_local: Rc<Cell<bool>>,
     show_online: Rc<Cell<bool>>,
@@ -193,6 +195,19 @@ impl PlaylistView {
         }
     }
 
+    /// Ouvre une nouvelle génération de lecture des playlists locales et renvoie son numéro : `Event::LocalPlaylists` le rapporte, et
+    /// `is_current_local` écarte alors le résultat d'une lecture plus ancienne.
+    pub(crate) fn next_local_generation(&self) -> u32 {
+        let id = self.local_gen.get().wrapping_add(1);
+        self.local_gen.set(id);
+        id
+    }
+
+    /// Vrai si `generation` est celle de la dernière lecture demandée (sinon une lecture plus récente est en route).
+    pub(crate) fn is_current_local(&self, generation: u32) -> bool {
+        self.local_gen.get() == generation
+    }
+
     /// Remplace les playlists locales par celles du fichier (relu après chaque modification). Les playlists que la personne avait
     /// dépliées le restent.
     pub(crate) fn replace_local(&self, playlists: Vec<local::LocalPlaylist>) {
@@ -258,10 +273,8 @@ impl PlaylistView {
             self.view.scroll_to(0, gtk::ListScrollFlags::NONE, None);
         }
         update_playlist_status(self);
-        let (local, online) = (self.show_local.get(), self.show_online.get());
-        thread::spawn(move || {
-            let _ = bandoxyde::config::set_playlist_sources(local, online);
-        });
+        let sources = bandoxyde::config::PlaylistSources::from_shown(self.show_local.get(), self.show_online.get());
+        spawn_save(move || bandoxyde::config::set_playlist_sources(sources));
     }
 
     /// Noms des playlists locales actuellement dépliées.
@@ -318,10 +331,8 @@ type PlChildren = Rc<RefCell<HashMap<String, gtk::gio::ListStore>>>;
 /// `on_login` : bouton « Se connecter », visible quand aucun compte n'est connecté.
 pub(crate) fn build_playlist_page(covers: Rc<CoverCache>, on_login: impl Fn() + 'static) -> Rc<PlaylistView> {
     let cfg = bandoxyde::config::load();
-    // Config avec les deux sources masquées (ancien réglage) : on affiche tout.
-    let both = cfg.playlists_hide_local == cfg.playlists_hide_online;
-    let show_local = Rc::new(Cell::new(both || !cfg.playlists_hide_local));
-    let show_online = Rc::new(Cell::new(both || !cfg.playlists_hide_online));
+    let show_local = Rc::new(Cell::new(cfg.playlists_sources.shows_local()));
+    let show_online = Rc::new(Cell::new(cfg.playlists_sources.shows_online()));
     let query = Rc::new(RefCell::new(String::new()));
     let store = gtk::gio::ListStore::new::<glib::BoxedAnyObject>();
     let filter = build_filter(&query, &show_local, &show_online);
@@ -378,6 +389,7 @@ pub(crate) fn build_playlist_page(covers: Rc<CoverCache>, on_login: impl Fn() + 
         next_cursor: Rc::new(RefCell::new(None)),
         syncing: Cell::new(false),
         n_local: Cell::new(0),
+        local_gen: Cell::new(0),
         show_local,
         show_online,
         logged_out: Cell::new(false),

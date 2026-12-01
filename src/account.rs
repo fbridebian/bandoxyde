@@ -29,7 +29,7 @@ pub struct Fan {
 pub struct Item {
     pub title: String,
     pub artist: String,
-    /// Lien de la page de l'album ou du morceau (à donner à `bandcamp::fetch_tracks`).
+    /// Lien de la page de l'album ou du morceau (à donner à `bandcamp::fetch_album_auth`).
     pub url: Option<String>,
     /// "a" = album, "t" = morceau.
     pub kind: String,

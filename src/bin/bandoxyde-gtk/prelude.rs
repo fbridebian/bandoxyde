@@ -23,17 +23,17 @@ pub(crate) use std::time::Duration;
 pub(crate) use crate::actions::*; // Actions (chargements en arrière-plan, `make_*`)
 pub(crate) use crate::audio::*; // audio_thread
 pub(crate) use crate::collection::*; // ListView, ListEntry, LocFilter, Debounce, build_list_page… (détail : `collection/mod.rs`)
-pub(crate) use crate::common::*; // State, identity, err_text, spawn_event, toast, icon_button, fmt_duration…
+pub(crate) use crate::common::*; // State, identity, err_text, spawn_event, spawn_then, spawn_save, toast, icon_button, fmt_duration…
 pub(crate) use crate::cover_cache::*; // CoverCache
 pub(crate) use crate::dialogs::*; // show_login
 pub(crate) use crate::downloads::*; // download_page, confirm_artist_download, download_displayed, download_explorer_results, download_playlist_albums…
 pub(crate) use crate::events::*; // Cmd, Event
-pub(crate) use crate::explorer::*; // ExplorerView, build_explorer_page
+pub(crate) use crate::explorer::*; // ExplorerView, XRow, XKind, XMode, build_explorer_page
 pub(crate) use crate::guard::*; // DoneGuard
 pub(crate) use crate::info_header::*; // AlbumHeader, sync_header_buttons, set_album, build_album_header
-pub(crate) use crate::list_menu::*; // RowMenu, make_row_menu, toggle_wishlist
-pub(crate) use crate::local_page::*; // LocalView, build_local_page, run_local, add_local_popover
-pub(crate) use crate::local_playlists::*; // LocalAction, LocalActionHook, handle_local_action (actions des playlists locales)
+pub(crate) use crate::list_menu::*; // RowMenu, make_row_menu, LocalMenu, make_local_menu, toggle_wishlist
+pub(crate) use crate::local_page::*; // LocalView, build_local_page (onglet Téléchargés), play_dirs, enqueue_dirs, open_folder, confirm_delete_*
+pub(crate) use crate::local_playlists::*; // LocalAction, handle_local_action (actions des playlists locales), run_local, add_local_popover(_multi)
 pub(crate) use crate::playlists_page::*; // PlaylistView, PlNode, PlayTarget, build_playlist_page (playlists locales et du compte)
 pub(crate) use crate::queue::*; // scroll_to_current, sync_queue_buttons (file de lecture)
 pub(crate) use crate::tabs::*; // TabSwitcher, build_tab_switcher (sélecteur d'onglets, libellés masqués si la fenêtre est étroite)

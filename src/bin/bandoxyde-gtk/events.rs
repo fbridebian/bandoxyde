@@ -76,13 +76,27 @@ pub(crate) enum Event {
     /// Changement sur les playlists locales (ajout/suppression/création) ; message pour toast.
     /// Une erreur ne change rien : seul un succès relit les playlists.
     Local(Result<String, String>),
-    /// Suppression d'albums téléchargés (un ou plusieurs) ; message pour toast. Relit « Albums locaux » même en cas d'erreur
+    /// Playlists locales relues sur le disque (`make_rebuild_playlists`) : remplacent les lignes locales de l'onglet Playlists.
+    /// `generation` (voir `PlaylistView::next_local_generation`) permet au gestionnaire d'écarter une lecture périmée quand deux
+    /// demandes se suivent de près.
+    LocalPlaylists {
+        generation: u32,
+        result: Result<Vec<local::LocalPlaylist>, String>,
+    },
+    /// Suppression d'albums téléchargés (un ou plusieurs) ; message pour toast. Relit l'onglet Téléchargés même en cas d'erreur
     /// (une suppression en lot peut avoir réussi en partie).
     LocalAlbumsChanged(Result<String, String>),
-    /// Albums téléchargés (lus sur disque en arrière-plan) pour la section « Albums locaux ».
-    LocalAlbums(Vec<offline::LocalAlbum>),
-    /// Message simple affiché en toast (ex. dossier de téléchargement modifié). Un succès relit « Albums locaux ».
-    Toast(Result<String, String>),
+    /// Albums téléchargés, dossier de téléchargement courant et pages déjà téléchargées (dans ce dossier ou dans un ancien : lus sur disque en arrière-plan).
+    /// L'interface garde ce dossier et ces pages en mémoire (`LocalView`) : le fil GTK ne relit ni la config ni l'index.
+    LocalAlbums {
+        albums: Vec<offline::LocalAlbum>,
+        dir: std::path::PathBuf,
+        /// URL de page → racine et dossier de l'album, pour toutes les racines de lecture, pas seulement `dir`
+        /// (voir `offline::downloaded_pages`).
+        downloaded: HashMap<String, offline::DownloadedPage>,
+    },
+    /// Résultat de l'enregistrement du dossier de téléchargement (`choose_download_dir`) : affiché en toast ; un succès relit l'onglet Téléchargés.
+    DownloadDirChanged(Result<String, String>),
     /// Résultats de l'onglet Explorer (recherche globale ou discover) : lignes + total serveur.
     Explorer {
         mode: XMode,

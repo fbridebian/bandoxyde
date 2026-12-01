@@ -1,9 +1,11 @@
 //! Tous les téléchargements mp3 de l'interface, dans le dossier de téléchargement configuré (`config::download_dir`) :
 //! - un album seul (bouton de l'en-tête du lecteur, menu contextuel) : `download_page`. Un album déjà téléchargé demande d'abord
-//!   confirmation (le retéléchargement remplace ses fichiers) ;
+//!   confirmation (le retéléchargement remplace ses fichiers), qu'il soit dans le dossier configuré ou resté dans un ancien : il
+//!   est alors retéléchargé DANS son dossier, sans créer de seconde copie ;
 //! - un lot : `confirm_batch_download` (une confirmation), pour tous les albums d'un artiste (`confirm_artist_download`), toute la
 //!   liste affichée de la Collection (`download_displayed`), résultats affichés de l'Explorer (`download_explorer_results`) ou les
-//!   albums d'une playlist, locale ou du compte (`download_playlist_albums`). Les albums déjà présents sur le disque sont ignorés ;
+//!   albums d'une playlist, locale ou du compte (`download_playlist_albums`). Les albums déjà présents sur le disque (dossier configuré
+//!   ou ancien dossier, voir `offline::offline_roots`) sont ignorés ;
 //! - le choix du dossier de téléchargement : `choose_download_dir`.
 //!
 //! Un album seul et un lot suivent le MÊME chemin (`start_download` puis `run_batch`, un album à la fois en arrière-plan), donc le
@@ -25,7 +27,7 @@ const BATCH_MAX_FAILS: u32 = 5;
 /// Bilan d'un téléchargement en lot, envoyé à l'interface à la fin (`Event::BatchDone`).
 pub(crate) struct BatchSummary {
     pub(crate) downloaded: usize,
-    /// Albums déjà présents dans le dossier de téléchargement.
+    /// Albums déjà présents sur le disque (dossier de téléchargement ou ancien dossier).
     pub(crate) skipped: usize,
     /// Albums en échec (détails dans le terminal, ligne `[batch]`).
     pub(crate) failed: usize,
@@ -143,21 +145,25 @@ fn download_one(
 }
 
 /// Télécharge l'album de la page `url` (album ou morceau), point d'entrée de tous les téléchargements d'un album seul (bouton de
-/// l'en-tête, menu contextuel). Déjà téléchargé dans le dossier de téléchargement : demande d'abord confirmation, car le
-/// retéléchargement remplace ses fichiers.
+/// l'en-tête, menu contextuel). Déjà téléchargé, dans le dossier de téléchargement ou dans un ancien : demande d'abord confirmation,
+/// car le retéléchargement remplace ses fichiers, et il se fait dans la racine où l'album se trouve (pas de seconde copie).
 pub(crate) fn download_page(ui: &Ui, url: String) {
-    match offline::downloaded_dir(&url, &bandoxyde::config::download_dir()) {
-        None => start_download(vec![url], true, ui),
-        Some(dir) => confirm_redownload(ui, url, &dir),
+    match ui.local_view.downloaded_page(&url) {
+        None => start_download(vec![url], true, ui.local_view.download_dir(), ui),
+        Some(page) => confirm_redownload(ui, url, page),
     }
 }
 
-/// Boîte de confirmation d'un retéléchargement : « Télécharger à nouveau » lance `start_download`.
-fn confirm_redownload(ui: &Ui, url: String, dir: &Path) {
+/// Boîte de confirmation d'un retéléchargement : « Télécharger à nouveau » lance `start_download` dans `page.root`.
+fn confirm_redownload(ui: &Ui, url: String, page: offline::DownloadedPage) {
     if notify_if_busy(ui) {
         return;
     }
-    let body = format!("Cet album est déjà téléchargé dans {}. Le télécharger à nouveau remplacera ses fichiers.", dir.display());
+    let current = ui.local_view.download_dir();
+    let mut body = format!("Cet album est déjà téléchargé dans {}. Le télécharger à nouveau remplacera ses fichiers.", page.dir.display());
+    if page.root != current {
+        body.push_str(&format!(" Il reste dans son dossier actuel, qui n'est plus le dossier de téléchargement ({}).", current.display()));
+    }
     let dialog = adw::MessageDialog::builder().transient_for(&ui.window).heading("Album déjà téléchargé").body(body.as_str()).build();
     dialog.add_responses(&[("cancel", "Annuler"), ("download", "Télécharger à nouveau")]);
     dialog.set_response_appearance("download", adw::ResponseAppearance::Suggested);
@@ -166,7 +172,7 @@ fn confirm_redownload(ui: &Ui, url: String, dir: &Path) {
     let ui = ui.clone();
     dialog.connect_response(None, move |_, resp| {
         if resp == "download" {
-            start_download(vec![url.clone()], true, &ui);
+            start_download(vec![url.clone()], true, page.root.clone(), &ui);
         }
     });
     dialog.present();
@@ -178,29 +184,32 @@ pub(crate) fn choose_download_dir(ui: &Ui) {
     let dlg = gtk::FileDialog::builder()
         .title("Dossier de téléchargement mp3")
         .modal(true)
-        .initial_folder(&gtk::gio::File::for_path(bandoxyde::config::download_dir()))
+        .initial_folder(&gtk::gio::File::for_path(ui.local_view.download_dir()))
         .build();
     let ev_tx = ui.ev_tx.clone();
     dlg.select_folder(Some(&ui.window), None::<&gtk::gio::Cancellable>, move |res| {
         let Ok(file) = res else { return };
         let Some(p) = file.path() else { return };
-        let msg = match bandoxyde::config::set_download_dir(&p) {
-            Ok(()) => Ok(format!("Dossier de téléchargement : {}", p.display())),
-            Err(e) => Err(err_text(e)), // le gestionnaire de `Event::Toast` ajoute « Erreur : »
-        };
-        let _ = ev_tx.send_blocking(Event::Toast(msg));
+        // L'écriture de `config.json` (verrou, fsync) se fait dans un thread : le résultat revient par `Event::DownloadDirChanged`, dont un
+        // succès relit l'onglet Téléchargés (`Event::LocalAlbums`), donc met à jour le dossier gardé en mémoire.
+        spawn_event(&ev_tx, move || {
+            Event::DownloadDirChanged(match bandoxyde::config::set_download_dir(&p) {
+                Ok(()) => Ok(format!("Dossier de téléchargement : {}", p.display())),
+                Err(e) => Err(err_text(e)), // le gestionnaire de `Event::DownloadDirChanged` ajoute « Erreur : »
+            })
+        });
     });
 }
 
-/// Lance le téléchargement de `urls` (pages d'albums ou de morceaux, sans doublon ; une seule pour un album seul) dans le dossier
-/// de téléchargement, avec le bandeau d'avancement. `force` : retélécharge aussi les albums déjà présents (album seul demandé
-/// ou confirmé) ; sinon ils sont ignorés. Refusé si un autre téléchargement est en cours (revérifié ici : il a pu démarrer
+/// Lance le téléchargement de `urls` (pages d'albums ou de morceaux, sans doublon ; une seule pour un album seul) dans `root`
+/// (le dossier de téléchargement, ou la racine d'un album à retélécharger sur place), avec le bandeau d'avancement. `force` :
+/// retélécharge aussi les albums déjà présents (album seul demandé ou confirmé) ; sinon ils sont ignorés, qu'ils soient dans `root`
+/// ou dans une autre racine de lecture. Refusé si un autre téléchargement est en cours (revérifié ici : il a pu démarrer
 /// pendant la confirmation) : le verrou `downloading` protège aussi le bandeau.
-fn start_download(urls: Vec<String>, force: bool, ui: &Ui) {
+fn start_download(urls: Vec<String>, force: bool, root: PathBuf, ui: &Ui) {
     if !try_lock(ui) {
         return;
     }
-    let root = bandoxyde::config::download_dir();
     ui.batch_stop.store(false, Ordering::Relaxed);
     let title = if urls.len() == 1 {
         "Téléchargement : lecture de la page…".to_string()
@@ -225,7 +234,7 @@ fn dedup_urls(urls: Vec<String>) -> Vec<String> {
 fn batch_body(count: usize, what: &str, dir: &Path) -> String {
     format!(
         "Les {count} {what} seront téléchargés en mp3, un par un, en arrière-plan, dans le dossier de téléchargement ({}). \
-         Les albums déjà présents dans ce dossier sont ignorés. Cela peut être long, et Bandcamp peut imposer des pauses. \
+         Les albums déjà présents (dans ce dossier ou un ancien dossier de téléchargement) sont ignorés. Cela peut être long, et Bandcamp peut imposer des pauses. \
          Tu peux annuler à tout moment depuis le bandeau en haut de la fenêtre.",
         dir.display()
     )
@@ -243,7 +252,7 @@ fn confirm_batch_download(ui: &Ui, heading: &str, what: &str, urls: Vec<String>)
     if notify_if_busy(ui) {
         return;
     }
-    let body = batch_body(urls.len(), what, &bandoxyde::config::download_dir());
+    let body = batch_body(urls.len(), what, &ui.local_view.download_dir());
     let dialog = adw::MessageDialog::builder().transient_for(&ui.window).heading(heading).body(body.as_str()).build();
     dialog.add_responses(&[("cancel", "Annuler"), ("download", "Télécharger")]);
     dialog.set_response_appearance("download", adw::ResponseAppearance::Suggested);
@@ -252,7 +261,8 @@ fn confirm_batch_download(ui: &Ui, heading: &str, what: &str, urls: Vec<String>)
     let ui = ui.clone();
     dialog.connect_response(None, move |_, resp| {
         if resp == "download" {
-            start_download(urls.clone(), false, &ui);
+            let root = ui.local_view.download_dir();
+            start_download(urls.clone(), false, root, &ui);
         }
     });
     dialog.present();
@@ -277,7 +287,7 @@ pub(crate) fn download_explorer_results(ui: &Ui, xv: &ExplorerView) {
         .filter_map(|i| xv.shown.item(i).and_downcast::<glib::BoxedAnyObject>())
         .filter_map(|o| {
             let r = o.borrow::<XRow>();
-            if r.kind != 'b' && r.url.starts_with("https://") {
+            if r.kind != XKind::Artist && r.url.starts_with("https://") {
                 Some(r.url.clone())
             } else {
                 None
@@ -300,7 +310,8 @@ pub(crate) fn download_playlist_albums(ui: &Ui, what: &str, urls: Vec<String>) {
 
 /// Thread de fond : télécharge les albums l'un après l'autre (un seul pour un album seul). S'arrête sur demande (`stop`, vérifié
 /// entre deux pistes : l'album interrompu n'est pas écrit) ou après `BATCH_MAX_FAILS` échecs de suite ; une page définitivement
-/// inaccessible (404, album retiré…) ne compte pas comme une panne. `force` : voir `start_download`.
+/// inaccessible (404, album retiré…) ne compte pas comme une panne. `force` : voir `start_download`. Sans `force`, un album présent
+/// dans n'importe quelle racine de lecture (`offline_roots`, lue ici : thread de fond) est ignoré.
 fn run_batch(
     urls: Vec<String>,
     identity: Option<String>,
@@ -310,6 +321,7 @@ fn run_batch(
     ev_tx: async_channel::Sender<Event>,
 ) {
     let total = urls.len();
+    let roots = offline::offline_roots();
     // Le bilan part à la destruction de la garde, même après une panique (cause « erreur interne » tant que la boucle
     // n'est pas allée au bout) : le bandeau et le verrou `downloading` sont toujours relâchés par `BatchDone`.
     let pessimistic = BatchSummary {
@@ -330,7 +342,7 @@ fn run_batch(
             summary.cancelled = true;
             break;
         }
-        if !force && offline::is_downloaded(url, &root) {
+        if !force && (offline::is_downloaded(url, &root) || roots.iter().any(|r| offline::is_downloaded(url, r))) {
             summary.skipped += 1;
             continue;
         }

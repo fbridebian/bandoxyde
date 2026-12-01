@@ -133,9 +133,7 @@ pub(crate) fn wire_queue_tools(ui: &Ui) {
                 return;
             }
             let label = format!("File de lecture · {} page(s)", urls.len());
-            let pop = add_local_popover_multi(btn, urls, &label, ui.ev_tx.clone(), ui.state.clone());
-            unparent_when_closed(&pop);
-            pop.popup();
+            add_local_popover_multi(btn, urls, &label, ui.ev_tx.clone(), ui.state.clone()).popup();
         }
     ));
     ui.queue_clear_btn.connect_clicked(glib::clone!(

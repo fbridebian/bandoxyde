@@ -60,6 +60,7 @@ fn build_ui(app: &adw::Application) {
     (act.rebuild_albums)();
     wiring::wire_lists(&ui, &act);
     wiring::wire_playlists(&ui, &act);
+    wiring::wire_local(&ui);
     wiring::wire_start_tab(&ui);
     wiring::wire_account(&ui);
     wiring::wire_menu(&ui);

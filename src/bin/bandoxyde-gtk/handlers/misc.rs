@@ -36,13 +36,13 @@ pub(super) fn on_misc(ui: &Ui, act: &Actions, ev: Event) {
             batch_banner.set_revealed(false);
             downloading.set(false);
             if summary.downloaded > 0 {
-                rebuild_albums(); // « Albums locaux » à jour
+                rebuild_albums(); // onglet Téléchargés à jour
             }
             toasts.add_toast(toast(&summary.message()));
         }
-        Event::Toast(result) => {
+        Event::DownloadDirChanged(result) => {
             if result.is_ok() {
-                rebuild_albums(); // un album vient peut-être d'être téléchargé (ou le dossier a changé) : « Albums locaux » à jour
+                rebuild_albums(); // le dossier a changé : onglet Téléchargés à jour
             }
             let msg = match result {
                 Ok(m) => m,
@@ -76,6 +76,16 @@ pub(super) fn on_misc(ui: &Ui, act: &Actions, ev: Event) {
             };
             toasts.add_toast(toast(&msg));
         }
+        Event::LocalPlaylists { generation, result } => {
+            // Une lecture plus récente est en route : celle-ci est périmée.
+            if !ui.pl_view.is_current_local(generation) {
+                return;
+            }
+            match result {
+                Ok(playlists) => ui.pl_view.replace_local(playlists),
+                Err(e) => toasts.add_toast(toast(&format!("Playlists locales illisibles : {e}"))),
+            }
+        }
         Event::LocalAlbumsChanged(result) => {
             rebuild_albums(); // même après une erreur : une suppression en lot a pu réussir en partie
             let msg = match result {
@@ -84,8 +94,8 @@ pub(super) fn on_misc(ui: &Ui, act: &Actions, ev: Event) {
             };
             toasts.add_toast(toast(&msg));
         }
-        Event::LocalAlbums(albums) => {
-            fill_local_albums(&ui.local_view, &albums, &ui.ev_tx, &ui.covers);
+        Event::LocalAlbums { albums, dir, downloaded } => {
+            ui.local_view.show(albums, dir, downloaded);
             // Chaque changement des albums téléchargés (téléchargement, suppression, autre dossier) passe par ici :
             // le bouton de téléchargement de l'en-tête suit.
             sync_header_buttons(ui);
@@ -109,11 +119,11 @@ fn on_explorer(ui: &Ui, mode: XMode, page: u32, result: Result<(Vec<XRow>, u64),
         xv.kind_bar.set_visible(mode == XMode::Search);
         xv.kind_row.set_visible(mode == XMode::Search);
         for (k, b) in &xv.kind_btns {
-            if *k == 'b' {
+            if *k == Some(XKind::Artist) {
                 b.set_visible(!xv.artist_view.get());
             }
         }
-        if xv.artist_view.get() && xv.kind_mode.get() == 'b' {
+        if xv.artist_view.get() && xv.kind_mode.get() == Some(XKind::Artist) {
             xv.kind_btns[0].1.set_active(true);
         }
         xv.kind_filter.changed(gtk::FilterChange::Different);

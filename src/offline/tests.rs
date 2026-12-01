@@ -74,8 +74,10 @@ fn index_roundtrip_and_album_from_dir() {
     fs::write(dir.join("album.json"), serde_json::to_vec_pretty(&saved).unwrap()).unwrap();
     fs::write(dir.join("cover.jpg"), b"jpeg").unwrap();
     let mut idx = Index::default();
-    idx.albums
-        .insert(album.info.url.clone(), IndexEntry { dir: dir.clone(), title: "Lacunae".into(), artist: "Noah".into(), at: 1, tracks: 2 });
+    idx.albums.insert(
+        album.info.url.clone(),
+        IndexEntry { dir: dir.clone(), title: "Lacunae".into(), artist: "Noah".into(), at: 1, tracks: 2, expected: 0 },
+    );
     save_index(&root, &idx).unwrap();
 
     // L'index relu depuis le disque retrouve le dossier.
@@ -175,7 +177,7 @@ fn fake_downloaded(dir: &Path, url: &str, artist: &str, title: &str) {
 fn shared_index_follows_the_file() {
     let root = tmp("shared-index");
     assert!(shared_index(&root).albums.is_empty()); // pas de fichier : index vide
-    let entry = IndexEntry { dir: root.join("a"), title: "T".into(), artist: "A".into(), at: 1, tracks: 1 };
+    let entry = IndexEntry { dir: root.join("a"), title: "T".into(), artist: "A".into(), at: 1, tracks: 1, expected: 0 };
     let mut idx = Index::default();
     idx.albums.insert("u1".into(), entry.clone());
     save_index(&root, &idx).unwrap();
@@ -190,11 +192,54 @@ fn shared_index_follows_the_file() {
 }
 
 #[test]
+fn downloaded_pages_lists_every_indexed_page_with_its_folder() {
+    let root = tmp("downloaded-pages");
+    let roots = vec![root.clone()];
+    assert!(downloaded_pages(&roots).is_empty()); // pas d'index : rien
+    let entry = |dir: &str| IndexEntry { dir: root.join(dir), title: "T".into(), artist: "A".into(), at: 1, tracks: 1, expected: 0 };
+    let mut idx = Index::default();
+    idx.albums.insert("album".into(), entry("a"));
+    idx.albums.insert("morceau".into(), entry("a")); // le même dossier, via la page d'un morceau
+    idx.albums.insert("autre".into(), entry("b"));
+    save_index(&root, &idx).unwrap();
+    let pages = downloaded_pages(&roots);
+    assert_eq!(pages.len(), 3);
+    let page = |dir: &str| Some(DownloadedPage { root: root.clone(), dir: root.join(dir) });
+    assert_eq!(pages.get("album").cloned(), page("a"));
+    assert_eq!(pages.get("morceau").cloned(), page("a"));
+    assert_eq!(pages.get("autre").cloned(), page("b"));
+    assert_eq!(pages.get("absente"), None);
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn downloaded_pages_covers_every_root_and_the_first_one_wins() {
+    let (new_root, old_root) = (tmp("pages-new"), tmp("pages-old"));
+    let entry =
+        |root: &Path, dir: &str| IndexEntry { dir: root.join(dir), title: "T".into(), artist: "A".into(), at: 1, tracks: 1, expected: 2 };
+    let mut old = Index::default();
+    old.albums.insert("ancien".into(), entry(&old_root, "x"));
+    old.albums.insert("commun".into(), entry(&old_root, "y"));
+    save_index(&old_root, &old).unwrap();
+    let mut new = Index::default();
+    new.albums.insert("commun".into(), entry(&new_root, "z"));
+    save_index(&new_root, &new).unwrap();
+    let pages = downloaded_pages(&[new_root.clone(), old_root.clone()]);
+    assert_eq!(pages.len(), 2);
+    // Un album resté dans l'ancien dossier est retrouvé, avec SA racine (c'est là qu'un retéléchargement doit écrire).
+    assert_eq!(pages.get("ancien"), Some(&DownloadedPage { root: old_root.clone(), dir: old_root.join("x") }));
+    // Présent dans les deux : la racine passée en premier l'emporte.
+    assert_eq!(pages.get("commun"), Some(&DownloadedPage { root: new_root.clone(), dir: new_root.join("z") }));
+    let _ = fs::remove_dir_all(&new_root);
+    let _ = fs::remove_dir_all(&old_root);
+}
+
+#[test]
 fn find_local_track_with_several_index_keys_per_album() {
     let root = tmp("several-keys");
     let dir = root.join("Noah").join("Lacunae");
     fake_downloaded(&dir, "https://noah390.bandcamp.com/album/lacunae", "Noah", "Lacunae");
-    let entry = IndexEntry { dir: dir.clone(), title: "Lacunae".into(), artist: "Noah".into(), at: 1, tracks: 1 };
+    let entry = IndexEntry { dir: dir.clone(), title: "Lacunae".into(), artist: "Noah".into(), at: 1, tracks: 1, expected: 0 };
     let mut idx = Index::default();
     // Le même dossier sous plusieurs clés : page de l'album et pages de morceaux.
     for key in [
@@ -227,7 +272,7 @@ fn list_albums_prefers_the_album_page() {
     let root = tmp("list-page-url");
     let dir = root.join("Noah").join("Lacunae");
     fake_downloaded(&dir, "https://noah390.bandcamp.com/album/lacunae", "Noah", "Lacunae");
-    let entry = IndexEntry { dir: dir.clone(), title: "Lacunae".into(), artist: "Noah".into(), at: 1, tracks: 1 };
+    let entry = IndexEntry { dir: dir.clone(), title: "Lacunae".into(), artist: "Noah".into(), at: 1, tracks: 1, expected: 0 };
     let mut idx = Index::default();
     for key in
         ["https://noah390.bandcamp.com/track/zzz", "https://noah390.bandcamp.com/album/lacunae", "https://noah390.bandcamp.com/track/aaa"]
@@ -347,7 +392,7 @@ fn delete_album_removes_dir_and_index_entries() {
     fs::write(dir.join("album.json"), "{}").unwrap();
     fs::write(dir.join("01 - A.mp3"), "x").unwrap();
     let mut idx = Index::default();
-    let entry = || IndexEntry { dir: dir.clone(), title: "Album".into(), artist: "Artiste".into(), at: 0, tracks: 1 };
+    let entry = || IndexEntry { dir: dir.clone(), title: "Album".into(), artist: "Artiste".into(), at: 0, tracks: 1, expected: 0 };
     idx.albums.insert("https://a.bandcamp.com/album/x".into(), entry());
     idx.albums.insert("https://a.bandcamp.com/track/y".into(), entry());
     save_index(&root, &idx).unwrap();
@@ -417,7 +462,7 @@ fn corrupt_index_is_set_aside_before_being_rewritten() {
     assert_eq!(fs::read(&aside[0]).unwrap(), b"{ pas du json");
     // Valide : relu tel quel.
     let mut idx = Index::default();
-    idx.albums.insert("u".into(), IndexEntry { dir: root.join("d"), title: "T".into(), artist: "A".into(), at: 1, tracks: 1 });
+    idx.albums.insert("u".into(), IndexEntry { dir: root.join("d"), title: "T".into(), artist: "A".into(), at: 1, tracks: 1, expected: 0 });
     save_index(&root, &idx).unwrap();
     assert_eq!(load_index_for_update(&root).unwrap().albums.len(), 1);
     let _ = fs::remove_dir_all(&root);
@@ -428,4 +473,55 @@ fn download_cancelled_is_recognisable() {
     let e = anyhow::Error::new(DownloadCancelled);
     assert!(e.downcast_ref::<DownloadCancelled>().is_some());
     assert_eq!(e.to_string(), "téléchargement annulé");
+}
+
+#[test]
+fn list_albums_reports_size_and_partial_downloads() {
+    let root = tmp("list-size-partial");
+    let dir = root.join("Noah").join("Lacunae");
+    let page = "https://noah390.bandcamp.com/album/lacunae";
+    fake_downloaded(&dir, page, "Noah", "Lacunae");
+    let on_disk: u64 = fs::read_dir(&dir).unwrap().map(|e| e.unwrap().metadata().unwrap().len()).sum();
+    assert!(on_disk > 0);
+    let entry = |tracks, expected| IndexEntry { dir: dir.clone(), title: "Lacunae".into(), artist: "Noah".into(), at: 7, tracks, expected };
+    let listed = |e: IndexEntry| {
+        let mut idx = Index::default();
+        idx.albums.insert(page.into(), e);
+        save_index(&root, &idx).unwrap();
+        list_albums(std::slice::from_ref(&root)).remove(0)
+    };
+    // Une piste obtenue sur trois annoncées : incomplet. Taille et date viennent du disque et de l'index.
+    let a = listed(entry(1, 3));
+    assert!(a.is_partial());
+    assert_eq!((a.tracks, a.expected, a.bytes, a.at), (1, 3, on_disk, 7));
+    // Complet, ou nombre attendu inconnu : jamais signalé.
+    assert!(!listed(entry(1, 1)).is_partial());
+    assert!(!listed(entry(1, 0)).is_partial());
+    // Un `index.json` écrit avant l'ajout de `expected` se relit : le nombre attendu est alors inconnu.
+    let old: Index = serde_json::from_str(r#"{"albums":{"u":{"dir":"/x","title":"T","artist":"A","at":1,"tracks":2}}}"#).unwrap();
+    assert_eq!(old.albums["u"].expected, 0);
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn sort_albums_by_name_or_by_most_recent_download() {
+    let mk = |artist: &str, title: &str, at: u64| LocalAlbum {
+        page_url: String::new(),
+        dir: PathBuf::from(format!("/m/{artist}/{title}")),
+        title: title.into(),
+        artist: artist.into(),
+        tracks: 1,
+        expected: 0,
+        bytes: 0,
+        at,
+        cover_url: None,
+    };
+    let names = |v: &[LocalAlbum]| v.iter().map(|a| format!("{} {}", a.artist, a.title)).collect::<Vec<_>>();
+    let mut v = vec![mk("Zed", "B", 5), mk("Émilie", "Z", 9), mk("alpha", "A", 1), mk("Zed", "A", 8), mk("Emilie", "A", 2)];
+    // De A à Z : accents et casse ignorés, « Emilie » et « Émilie » ne font qu'un artiste (leurs albums se suivent).
+    sort_albums(&mut v, false);
+    assert_eq!(names(&v), ["alpha A", "Emilie A", "Émilie Z", "Zed A", "Zed B"]);
+    // Dernier téléchargé : l'artiste du téléchargement le plus récent d'abord, ses albums du plus récent au plus ancien.
+    sort_albums(&mut v, true);
+    assert_eq!(names(&v), ["Émilie Z", "Emilie A", "Zed A", "Zed B", "alpha A"]);
 }

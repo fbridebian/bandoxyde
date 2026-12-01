@@ -1,6 +1,8 @@
-//! Actions sur les playlists locales affichées dans l'onglet Playlists : télécharger leurs albums, renommer, supprimer, déplacer une
-//! playlist ou une de ses entrées, retirer une entrée. Les lignes (`playlists_page.rs`) ne portent qu'une action GIO avec un nom ou un
-//! couple (playlist, adresse) pour paramètre ; elles produisent une `LocalAction`, exécutée ici (`handle_local_action`).
+//! Playlists locales : actions de leurs lignes dans l'onglet Playlists (télécharger leurs albums, renommer, supprimer, déplacer une
+//! playlist ou une de ses entrées, retirer une entrée) et ajout à une playlist. Les lignes (`playlists_page.rs`) ne portent qu'une
+//! action GIO avec un nom ou un couple (playlist, adresse) pour paramètre ; elles produisent une `LocalAction`, exécutée ici
+//! (`handle_local_action`). `run_local` lance toute opération sur le fichier des playlists ; `add_local_popover` (« + », menus des
+//! lignes) et `add_local_popover_multi` (plusieurs pages à la fois) choisissent la playlist qui reçoit des albums.
 
 use crate::prelude::*;
 
@@ -142,4 +144,154 @@ fn rename_playlist_dialog(window: &adw::ApplicationWindow, ev_tx: &async_channel
         ),
     );
     d.present();
+}
+
+/// Exécute une opération sur les fichiers de playlists locales (`op` : lecture, verrou, écriture) dans un thread, pour
+/// ne jamais bloquer la fenêtre sur un disque lent, puis envoie le résultat à l'interface. `done` fabrique le message
+/// de succès à partir de ce que renvoie `op` (par ex. « introuvable » quand rien n'a été trouvé à modifier).
+/// Seul un succès relit les playlists (voir `Event::Local`) : un message « introuvable » en est un, pour réafficher l'état réel.
+pub(crate) fn run_local<T: Send + 'static>(
+    ev_tx: &async_channel::Sender<Event>,
+    op: impl FnOnce() -> anyhow::Result<T> + Send + 'static,
+    done: impl FnOnce(T) -> String + Send + 'static,
+) {
+    spawn_event(ev_tx, move || Event::Local(op().map(done).map_err(err_text)));
+}
+
+/// Popover « ajouter à une playlist locale » : choisir une playlist existante ou en
+/// créer une (champ), puis ajout en arrière-plan (la page est relue pour l'aperçu). Il se détache seul de `parent` à sa fermeture
+/// (`unparent_when_closed`) : l'appelant n'a qu'à le `popup()`.
+pub(crate) fn add_local_popover(parent: &gtk::Button, url: String, ev_tx: async_channel::Sender<Event>, state: Rc<State>) -> gtk::Popover {
+    let label = url.clone();
+    add_local_popover_multi(parent, vec![url], &label, ev_tx, state)
+}
+
+/// Même popover pour plusieurs pages à la fois (tous les albums d'un artiste) ; `label` décrit ce qui sera ajouté.
+pub(crate) fn add_local_popover_multi(
+    parent: &gtk::Button,
+    urls: Vec<String>,
+    label: &str,
+    ev_tx: async_channel::Sender<Event>,
+    state: Rc<State>,
+) -> gtk::Popover {
+    let pop = gtk::Popover::new();
+    pop.set_parent(parent);
+    pop.set_autohide(true);
+    // Détaché du bouton à sa fermeture, quel que soit l'appelant : sinon chaque ouverture en laisserait un de plus accroché.
+    unparent_when_closed(&pop);
+
+    let title = gtk::Label::builder().xalign(0.0).build();
+    title.add_css_class("heading");
+    title.set_label("Ajouter à une playlist locale");
+    let url_lbl = gtk::Label::builder().xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::Middle).build();
+    url_lbl.add_css_class("dim-label");
+    url_lbl.add_css_class("caption");
+    url_lbl.set_label(label);
+    url_lbl.set_tooltip_text(Some(label));
+
+    // Playlists existantes : lues dans un thread, la liste se remplit dès que le fichier est lu (quelques ms).
+    let model = gtk::StringList::new(&[]);
+    let combo = adw::ComboRow::builder().title("Playlist existante").model(&model).build();
+    {
+        spawn_then(
+            || local::load().map(|db| db.playlists.into_iter().map(|p| p.name).collect::<Vec<String>>()).unwrap_or_default(),
+            glib::clone!(
+                #[strong]
+                model,
+                #[strong]
+                combo,
+                move |names: Option<Vec<String>>| {
+                    let Some(names) = names else { return };
+                    let strs: Vec<&str> = names.iter().map(String::as_str).collect();
+                    model.splice(0, 0, &strs);
+                    if !names.is_empty() {
+                        combo.set_selected(0);
+                    }
+                }
+            ),
+        );
+    }
+    let new_entry = gtk::Entry::builder().placeholder_text("…ou nouveau nom").width_request(170).build();
+    let new_row = adw::ActionRow::builder().title("Nouvelle playlist").build();
+    new_row.add_suffix(&new_entry);
+    let rows = gtk::ListBox::new();
+    rows.add_css_class("boxed-list");
+    rows.set_selection_mode(gtk::SelectionMode::None);
+    rows.append(&combo);
+    rows.append(&new_row);
+
+    let add_btn = gtk::Button::with_label("Ajouter");
+    add_btn.add_css_class("suggested-action");
+    add_btn.add_css_class("pill");
+    let btn_row = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    btn_row.set_halign(gtk::Align::End);
+    btn_row.append(&add_btn);
+
+    let content = gtk::Box::new(gtk::Orientation::Vertical, 10);
+    content.set_margin_top(12);
+    content.set_margin_bottom(12);
+    content.set_margin_start(12);
+    content.set_margin_end(12);
+    content.append(&title);
+    content.append(&url_lbl);
+    content.append(&rows);
+    content.append(&btn_row);
+    pop.set_child(Some(&content));
+
+    add_btn.connect_clicked(glib::clone!(
+        #[strong]
+        pop,
+        move |_| {
+            pop.popdown();
+            let typed = new_entry.text().trim().to_string();
+            let name = if !typed.is_empty() {
+                typed
+            } else {
+                let Some(selected) = model.string(combo.selected()) else {
+                    let _ = ev_tx.try_send(Event::Local(Err("Choisis une playlist ou un nouveau nom.".to_string())));
+                    return;
+                };
+                selected.to_string()
+            };
+            let identity = identity(&state);
+            let urls2 = urls.clone();
+            spawn_event(&ev_tx, move || {
+                let r = add_urls(&name, &urls2, identity.as_deref());
+                Event::Local(r.map_err(err_text))
+            });
+        }
+    ));
+    pop
+}
+
+/// Ajoute les pages `urls` à la playlist locale `name` (créée si absente). Une page : message simple ; plusieurs
+/// (albums d'un artiste) : une requête par page, espacées par la cadence minimale des requêtes, et un bilan.
+fn add_urls(name: &str, urls: &[String], identity: Option<&str>) -> anyhow::Result<String> {
+    if let [url] = urls {
+        let e = local::entry_from_url(url, identity)?;
+        let added = local::add_entry(name, e, true)?;
+        return Ok(if added { format!("Ajouté à « {name} »") } else { format!("Déjà présent dans « {name} »") });
+    }
+    let (mut added, mut already, mut failed, mut last_err) = (0_usize, 0_usize, 0_usize, None);
+    for url in urls {
+        match local::entry_from_url(url, identity).and_then(|e| local::add_entry(name, e, true)) {
+            Ok(true) => added += 1,
+            Ok(false) => already += 1,
+            Err(e) => {
+                failed += 1;
+                last_err = Some(e);
+            }
+        }
+    }
+    if let (0, 0, Some(e)) = (added, already, last_err) {
+        return Err(e);
+    }
+    let mut msg = format!("{added} album(s) ajouté(s) à « {name} »");
+    if already > 0 {
+        msg.push_str(&format!(", {already} déjà présent(s)"));
+    }
+    if failed > 0 {
+        msg.push_str(&format!(", {failed} en erreur"));
+    }
+    Ok(msg)
 }

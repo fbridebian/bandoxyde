@@ -2,6 +2,36 @@
 
 use crate::prelude::*;
 
+/// Genre d'une ligne de l'Explorer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum XKind {
+    Album,
+    Track,
+    /// Un clic sur un artiste relance une recherche (ses sorties), au lieu de charger une page.
+    Artist,
+}
+
+impl XKind {
+    /// Genre d'un résultat de recherche (`discover::SearchHit::kind`). Tout genre inconnu se comporte comme un album,
+    /// comme `discover::parse_search` qui prend 'a' à défaut de type.
+    pub(crate) fn from_hit(kind: char) -> XKind {
+        match kind {
+            't' => XKind::Track,
+            'b' => XKind::Artist,
+            _ => XKind::Album,
+        }
+    }
+
+    /// Valeur du paramètre `filter` de `discover::search` pour ne demander que ce genre au serveur.
+    pub(crate) fn search_filter(self) -> &'static str {
+        match self {
+            XKind::Album => "a",
+            XKind::Track => "t",
+            XKind::Artist => "b",
+        }
+    }
+}
+
 /// Ligne affichée dans l'onglet Explorer (résultat de recherche ou item discover).
 #[derive(Clone)]
 pub(crate) struct XRow {
@@ -9,12 +39,11 @@ pub(crate) struct XRow {
     pub(crate) sub: String,
     pub(crate) url: String,
     pub(crate) art: Option<String>,
-    /// 'a' album, 't' morceau, 'b' artiste (un clic sur un artiste relance une recherche).
-    pub(crate) kind: char,
+    pub(crate) kind: XKind,
 }
 
-/// Action du bouton ▶ d'une ligne : (genre 'a' / 't' / 'b', adresse, titre). Posée après coup par `wire_explorer`.
-pub(crate) type PlayRow = Rc<RefCell<Option<Rc<dyn Fn(char, String, String)>>>>;
+/// Action du bouton ▶ d'une ligne : (genre, adresse, titre). Posée après coup par `wire_explorer`.
+pub(crate) type PlayRow = Rc<RefCell<Option<Rc<dyn Fn(XKind, String, String)>>>>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum XMode {
@@ -49,7 +78,7 @@ pub(crate) fn xrow_from_discover(it: &discover::DiscoverItem) -> XRow {
         sub,
         url: it.url.clone(),
         art: it.art_url.clone(),
-        kind: if it.url.contains("/track/") { 't' } else { 'a' },
+        kind: if it.url.contains("/track/") { XKind::Track } else { XKind::Album },
     }
 }
 
@@ -85,11 +114,11 @@ pub(crate) struct ExplorerView {
     pub(crate) view: gtk::ListView,
     /// Barre « Tout / Artistes / Albums / Morceaux », visible pour une recherche (pas pour le discover).
     pub(crate) kind_bar: gtk::Box,
-    /// Boutons de la barre, avec leur genre ('*' tout, 'b' artistes, 'a' albums, 't' morceaux).
-    pub(crate) kind_btns: Vec<(char, gtk::ToggleButton)>,
-    /// Genre choisi dans la barre. En recherche, il part au serveur (voir `request_search`) ;
+    /// Boutons de la barre, avec leur genre (`None` : tout).
+    pub(crate) kind_btns: Vec<(Option<XKind>, gtk::ToggleButton)>,
+    /// Genre choisi dans la barre (`None` : tout). En recherche, il part au serveur (voir `request_search`) ;
     /// dans la vue d'un artiste (liste complète déjà chargée), il filtre seulement l'affichage.
-    pub(crate) kind_mode: Rc<Cell<char>>,
+    pub(crate) kind_mode: Rc<Cell<Option<XKind>>>,
     /// Vrai quand la liste affichée est celle d'un artiste (albums + morceaux).
     pub(crate) artist_view: Rc<Cell<bool>>,
     pub(crate) kind_filter: gtk::CustomFilter,
@@ -108,7 +137,7 @@ fn xtarget_of(item: &gtk::ListItem) -> Option<RowTarget> {
     if !r.url.starts_with("https://") {
         return None;
     }
-    Some(if r.kind == 'b' {
+    Some(if r.kind == XKind::Artist {
         RowTarget::RemoteArtist { name: r.title.clone(), url: r.url.clone() }
     } else {
         RowTarget::Album { url: r.url.clone(), title: r.title.clone() }
@@ -189,10 +218,11 @@ fn build_filter_widgets() -> FilterWidgets {
     row1.append(&sort);
     row1.append(&time);
 
-    let tag = gtk::Entry::builder().placeholder_text("Tag…").width_request(110).build();
-    tag.set_tooltip_text(Some("Tag ou genre (ex. ambient) ; plusieurs, séparés par des virgules (ex. dark ambient, drone)"));
+    // Le texte d'exemple dit d'emblée que plusieurs tags sont possibles et comment les séparer.
+    let tag = gtk::Entry::builder().placeholder_text("Tags : ambient, drone…").width_request(190).build();
+    tag.set_tooltip_text(Some("Un ou plusieurs tags ou genres, séparés par des virgules (ex. dark ambient, drone)"));
     let loc = gtk::Entry::builder().placeholder_text("Lieu…").width_request(120).build();
-    loc.set_tooltip_text(Some("Lieu : tapez une ville et choisissez une suggestion (Entrée = filtre sur le texte)"));
+    loc.set_tooltip_text(Some("Lieu : tape une ville et choisis une suggestion (Entrée = filtre sur le texte)"));
     let loc_list = gtk::ListBox::new();
     loc_list.set_selection_mode(gtk::SelectionMode::None);
     loc_list.set_activate_on_single_click(true);
@@ -234,7 +264,7 @@ fn build_filter_widgets() -> FilterWidgets {
 }
 
 /// Barre « Tout / Artistes / Albums / Morceaux » (liée, masquée par défaut) et ses boutons, avec leur genre.
-fn build_kind_bar() -> (gtk::Box, Vec<(char, gtk::ToggleButton)>) {
+fn build_kind_bar() -> (gtk::Box, Vec<(Option<XKind>, gtk::ToggleButton)>) {
     let all_btn = gtk::ToggleButton::builder().label("Tout").active(true).build();
     let artists_btn = gtk::ToggleButton::with_label("Artistes");
     let albums_btn = gtk::ToggleButton::with_label("Albums");
@@ -250,7 +280,9 @@ fn build_kind_bar() -> (gtk::Box, Vec<(char, gtk::ToggleButton)>) {
     kind_bar.append(&artists_btn);
     kind_bar.append(&albums_btn);
     kind_bar.append(&tracks_btn);
-    (kind_bar, vec![('*', all_btn), ('b', artists_btn), ('a', albums_btn), ('t', tracks_btn)])
+    let kind_btns =
+        vec![(None, all_btn), (Some(XKind::Artist), artists_btn), (Some(XKind::Album), albums_btn), (Some(XKind::Track), tracks_btn)];
+    (kind_bar, kind_btns)
 }
 
 /// Fabrique des lignes de résultats : pochette | titre + sous-titre | ▶ | ⋮, clic droit sur la ligne.
@@ -384,7 +416,7 @@ fn bind_result_row(item: &gtk::ListItem, covers: &CoverCache) {
     let Some(play_btn) = txt.next_sibling().and_downcast::<gtk::Button>() else { return };
     let playable = r.url.starts_with("https://");
     play_btn.set_visible(playable);
-    play_btn.set_tooltip_text(Some(if r.kind == 'b' { "Lire tous les albums de cet artiste" } else { "Lire" }));
+    play_btn.set_tooltip_text(Some(if r.kind == XKind::Artist { "Lire tous les albums de cet artiste" } else { "Lire" }));
     if let Some(more) = play_btn.next_sibling() {
         more.set_visible(playable); // menu pour les albums, morceaux et artistes
     }
@@ -411,9 +443,9 @@ pub(crate) fn build_explorer_page(covers: Rc<CoverCache>, search: gtk::SearchEnt
     let play_row: PlayRow = Rc::new(RefCell::new(None));
     // Liste de résultats (search ou discover, même modèle de lignes).
     let store = gtk::gio::ListStore::new::<glib::BoxedAnyObject>();
-    // Filtre par type : '*' = tout, 'b' = artistes, 'a' = albums, 't' = morceaux.
+    // Filtre par genre (`None` : tout).
     // Recherche : le genre est demandé au serveur ; vue d'un artiste : filtre local (pas de bouton « Artistes »).
-    let kind_mode = Rc::new(Cell::new('*'));
+    let kind_mode: Rc<Cell<Option<XKind>>> = Rc::new(Cell::new(None));
     let artist_view = Rc::new(Cell::new(false));
     let (kind_bar, kind_btns) = build_kind_bar();
     let kind_dl_btn = new_download_button();
@@ -427,8 +459,8 @@ pub(crate) fn build_explorer_page(covers: Rc<CoverCache>, search: gtk::SearchEnt
         #[strong]
         artist_view,
         move |o| {
-            let m = kind_mode.get();
-            if m == '*' || !artist_view.get() {
+            let Some(m) = kind_mode.get() else { return true };
+            if !artist_view.get() {
                 return true; // en recherche, le serveur a déjà filtré : rien à faire ici
             }
             o.downcast_ref::<glib::BoxedAnyObject>().map(|o| o.borrow::<XRow>().kind == m).unwrap_or(true)

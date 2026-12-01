@@ -15,7 +15,7 @@ pub(crate) struct Actions {
     pub(crate) load_playlist_tracks: Rc<dyn Fn(String)>,
     /// Télécharge les albums d'une playlist du compte (adresse de la playlist) : lecture de la page, confirmation, puis lot.
     pub(crate) download_playlist: Rc<dyn Fn(String)>,
-    /// Relit les albums téléchargés (section « Albums locaux » de l'onglet Local).
+    /// Relit les albums téléchargés (onglet Téléchargés).
     pub(crate) rebuild_albums: Rc<dyn Fn()>,
     /// Lit une playlist locale (son nom) comme un album.
     pub(crate) play_local: Rc<dyn Fn(String)>,
@@ -162,48 +162,28 @@ fn make_play_local(ui: &Ui) -> Rc<dyn Fn(String)> {
     })
 }
 
-/// « Albums locaux » : l'index est lu dans un thread (disque), le résultat arrive par `Event::LocalAlbums`.
-/// Appelée seulement quand des albums téléchargés ont changé (téléchargement, suppression), jamais pour une playlist.
+/// Onglet Téléchargés : l'index, les dossiers des albums (tailles) et la config sont lus dans un thread (disque), le résultat arrive
+/// par `Event::LocalAlbums` (qui sert aussi de copie en mémoire du dossier de téléchargement et des pages téléchargées, voir `LocalView`). Appelée seulement quand des albums téléchargés ont changé (téléchargement, suppression, autre dossier),
+/// jamais pour une playlist.
 fn make_rebuild_albums(ui: &Ui) -> Rc<dyn Fn()> {
     let ev_tx = ui.ev_tx.clone();
     Rc::new(move || {
-        spawn_event(&ev_tx, || Event::LocalAlbums(offline::list_albums(&offline::offline_roots())));
+        spawn_event(&ev_tx, || {
+            let dir = bandoxyde::config::download_dir();
+            let roots = offline::offline_roots(); // mêmes racines que la liste et la lecture : un album resté dans l'ancien dossier compte
+            Event::LocalAlbums { albums: offline::list_albums(&roots), downloaded: offline::downloaded_pages(&roots), dir }
+        });
     })
 }
 
-/// Playlists locales : le fichier JSON est lu dans un thread, les lignes de l'onglet Playlists sont remplacées au retour
-/// (voir `PlaylistView::replace_local` : playlists ouvertes mémorisées). Un compteur de génération écarte une lecture
-/// périmée si deux demandes se suivent de près.
+/// Playlists locales : le fichier JSON est lu dans un thread, puis `Event::LocalPlaylists` remplace les lignes de l'onglet Playlists
+/// (voir `PlaylistView::replace_local` : playlists ouvertes mémorisées). Chaque demande ouvre une nouvelle génération : le gestionnaire
+/// écarte la lecture périmée si deux demandes se suivent de près.
 fn make_rebuild_playlists(ui: &Ui) -> Rc<dyn Fn()> {
-    let generation = Rc::new(Cell::new(0_u32));
     let Ui { pl_view, ev_tx, .. } = ui.clone();
     Rc::new(move || {
-        let id = generation.get().wrapping_add(1);
-        generation.set(id);
-        let (tx, rx) = async_channel::bounded(1);
-        thread::spawn(move || {
-            let _ = tx.send_blocking(local::load().map_err(err_text));
-        });
-        glib::spawn_future_local(glib::clone!(
-            #[strong]
-            pl_view,
-            #[strong]
-            ev_tx,
-            #[strong]
-            generation,
-            async move {
-                let Ok(result) = rx.recv().await else { return };
-                if generation.get() != id {
-                    return; // une demande plus récente est en route
-                }
-                match result {
-                    Ok(db) => pl_view.replace_local(db.playlists),
-                    Err(e) => {
-                        let _ = ev_tx.try_send(Event::Error(format!("Playlists locales illisibles : {e}")));
-                    }
-                }
-            }
-        ));
+        let generation = pl_view.next_local_generation();
+        spawn_event(&ev_tx, move || Event::LocalPlaylists { generation, result: local::load().map(|db| db.playlists).map_err(err_text) });
     })
 }
 
@@ -282,12 +262,9 @@ fn make_request_search(ui: &Ui) -> Rc<dyn Fn(String)> {
     Rc::new(move |q: String| {
         // Filtre Tout / Artistes / Albums / Morceaux : demandé au serveur (plus de résultats du genre voulu
         // qu'en filtrant localement une recherche « tout »).
-        let filter = match xv.kind_mode.get() {
-            c @ ('a' | 't' | 'b') => c.to_string(),
-            _ => String::new(),
-        };
+        let filter = xv.kind_mode.get().map_or("", XKind::search_filter);
         spawn_event(&ev_tx, move || {
-            let r = discover::search(&q, &filter).map(rows_from_hits);
+            let r = discover::search(&q, filter).map(rows_from_hits);
             Event::Explorer { mode: XMode::Search, page: 0, result: r.map_err(err_text), append: false, artist: false }
         });
     })
@@ -312,7 +289,7 @@ fn rows_from_hits(hits: Vec<discover::SearchHit>) -> (Vec<XRow>, u64) {
             sub: format!("{} · {}", h.band, discover::kind_label(h.kind)),
             url: h.url,
             art: h.art_url,
-            kind: h.kind,
+            kind: XKind::from_hit(h.kind),
         })
         .collect();
     let total = rows.len() as u64;

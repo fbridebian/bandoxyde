@@ -28,7 +28,7 @@ pub(crate) enum Node {
 }
 
 /// Arbre à deux niveaux au-dessus de `groups` : artistes, puis leurs éléments (créés au premier dépliage seulement).
-/// `autoexpand` : tous les artistes sont dépliés (filtre actif), comme dans « Albums locaux ».
+/// `autoexpand` : tous les artistes sont dépliés (filtre actif), comme dans l'onglet Téléchargés.
 pub(super) fn make_tree(groups: &gtk::gio::ListStore, autoexpand: bool) -> gtk::TreeListModel {
     gtk::TreeListModel::new(groups.clone(), false, autoexpand, |obj| {
         let boxed = obj.downcast_ref::<glib::BoxedAnyObject>()?;

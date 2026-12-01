@@ -173,6 +173,16 @@ pub fn add_entry(name: &str, entry: LocalEntry, create_if_missing: bool) -> Resu
     add_entry_in(&config_base()?, name, entry, create_if_missing)
 }
 
+/// Index d'une entrée à partir du sélecteur (URL exacte ou n° 1-based, `#` facultatif).
+fn resolve_entry_index(entries: &[LocalEntry], selector: &str) -> Option<usize> {
+    let sel = selector.trim().trim_start_matches('#');
+    if let Ok(n) = sel.parse::<usize>() {
+        n.checked_sub(1).filter(|i| *i < entries.len())
+    } else {
+        entries.iter().position(|e| e.url == sel)
+    }
+}
+
 fn remove_entry_in(base: &Path, name: &str, selector: &str) -> Result<bool> {
     let name = clean_name(name)?;
     let _guard = crate::fsutil::store_lock();
@@ -180,13 +190,7 @@ fn remove_entry_in(base: &Path, name: &str, selector: &str) -> Result<bool> {
     let Some(pl) = db.playlists.iter_mut().find(|p| p.name == name) else {
         bail!("playlist « {name} » introuvable");
     };
-    let sel = selector.trim().trim_start_matches('#');
-    let idx = if let Ok(n) = sel.parse::<usize>() {
-        n.checked_sub(1).filter(|i| *i < pl.entries.len()) // numéro 1-based
-    } else {
-        pl.entries.iter().position(|e| e.url == sel) // ou URL exacte
-    };
-    let Some(i) = idx else { return Ok(false) };
+    let Some(i) = resolve_entry_index(&pl.entries, selector) else { return Ok(false) };
     pl.entries.remove(i);
     save_in(base, &db)?;
     Ok(true)
@@ -204,20 +208,11 @@ pub enum MoveDir {
     Down,
 }
 
-/// Index d'une entrée à partir du sélecteur (URL exacte ou n° 1-based, `#` facultatif).
-fn resolve_entry_index(entries: &[LocalEntry], selector: &str) -> Option<usize> {
-    let sel = selector.trim().trim_start_matches('#');
-    if let Ok(n) = sel.parse::<usize>() {
-        n.checked_sub(1).filter(|i| *i < entries.len())
-    } else {
-        entries.iter().position(|e| e.url == sel)
-    }
-}
-
 fn move_entry_in(base: &Path, name: &str, selector: &str, dir: MoveDir) -> Result<Option<usize>> {
+    let name = clean_name(name)?;
     let _guard = crate::fsutil::store_lock();
     let mut db = load_in(base)?;
-    let Some(pl) = db.playlists.iter_mut().find(|p| p.name == name.trim()) else {
+    let Some(pl) = db.playlists.iter_mut().find(|p| p.name == name) else {
         return Ok(None);
     };
     let Some(i) = resolve_entry_index(&pl.entries, selector) else {
@@ -318,9 +313,7 @@ pub fn get(name: &str) -> Result<LocalPlaylist> {
 /// récupère titre/artiste/pochette sur la page (avec le cookie si fourni).
 pub fn entry_from_url(url: &str, identity: Option<&str>) -> Result<LocalEntry> {
     let url = url.trim();
-    if !bandcamp::is_bandcamp_host(url) {
-        bail!("URL hors bandcamp.com refusée");
-    }
+    // `page_kind` vérifie aussi https et l'hôte bandcamp.com.
     let kind = page_kind(url).context("l'URL doit être une page Bandcamp /album/… ou /track/…")?;
     let html = bandcamp::fetch_page(url, identity)?;
     let info = bandcamp::parse_album_info(&html, url)?;

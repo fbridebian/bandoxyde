@@ -1,4 +1,4 @@
-//! Albums déjà téléchargés : relecture depuis le disque, liste de l'onglet Local, suppression, file réunie
+//! Albums déjà téléchargés : relecture depuis le disque, liste de l'onglet Téléchargés, suppression, file réunie
 //! de plusieurs albums et recherche du fichier local d'une piste.
 
 use super::index::{load_index_for_update, save_index, shared_index, IndexEntry};
@@ -54,16 +54,57 @@ pub fn try_load_album(page_url: &str, root: &Path) -> Option<Album> {
     album_from_dir(&entry.dir).ok()
 }
 
-/// Un album téléchargé, tel que listé dans l'onglet Local.
+/// Un album téléchargé, tel que listé dans l'onglet Téléchargés.
 #[derive(Debug, Clone)]
 pub struct LocalAlbum {
     pub page_url: String,
     pub dir: PathBuf,
     pub title: String,
     pub artist: String,
+    /// Pistes obtenues (écrites sur le disque).
     pub tracks: usize,
+    /// Pistes annoncées par la page au téléchargement ; 0 si on ne le sait pas (voir `IndexEntry::expected`).
+    pub expected: usize,
+    /// Place prise sur le disque par les fichiers du dossier de l'album (octets).
+    pub bytes: u64,
+    /// Date du téléchargement (secondes Unix, d'après l'index).
+    pub at: u64,
     /// Pochette locale (`file://…/cover.jpg`), si le dossier en contient une.
     pub cover_url: Option<String>,
+}
+
+impl LocalAlbum {
+    /// Téléchargé en partie : la page annonçait plus de pistes qu'il n'en a été obtenu. Faux quand on ne sait pas
+    /// combien en attendre (album téléchargé avant l'enregistrement de ce nombre).
+    pub fn is_partial(&self) -> bool {
+        self.expected > self.tracks
+    }
+}
+
+/// Place prise par les fichiers du dossier `dir` (un album est à plat : pistes, pochette, `album.json`). Illisible : 0.
+fn dir_bytes(dir: &Path) -> u64 {
+    let Ok(entries) = fs::read_dir(dir) else { return 0 };
+    entries.filter_map(|e| e.ok()?.metadata().ok()).filter(|m| m.is_file()).map(|m| m.len()).sum()
+}
+
+/// Range les albums pour l'affichage, par artiste (nom plié par `library::fold`, comme le regroupement de l'interface : les albums
+/// d'un artiste se suivent). `recent_first` faux : artistes de A à Z, albums par titre. Vrai : l'artiste dont un album a été
+/// téléchargé le plus récemment d'abord, et ses albums du plus récent au plus ancien.
+pub fn sort_albums(albums: &mut [LocalAlbum], recent_first: bool) {
+    if !recent_first {
+        albums.sort_by_cached_key(|a| (crate::library::fold(&a.artist), a.title.to_lowercase(), a.dir.clone()));
+        return;
+    }
+    let mut newest: HashMap<String, u64> = HashMap::new();
+    for a in albums.iter() {
+        let at = newest.entry(crate::library::fold(&a.artist)).or_insert(0);
+        *at = (*at).max(a.at);
+    }
+    albums.sort_by_cached_key(|a| {
+        let artist = crate::library::fold(&a.artist);
+        let latest = newest.get(&artist).copied().unwrap_or(0);
+        (std::cmp::Reverse(latest), artist, std::cmp::Reverse(a.at), a.title.to_lowercase(), a.dir.clone())
+    });
 }
 
 /// Rang d'une page d'index pour choisir celle qui représente un album : la page de l'album d'abord (pas celle d'un
@@ -72,7 +113,7 @@ fn page_rank(url: &str) -> (bool, &str) {
     (crate::local::page_kind(url) != Some(crate::local::EntryKind::Album), url)
 }
 
-/// Albums téléchargés dans les `roots` (index de chaque racine), triés par artiste puis par titre.
+/// Albums téléchargés dans les `roots` (index de chaque racine), triés par artiste puis par titre (`sort_albums`).
 /// Les entrées dont le dossier a disparu ou n'a plus d'album.json sont ignorées ; un même dossier
 /// n'apparaît qu'une fois (album téléchargé via la page de l'album et via celle d'un morceau), avec pour
 /// `page_url` la page de l'album si l'index la connaît.
@@ -106,11 +147,14 @@ pub fn list_albums(roots: &[PathBuf]) -> Vec<LocalAlbum> {
                 title: e.title.clone(),
                 artist: e.artist.clone(),
                 tracks: e.tracks,
+                expected: e.expected,
+                bytes: dir_bytes(&e.dir),
+                at: e.at,
                 cover_url,
             });
         }
     }
-    out.sort_by_key(|a| (a.artist.to_lowercase(), a.title.to_lowercase(), a.dir.clone()));
+    sort_albums(&mut out, false);
     out
 }
 

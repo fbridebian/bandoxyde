@@ -513,7 +513,7 @@ const USAGE: &str = "usage :
   bandoxyde offline [--max N]              pré-télécharger pochettes + infos de la collection (hors ligne)
   bandoxyde search <texte> [a|t|b]         recherche globale Bandcamp (albums/morceaux/artistes)
   bandoxyde artist <url-artiste> [nom]     albums et morceaux d'un artiste (sa page Bandcamp)
-  bandoxyde discover [genre] [--sort new|top] [--tag x] [--loc texte] [--days N] [--page N]
+  bandoxyde discover [genre] [--sort new|top] [--tag x] [--loc texte] [--days N] [--page N] [--raw|--legacy]
   bandoxyde logout                        supprimer le cookie enregistré
   bandoxyde info <url>                    infos détectées sur une page (diagnostic)
   bandoxyde location <url>                lieu lu sur la page de l'artiste + extraits du balisage (diagnostic du filtre « Lieu »)";

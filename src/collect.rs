@@ -50,12 +50,8 @@ pub struct Target {
     pub crumb: String,
 }
 
-/// Lit les identifiants de l'élément (`data-tralbum`) et le crumb de `collect_item_cb` (`data-crumbs`) dans la page.
-pub fn parse_target(html: &str, page_url: &str) -> Result<Target> {
-    parse_target_for(html, page_url, Action::Add)
-}
-
-/// Comme `parse_target`, avec le crumb du point d'accès de `action`.
+/// Lit les identifiants de l'élément (`data-tralbum`) et le crumb du point d'accès de `action`
+/// (`collect_item_cb` ou `uncollect_item_cb`, dans `data-crumbs`) dans la page.
 fn parse_target_for(html: &str, page_url: &str, action: Action) -> Result<Target> {
     let kind =
         local::page_kind(page_url).context("seules les pages d'album ou de morceau sur bandcamp.com peuvent être ajoutées aux souhaits")?;
@@ -180,7 +176,7 @@ mod tests {
             "{&quot;id&quot;:123,&quot;band_id&quot;:456,&quot;current&quot;:{&quot;id&quot;:123}}",
             "{&quot;collect_item_cb&quot;:&quot;|collect_item_cb|171|abc&quot;,&quot;uncollect_item_cb&quot;:&quot;nope&quot;}",
         );
-        let t = parse_target(&html, ALBUM).unwrap();
+        let t = parse_target_for(&html, ALBUM, Action::Add).unwrap();
         assert_eq!(t, Target { item_id: 123, band_id: 456, item_type: "album", crumb: "|collect_item_cb|171|abc".into() });
     }
 
@@ -202,18 +198,18 @@ mod tests {
             "{&quot;current&quot;:{&quot;id&quot;:7,&quot;band_id&quot;:8}}",
             "{&quot;api/x/collect_item_cb&quot;:&quot;tok&quot;,&quot;api/x/uncollect_item_cb&quot;:&quot;no&quot;}",
         );
-        let t = parse_target(&html, "https://artiste.bandcamp.com/track/mon-titre").unwrap();
+        let t = parse_target_for(&html, "https://artiste.bandcamp.com/track/mon-titre", Action::Add).unwrap();
         assert_eq!((t.item_id, t.band_id, t.item_type, t.crumb.as_str()), (7, 8, "track", "tok"));
     }
 
     #[test]
     fn missing_pieces_are_reported() {
         let ids = "{&quot;id&quot;:1,&quot;band_id&quot;:2}";
-        let no_crumb = parse_target(&page(ids, "{}"), ALBUM).unwrap_err();
+        let no_crumb = parse_target_for(&page(ids, "{}"), ALBUM, Action::Add).unwrap_err();
         assert!(format!("{no_crumb:#}").contains("crumb"));
-        let no_ids = parse_target(&page("{}", "{&quot;collect_item_cb&quot;:&quot;t&quot;}"), ALBUM).unwrap_err();
+        let no_ids = parse_target_for(&page("{}", "{&quot;collect_item_cb&quot;:&quot;t&quot;}"), ALBUM, Action::Add).unwrap_err();
         assert!(format!("{no_ids:#}").contains("identifiant"));
-        let custom_domain = parse_target(&page(ids, "{}"), "https://artiste.example.org/album/x").unwrap_err();
+        let custom_domain = parse_target_for(&page(ids, "{}"), "https://artiste.example.org/album/x", Action::Add).unwrap_err();
         assert!(format!("{custom_domain:#}").contains("bandcamp.com"));
     }
 

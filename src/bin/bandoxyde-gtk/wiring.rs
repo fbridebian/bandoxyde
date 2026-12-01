@@ -8,6 +8,15 @@ use crate::prelude::*;
 /// Délai de frappe avant de lancer la recherche de l'Explorer.
 const SEARCH_DEBOUNCE: Duration = Duration::from_millis(300);
 
+/// Délai de frappe avant de relancer le discover de l'Explorer quand le champ « Tags » change.
+const TAG_DEBOUNCE: Duration = Duration::from_millis(500);
+
+/// Délai de frappe avant de chercher des suggestions de lieux dans le champ « Lieu » de l'Explorer.
+const PLACE_DEBOUNCE: Duration = Duration::from_millis(350);
+
+/// Délai après le dernier déplacement du curseur de progression avant d'envoyer la position au lecteur.
+const SEEK_DELAY: Duration = Duration::from_millis(200);
+
 /// Lit en arrière-plan les lieux ou les tags manquants (`sync` : `sync_locations` ou `sync_tags`) quand `entry` change.
 /// Même anti-rebond que le refiltrage : la lecture ne démarre qu'à la fin de la frappe.
 fn connect_debounced_sync(entry: &gtk::Entry, ui: &Ui, sync: fn(&ListView, &ListView, &async_channel::Sender<Event>)) {
@@ -90,6 +99,18 @@ pub(crate) fn wire_lists(ui: &Ui, act: &Actions) {
             }
         ));
     }
+}
+
+/// Onglet Téléchargés : menu contextuel des lignes (clic droit, ⋮) et bouton « Changer… » du dossier de téléchargement.
+pub(crate) fn wire_local(ui: &Ui) {
+    let ui = ui.clone(); // valeur possédée : `glib::clone!` ne s'applique pas à une référence
+    let local_view = ui.local_view.clone();
+    *local_view.menu.borrow_mut() = Some(make_local_menu(&ui));
+    local_view.change_btn.connect_clicked(glib::clone!(
+        #[strong]
+        ui,
+        move |_| choose_download_dir(&ui)
+    ));
 }
 
 /// Onglet Playlists : actualisation et pagination des playlists du compte, clic sur une ligne (playlist locale ou du compte), création
@@ -356,7 +377,7 @@ pub(crate) fn wire_progress(ui: &Ui) {
             let id = seek_gen.get().wrapping_add(1);
             seek_gen.set(id);
             glib::timeout_add_local_once(
-                Duration::from_millis(200),
+                SEEK_DELAY,
                 glib::clone!(
                     #[strong]
                     tx,
@@ -494,13 +515,13 @@ fn wire_explorer_rows(ui: &Ui, act: &Actions) {
     *xv.row_menu.borrow_mut() = Some(make_row_menu(ui, act));
     // ▶ des lignes : album / morceau -> lecture ; artiste -> on lit d'abord la liste de ses sorties (réseau,
     // en arrière-plan), puis `Event::ArtistUrls` lance la lecture de toute la file.
-    let play_row: Rc<dyn Fn(char, String, String)> = Rc::new(glib::clone!(
+    let play_row: Rc<dyn Fn(XKind, String, String)> = Rc::new(glib::clone!(
         #[strong]
         load_url,
         #[strong]
         ev_tx,
-        move |kind: char, url: String, title: String| {
-            if kind != 'b' {
+        move |kind: XKind, url: String, title: String| {
+            if kind != XKind::Artist {
                 load_url(url);
                 return;
             }
@@ -529,7 +550,7 @@ fn wire_explorer_rows(ui: &Ui, act: &Actions) {
         move |_, pos| {
             let Some(obj) = xv.shown.item(pos).and_downcast::<glib::BoxedAnyObject>() else { return };
             let row = obj.borrow::<XRow>();
-            if row.kind == 'b' {
+            if row.kind == XKind::Artist {
                 show_artist(&xv, &artist_guard, &search_gen, &request_artist, row.url.clone(), row.title.clone());
             } else if !row.url.is_empty() {
                 load_url(row.url.clone());
@@ -680,7 +701,7 @@ fn wire_explorer_filters(ui: &Ui, act: &Actions) {
         request_discover,
         move |_| {
             tag_debounce.call(
-                Duration::from_millis(500),
+                TAG_DEBOUNCE,
                 glib::clone!(
                     #[strong]
                     request_discover,
@@ -738,7 +759,7 @@ fn wire_explorer_location(xv: &Rc<ExplorerView>, ev_tx: &async_channel::Sender<E
             xv.loc_id.set(0); // le texte a changé : le lieu choisi ne vaut plus
             let text = e.text().trim().to_string();
             loc_debounce.call(
-                Duration::from_millis(350),
+                PLACE_DEBOUNCE,
                 glib::clone!(
                     #[strong]
                     xv,
@@ -829,7 +850,7 @@ pub(crate) fn wire_downloads(ui: &Ui) {
     ));
 }
 
-/// Onglets, dans l'ordre de `Ui::build` : Ctrl+1 … Ctrl+6.
+/// Onglets, dans l'ordre de `Ui::build` : Ctrl+1 … Ctrl+6 (Lecteur, Collection, Souhaits, Playlists, Téléchargés, Explorer).
 const TABS: [&str; 6] = ["player", "collection", "wishlist", "playlists", "local", "explorer"];
 
 /// Champs de l'onglet affiché : (champ de recherche, autres champs de filtre).
@@ -839,7 +860,7 @@ fn tab_fields(ui: &Ui, tab: &str) -> Option<(gtk::SearchEntry, Vec<gtk::Entry>)>
         "collection" => Some((ui.col_view.search.clone(), vec![ui.col_view.tag.clone(), ui.col_view.loc.clone()])),
         "wishlist" => Some((ui.wish_view.search.clone(), vec![ui.wish_view.tag.clone(), ui.wish_view.loc.clone()])),
         "playlists" => Some((ui.pl_view.search.clone(), vec![])),
-        "local" => Some((ui.local_view.albums_search.clone(), vec![])),
+        "local" => Some((ui.local_view.search.clone(), vec![])),
         "explorer" => Some((ui.xv.search.clone(), vec![ui.xv.tag.clone(), ui.xv.loc.clone()])),
         _ => None,
     }

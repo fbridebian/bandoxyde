@@ -273,9 +273,7 @@ fn connect_signals(lv: &Rc<ListView>, sort_dd: &gtk::DropDown) {
             lv.scroll_reset.set(true);
             schedule_regroup(&lv);
             let wishlist = lv.kind == ListKind::Wishlist;
-            thread::spawn(move || {
-                let _ = bandoxyde::config::set_sort_az(wishlist, az);
-            });
+            spawn_save(move || bandoxyde::config::set_sort_az(wishlist, az));
         }
     });
     // Tout changement de la liste filtrée (recherche, lieu, tag, synchro) relance le regroupement par artiste.

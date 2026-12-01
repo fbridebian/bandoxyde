@@ -11,7 +11,7 @@
 //! - `html.rs` : mini-outils HTML (`extract_attr`, `extract_attr_after`, `inner_html`, `text_content`, décodage des entités) ;
 //! - `parse.rs` : analyse des pages d'album, types `Track` / `Album` / `AlbumInfo` / `Release`,
 //!   `parse_album`, `parse_album_info`, `parse_release`, `page_album_url`, `unique_page_urls`, `describe_keys` ;
-//! - ici : `fetch_tracks`, `fetch_tracks_auth`, `fetch_album_auth`, `fetch_album_info_auth`, `inspect` (réseau + analyse).
+//! - ici : `fetch_tracks_auth`, `fetch_album_auth`, `fetch_album_info_auth`, `inspect` (réseau + analyse).
 
 mod html;
 mod http;
@@ -27,12 +27,7 @@ pub use parse::{
 
 use anyhow::Result;
 
-/// Télécharge une page et renvoie ses pistes jouables (sans identification).
-pub fn fetch_tracks(url: &str) -> Result<Vec<Track>> {
-    fetch_tracks_auth(url, None)
-}
-
-/// Comme `fetch_tracks`, avec le cookie `identity` si fourni. Le cookie n'est envoyé qu'aux
+/// Télécharge une page et renvoie ses pistes jouables, avec le cookie `identity` si fourni. Le cookie n'est envoyé qu'aux
 /// domaines bandcamp.com ; les redirections sont suivies à la main pour garder ce contrôle
 /// (un sous-domaine bandcamp.com peut rediriger vers le domaine personnel d'un artiste).
 pub fn fetch_tracks_auth(url: &str, identity: Option<&str>) -> Result<Vec<Track>> {

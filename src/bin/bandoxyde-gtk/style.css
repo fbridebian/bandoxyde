@@ -25,3 +25,11 @@ label.keycap {
   border-bottom-width: 2px;
   background-color: alpha(currentColor, 0.08);
 }
+
+/* Pastille « Incomplet » d'un album téléchargé en partie (onglet Téléchargés). */
+label.partial-badge {
+  padding: 1px 8px;
+  border-radius: 99px;
+  background-color: alpha(@warning_bg_color, 0.25);
+  color: @warning_color;
+}

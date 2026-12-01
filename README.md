@@ -94,9 +94,9 @@ Commandes du client terminal (tape puis Entrée) : `p` pause · `n` suivant · `
   | Touche | Action |
   |---|---|
   | **Espace** | lecture / pause (sans effet dans un champ de texte, où il écrit un espace ; sur un bouton, il l'active) |
-  | **Ctrl+F** | place le curseur dans la recherche de l'onglet affiché (file, Collection, Souhaits, Playlists, Local › Albums ; Explorer : le champ de l'en-tête) |
+  | **Ctrl+F** | place le curseur dans la recherche de l'onglet affiché (file, Collection, Souhaits, Playlists, Téléchargés ; Explorer : le champ de l'en-tête) |
   | **Échap** | vide la recherche et les filtres Tag / Lieu de l'onglet affiché ; sans rien à vider, garde son rôle habituel (fermer un popover, une boîte de dialogue) |
-  | **Ctrl+1 … Ctrl+6** | Lecteur, Collection, Souhaits, Playlists, Local, Explorer (touches physiques de la rangée des chiffres : fonctionne en AZERTY sans Maj) |
+  | **Ctrl+1 … Ctrl+6** | Lecteur, Collection, Souhaits, Playlists, Téléchargés, Explorer (touches physiques de la rangée des chiffres : fonctionne en AZERTY sans Maj) |
   | **Ctrl+S** / **Ctrl+R** | aléatoire / répétition |
 - **Onglet de départ** : Collection quand la session Bandcamp est valide, Explorer sinon (le Lecteur est vide au lancement). Le choix se fait
   au résultat de la vérification de session, et seulement si tu n'as pas déjà changé d'onglet (ou lancé un album) entre-temps.
@@ -105,6 +105,7 @@ Commandes du client terminal (tape puis Entrée) : `p` pause · `n` suivant · `
 - **Chargement** : pendant qu'un album, un artiste ou une playlist se charge (depuis une ligne ou le menu), une fine barre animée
   parcourt le haut du contenu et le curseur devient « occupé » ; rien d'autre ne bouge.
 - **Onglets** : icône + nom ; quand la fenêtre est étroite (sous `ICONS_ONLY_BELOW`, dans `tabs.rs`), seules les icônes restent et le nom passe en infobulle.
+  La fenêtre ne peut pas être réduite sous `MIN_WINDOW_WIDTH` × `MIN_WINDOW_HEIGHT` (`ui.rs`) : en deçà, l'en-tête et la barre de lecture seraient coupés.
 - **Menu principal** (en haut à gauche) : compte (avec « Connecté en tant que … » une fois connecté), dossier de téléchargement,
   fenêtre **Raccourcis clavier** et **À propos**.
 - MPRIS : touches multimédia, applet du bureau, `playerctl` (play/pause/next/previous/seek/volume)
@@ -115,7 +116,9 @@ Test MPRIS : `playerctl -p io.github.bandoxyde status` · `playerctl -p io.githu
 
 ## Interface : onglets
 - **Lecteur** : infos de l'album (pochette, titre, artiste, date de sortie, nombre de pistes et durée, tags, lien vers la page
-  Bandcamp, bloc « À propos » repliable avec les crédits) puis file d'attente.
+  Bandcamp, bloc « À propos » repliable avec les crédits) puis file d'attente. Il n'y a pas de champ d'URL dans l'interface : un album se
+  lance depuis un autre onglet (Collection, Souhaits, Playlists, Téléchargés, Explorer) ou avec la recherche de l'en-tête ; tant que la liste est
+  vide (ou que la recherche dans la file ne trouve rien), la page l'indique. Une adresse Bandcamp se lance en CLI (`bandoxyde <url>`).
   Champ de recherche au-dessus de la file (filtre les lignes, insensible à la casse et aux accents). À sa droite : « Enregistrer la file comme
   playlist locale » (même popover que le « + » de l'en-tête ; une entrée par album de la file, sans doublon) et « Vider la file » (arrête la lecture).
   La piste en cours est surlignée et la liste défile pour la garder visible.
@@ -159,12 +162,24 @@ Test MPRIS : `playerctl -p io.github.bandoxyde status` · `playerctl -p io.githu
   qu'en lecture d'album direct ; la file d'attente reste celle de la playlist. La barre du bas
   montre la pochette propre à chaque piste et « artiste — album » du morceau en cours, et la
   pochette de la piste est aussi envoyée à MPRIS.
-- **Local** : sans connexion. **Albums locaux** : les albums téléchargés par l'appli (dossier configuré et dossier par défaut),
-  rangés **par artiste** : une ligne dépliable par artiste (nombre d'albums et de pistes), ses albums dessous. Un clic sur un album le charge depuis le disque
-  et le lit, sans réseau ; le bouton ▶ d'un artiste lit **tous ses albums téléchargés** à la suite. Un champ de filtre cherche dans les artistes et les titres
-  (accents/casse ignorés, mots dans n'importe quel ordre) et déplie les artistes trouvés. Chaque artiste affiche la **pochette de son premier album** (`cover.jpg` du dossier), chaque album la sienne (chargée au premier dépliage de l'artiste). Seuls les albums des deux dossiers connus de l'appli sont listés.
-  Le bouton 📂 (album ou artiste) **ouvre le dossier dans le gestionnaire de fichiers** (pour un artiste : le dossier qui contient ses albums). Le bouton 🗑 d'un artiste **supprime du disque tous ses albums téléchargés** après confirmation (même garde-fous que ci-dessous ; son dossier est retiré s'il est alors vide ; un album refusé ou en échec n'empêche pas les autres, le bilan l'indique).
-  Le bouton 🗑 d'un album le **supprime du disque** (dossier, mp3, pochette et entrées de l'index) après confirmation ; la suppression est refusée si le dossier n'est pas dans un des dossiers de téléchargement connus ou n'a pas d'`album.json`.
+- **Téléchargés** : sans connexion. Les albums téléchargés par l'appli (dossier configuré et dossier par défaut), rangés **par artiste** :
+  une ligne dépliable par artiste (albums, pistes et **place prise sur le disque**), ses albums dessous (pistes et taille). Un clic sur un album
+  le charge depuis le disque et le lit, sans réseau ; le bouton ▶ d'un artiste lit **tous ses albums téléchargés** à la suite. Chaque artiste
+  affiche la **pochette de son premier album** (`cover.jpg` du dossier), chaque album la sienne (chargée au premier dépliage de l'artiste).
+  Seuls les albums des deux dossiers connus de l'appli sont listés.
+  - En tête de page : le **dossier de téléchargement** (chemin courant ; 📂 l'ouvre dans le gestionnaire de fichiers, « Changer… » ouvre le même
+    sélecteur que l'entrée du menu principal), puis un champ de filtre (artistes et titres ; accents/casse ignorés, mots dans n'importe quel ordre ;
+    il déplie les artistes trouvés) et l'**ordre des artistes** : « A → Z » ou « Dernier téléchargé » (l'artiste dont un album a été téléchargé le
+    plus récemment d'abord, ses albums du plus récent au plus ancien). Le choix est mémorisé dans `config.json` (`local_sort_recent`).
+  - La ligne d'état donne les totaux (« 12 artistes · 34 albums · 412 pistes · 3,2 Go ») ; avec un filtre, le nombre d'albums retenus et leur taille.
+  - **Menu d'une ligne** (clic droit, ou bouton ⋮ ; la ligne ne garde que ▶ et ⋮) : *Lire* · *Ajouter à la file* (lus depuis le disque) ·
+    *Ajouter à une playlist locale…* · *Ouvrir le dossier* · *Ouvrir sur Bandcamp* (adresse de la page, d'après l'index des téléchargements) ·
+    *Supprimer du disque…* (album ou, sur un artiste, tous ses albums, après confirmation : mêmes garde-fous que ci-dessous, dossier de l'artiste retiré
+    s'il est alors vide, un album refusé ou en échec n'empêche pas les autres et le bilan l'indique). Sur un album, la suppression est refusée si le
+    dossier n'est pas dans un des dossiers de téléchargement connus ou n'a pas d'`album.json`.
+  - Un album **téléchargé en partie** (certaines pistes en échec) porte la pastille **Incomplet** et affiche « 7 pistes sur 9 » ; son menu propose
+    *Retélécharger* (après confirmation, comme tout retéléchargement). Le nombre de pistes attendu est enregistré dans l'index (`expected`) : un album
+    téléchargé avant l'ajout de ce champ n'est jamais signalé.
   Les playlists locales ne sont pas dans cet onglet : elles se trouvent dans l'onglet **Playlists**.
 - **Explorer** (sans connexion) : la **recherche globale Bandcamp** est le champ de la barre d'en-tête, visible depuis tous les onglets (albums, morceaux, artistes ;
   dès qu'on y saisit quelque chose, l'onglet Explorer passe au premier plan ; champ vidé = retour au discover ; la page n'a plus de champ de recherche propre ;
@@ -180,7 +195,7 @@ Test MPRIS : `playerctl -p io.github.bandoxyde status` · `playerctl -p io.githu
   sinon discover avec filtres
   tri (nouveautés, best-sellers) / tag(s) (champ libre : un genre s'y saisit comme un tag) / **lieu** / **période** et « Charger plus ».
   Le discover utilise l'API de la page bandcamp.com/discover (`discover_web`, pagination par curseur), avec
-  l'ancienne API (`discover/2/get`) en repli si elle échoue. Dans l'interface, il n'y a pas de menu de genre : les tags (genres compris) se saisissent dans le champ « Tag… »
+  l'ancienne API (`discover/2/get`) en repli si elle échoue. Dans l'interface, il n'y a pas de menu de genre : les tags (genres compris) se saisissent dans le champ « Tags : ambient, drone… »
   (plusieurs séparés par des virgules, ex. `dark ambient, drone`) ; le client terminal garde l'argument `[genre]`, envoyé avec les tags.
   **Lieu** : en tapant une ville dans le champ « Lieu… », des suggestions apparaissent (recherche de lieux de
   Bandcamp) ; en choisir une filtre **côté serveur** par son identifiant GeoNames. Entrée sans choix de suggestion
@@ -248,7 +263,7 @@ Test MPRIS : `playerctl -p io.github.bandoxyde status` · `playerctl -p io.githu
   le dossier de téléchargement, `~/.local/share/bandoxyde/music` tant qu'il n'est pas réglé) ou `bandoxyde download <url> [dossier]`.
   Si l'album est **déjà téléchargé**, une boîte demande d'abord de confirmer (le retéléchargement remplace ses fichiers) ; l'avancement
   s'affiche dans le même bandeau que les lots (voir ci-dessous). Une piste en échec n'empêche pas les autres : l'album est enregistré
-  avec les pistes obtenues, le message dit « téléchargé en partie (7 piste(s) sur 9) » et le détail va dans le terminal.
+  avec les pistes obtenues, le message dit « téléchargé en partie : <dossier> (7 piste(s) sur 9, détails dans le terminal) ».
   Le **dossier de téléchargement est réglable dans l'appli** (menu en haut à gauche, entrée « Dossier de téléchargement ») et persistant
   (`~/.config/bandoxyde/config.json`, droits 0600) ; en CLI : `bandoxyde download-dir [dossier]`.
   La lecture hors ligne consulte ce dossier **et** le dossier par défaut d'usine. L'album est enregistré
@@ -274,10 +289,10 @@ Test MPRIS : `playerctl -p io.github.bandoxyde status` · `playerctl -p io.githu
   - à la fin, un message résume : téléchargés, déjà présents, incomplets (pistes manquantes), en échec (le détail de chaque échec est
     écrit dans le terminal, lignes `[batch] <url> : <erreur>` ; s'il n'y en a qu'un, sa cause est dans le message). Un lot où tout
     a échoué le dit (« échoué », pas « terminé »), et un lot d'un seul album réussi affiche le même message qu'un album seul
-    (titre, dossier, pistes obtenues) ; l'onglet Local › Albums locaux est mis à jour.
+    (titre, dossier, pistes obtenues) ; l'onglet Téléchargés est mis à jour.
   Comme pour le téléchargement d'un album, ce sont les flux mp3 de Bandcamp (voir ci-dessus) qui sont enregistrés.
 - **Lecture hors ligne automatique** : quand on sélectionne une URL déjà téléchargée (clic dans la
-  collection, résultat de l'Explorer, `bandoxyde <url>`, entrée d'une playlist locale, onglet Local › Albums locaux), les pistes sont lues depuis le disque
+  collection, résultat de l'Explorer, `bandoxyde <url>`, entrée d'une playlist locale, onglet Téléchargés), les pistes sont lues depuis le disque
   (`Track::local_file`), sans réseau ; la pochette vient du `cover.jpg` local. En CLI, `l` marque `[hors ligne]`.
   Même quand la file vient du réseau (clic en ligne dans Collection/Explorer), **chaque piste est d'abord cherchée sur le disque** au moment de
   la lire (index des téléchargements, par adresse de page ou par titre d'album puis de piste) : un album téléchargé reste lisible si la connexion tombe
@@ -379,7 +394,9 @@ La carte des modules (noyau, client terminal, interface GTK) est dans [`ARCHITEC
     cargo test -- --ignored                      # tests `live_*` : ils interrogent vraiment Bandcamp
     xvfb-run -a dbus-run-session -- bash scripts/smoke-gui.sh   # test de fumée de l'interface (écran virtuel)
 
-`CLAUDE.md` : consignes pour les agents de code (commandes de vérification, conventions, pièges de l'interface).
+`CLAUDE.md` : consignes pour les agents de code (commandes de vérification, conventions) ; détail dans `docs/` : `INTERFACE-GTK.md` (pièges de l'interface),
+`RECETTES.md` (ajouts fréquents pas à pas), `ENVIRONNEMENT.md` (compiler sans `rustup`, test de fumée). `make check` lance toutes les vérifications
+(`make help`) et `bash scripts/check-docs.sh` contrôle, sans compiler, que la doc et le code sont d'accord.
 `ARCHITECTURE.md` : carte des modules. `THREADS.md` : threads et verrous (qui possède quoi, quels verrous ne jamais imbriquer).
 
 Ne modifie pas `Cargo.lock` à la main : il est au format 4 et fixe les versions de dépendances avec lesquelles le projet est testé.

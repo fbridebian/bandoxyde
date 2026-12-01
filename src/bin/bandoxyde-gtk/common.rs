@@ -13,6 +13,22 @@ pub(crate) fn fmt_duration(secs: f64) -> String {
     format!("{}:{:02}", s / 60, s % 60)
 }
 
+/// Taille en octets → texte lisible, en unités décimales avec virgule : « 800 o », « 54,3 Mo », « 3,2 Go ».
+pub(crate) fn fmt_size(bytes: u64) -> String {
+    const UNITS: [&str; 4] = ["ko", "Mo", "Go", "To"];
+    if bytes < 1000 {
+        return format!("{bytes} o");
+    }
+    let mut value = bytes as f64 / 1000.0;
+    let mut unit = 0;
+    while value >= 999.95 && unit + 1 < UNITS.len() {
+        value /= 1000.0;
+        unit += 1;
+    }
+    let number = if value < 100.0 { format!("{value:.1}").replace('.', ",") } else { format!("{value:.0}") };
+    format!("{number} {}", UNITS.get(unit).copied().unwrap_or("To"))
+}
+
 /// Secondes → `Time` MPRIS (microsecondes).
 pub(crate) fn micros(secs: f64) -> Time {
     Time::from_micros((secs * 1_000_000.0) as i64)
@@ -106,6 +122,27 @@ pub(crate) fn spawn_event(ev_tx: &async_channel::Sender<Event>, work: impl FnOnc
     });
 }
 
+/// Exécute `work` dans un thread de fond puis rend son résultat à `then`, sur le fil GTK : pour un résultat qui ne peut pas
+/// voyager dans un `Event` parce que `then` capture des widgets ou une fermeture non `Send` (remplir un menu, fermer une boîte).
+/// `then` reçoit `None` si le thread s'est arrêté sans résultat (panique). Quand un `Event` suffit, préfère `spawn_event`.
+pub(crate) fn spawn_then<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static, then: impl FnOnce(Option<T>) + 'static) {
+    let (tx, rx) = async_channel::bounded(1);
+    thread::spawn(move || {
+        let _ = tx.send_blocking(work());
+    });
+    glib::spawn_future_local(async move {
+        then(rx.recv().await.ok());
+    });
+}
+
+/// Exécute `work` (écriture d'un réglage dans la config…) dans un thread de fond, sans rien rapporter : un échec est ignoré, le
+/// réglage sera réécrit au prochain changement. Le fil GTK ne touche pas au disque lui-même.
+pub(crate) fn spawn_save(work: impl FnOnce() -> anyhow::Result<()> + Send + 'static) {
+    thread::spawn(move || {
+        let _ = work();
+    });
+}
+
 /// Libellé d'un type d'élément de liste (`"t"` → « morceau », sinon « album »).
 pub(crate) fn kind_label(k: &str) -> &'static str {
     match k {
@@ -126,4 +163,22 @@ pub(crate) fn load_css() {
 /// contenant `&` ou `<` (une adresse avec `?a=1&b=2`, une erreur réseau…) s'afficherait alors vide.
 pub(crate) fn toast(msg: &str) -> adw::Toast {
     adw::Toast::builder().title(msg).use_markup(false).build()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sizes_are_readable_with_a_decimal_comma() {
+        assert_eq!(fmt_size(0), "0 o");
+        assert_eq!(fmt_size(999), "999 o");
+        assert_eq!(fmt_size(1_000), "1,0 ko");
+        assert_eq!(fmt_size(812_345), "812 ko");
+        assert_eq!(fmt_size(54_300_000), "54,3 Mo");
+        assert_eq!(fmt_size(412_000_000), "412 Mo");
+        assert_eq!(fmt_size(3_200_000_000), "3,2 Go");
+        assert_eq!(fmt_size(999_990), "1,0 Mo"); // arrondi : pas de « 1000 ko »
+        assert_eq!(fmt_size(u64::MAX), "18446744 To");
+    }
 }

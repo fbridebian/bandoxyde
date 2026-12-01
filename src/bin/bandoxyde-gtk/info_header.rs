@@ -86,10 +86,11 @@ pub(crate) fn set_download_state(btn: &gtk::Button, downloaded_in: Option<&std::
     }
 }
 
-/// Remet le bouton de téléchargement de l'en-tête en phase avec le disque (album affiché, dossier de téléchargement actuel).
-fn refresh_download_btn(h: &AlbumHeader, current_page_url: &str) {
-    let dir =
-        if current_page_url.is_empty() { None } else { offline::downloaded_dir(current_page_url, &bandoxyde::config::download_dir()) };
+/// Remet le bouton de téléchargement de l'en-tête en phase avec les albums téléchargés (album affiché, dossier de téléchargement
+/// actuel). Lit la copie en mémoire de l'onglet Téléchargés (`LocalView::downloaded_dir`), pas le disque : cette fonction tourne sur
+/// le fil GTK, à chaque `sync_header_buttons` (donc à chaque message de synchro).
+fn refresh_download_btn(h: &AlbumHeader, current_page_url: &str, local: &LocalView) {
+    let dir = if current_page_url.is_empty() { None } else { local.downloaded_dir(current_page_url) };
     set_download_state(&h.dl_btn, dir.as_deref());
 }
 
@@ -108,7 +109,7 @@ fn refresh_wish_btn(h: &AlbumHeader, current_page_url: &str, wish: &ListView, co
 
 /// **Point unique** pour l'état des boutons de l'en-tête (♥ / « possédé », « + », téléchargement) : sensibilité selon que
 /// l'album affiché a une page Bandcamp (`Ui::current_page_url`), ♥ selon les souhaits et la collection, bouton de
-/// téléchargement selon le disque. À rappeler après tout changement d'album affiché, de liste (souhaits, collection) ou de
+/// téléchargement selon les albums téléchargés (copie en mémoire, voir `Event::LocalAlbums`). À rappeler après tout changement d'album affiché, de liste (souhaits, collection) ou de
 /// dossier de téléchargement ; ne règle jamais ces boutons à la main ailleurs.
 pub(crate) fn sync_header_buttons(ui: &Ui) {
     let h = &ui.album_header;
@@ -118,7 +119,7 @@ pub(crate) fn sync_header_buttons(ui: &Ui) {
     h.dl_btn.set_sensitive(has_page);
     h.wish_btn.set_sensitive(has_page);
     refresh_wish_btn(h, &url, &ui.wish_view, &ui.col_view);
-    refresh_download_btn(h, &url);
+    refresh_download_btn(h, &url, &ui.local_view);
 }
 
 /// Étiquette de texte d'info (alignée à gauche, retour à la ligne) avec les classes CSS `classes`.

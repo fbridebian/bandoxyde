@@ -16,7 +16,12 @@ pub struct IndexEntry {
     pub title: String,
     pub artist: String,
     pub at: u64,
+    /// Pistes obtenues et écrites sur le disque.
     pub tracks: usize,
+    /// Pistes que la page annonçait au téléchargement. 0 : inconnu (album téléchargé avant l'ajout de ce champ), donc jamais
+    /// signalé comme incomplet. Supérieur à `tracks` : téléchargé en partie (voir `LocalAlbum::is_partial`).
+    #[serde(default)]
+    pub expected: usize,
 }
 
 /// Index des téléchargements : URL de page (album ou morceau) -> dossier.
@@ -37,7 +42,7 @@ pub fn load_index(root: &Path) -> Index {
 }
 
 /// Lit `<root>/index.json` pour le modifier (cycle lire → modifier → réécrire, sous `store_lock`). Absent : index vide. Illisible :
-/// mis de côté sous `index.json.corrupt-<date>` puis index vide (les albums restent sur le disque ; la liste « Albums locaux » les
+/// mis de côté sous `index.json.corrupt-<date>` puis index vide (les albums restent sur le disque ; la liste de l'onglet Téléchargés les
 /// relit). Voir `fsutil::load_json_for_update`.
 pub(super) fn load_index_for_update(root: &Path) -> Result<Index> {
     crate::fsutil::load_json_for_update(&index_path(root))
@@ -93,4 +98,25 @@ pub fn is_downloaded(page_url: &str, root: &Path) -> bool {
 /// Dossier dans lequel cette URL de page a été téléchargée dans `root` (d'après l'index), s'il y en a un.
 pub fn downloaded_dir(page_url: &str, root: &Path) -> Option<PathBuf> {
     shared_index(root).albums.get(page_url).map(|e| e.dir.clone())
+}
+
+/// Une page téléchargée : la racine (dossier de téléchargement) dont l'index la liste, et le dossier de l'album.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DownloadedPage {
+    pub root: PathBuf,
+    pub dir: PathBuf,
+}
+
+/// Toutes les pages téléchargées dans l'une des `roots` (en général `offline_roots()` : dossier configuré, puis dossier par défaut) :
+/// URL de page → racine et dossier de l'album (d'après les index). Une page présente dans plusieurs racines garde la première
+/// de la liste. Pour un appelant qui doit tester « déjà téléchargé ? » à répétition sans toucher au disque (l'interface en garde une
+/// copie, voir `Event::LocalAlbums`) : à lire dans un thread de fond, puis à consulter en mémoire.
+pub fn downloaded_pages(roots: &[PathBuf]) -> HashMap<String, DownloadedPage> {
+    let mut pages = HashMap::new();
+    for root in roots {
+        for (url, e) in &shared_index(root).albums {
+            pages.entry(url.clone()).or_insert_with(|| DownloadedPage { root: root.clone(), dir: e.dir.clone() });
+        }
+    }
+    pages
 }

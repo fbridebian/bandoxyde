@@ -1,11 +1,49 @@
 //! Configuration persistante de l'appli : `~/.config/bandoxyde/config.json` (droits 0600,
 //! écriture atomique tmp + renommage). Le répertoire de téléchargement mp3, surchargeable — par défaut
-//! `offline::data_root()` (`~/.local/share/bandoxyde/music`) —, l'ordre des artistes de Collection / Souhaits et les sources affichées par
+//! `offline::data_root()` (`~/.local/share/bandoxyde/music`) —, l'ordre des artistes de Collection / Souhaits / Téléchargés et les sources affichées par
 //! l'onglet Playlists (locales, en ligne).
 
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
+
+/// Sources affichées par l'onglet Playlists : un seul état à la fois (« tout masqué » n'existe pas).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PlaylistSources {
+    /// Playlists locales et du compte.
+    #[default]
+    All,
+    /// Playlists locales seulement.
+    Local,
+    /// Playlists du compte (en ligne) seulement.
+    Online,
+}
+
+impl PlaylistSources {
+    /// Les deux cases (locales, en ligne) → source ; aucune ou les deux cochées : tout est affiché.
+    pub fn from_shown(local: bool, online: bool) -> Self {
+        match (local, online) {
+            (true, false) => Self::Local,
+            (false, true) => Self::Online,
+            _ => Self::All,
+        }
+    }
+
+    /// Les playlists locales sont-elles affichées ?
+    pub fn shows_local(self) -> bool {
+        self != Self::Online
+    }
+
+    /// Les playlists du compte sont-elles affichées ?
+    pub fn shows_online(self) -> bool {
+        self != Self::Local
+    }
+
+    fn is_all(&self) -> bool {
+        *self == Self::All
+    }
+}
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Config {
@@ -18,12 +56,12 @@ pub struct Config {
     /// Souhaits : artistes classés de A à Z (sinon par dernier ajout).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub wishlist_sort_az: bool,
-    /// Onglet Playlists : playlists locales masquées (sinon affichées).
+    /// Onglet Playlists : sources affichées (toutes par défaut).
+    #[serde(default, skip_serializing_if = "PlaylistSources::is_all")]
+    pub playlists_sources: PlaylistSources,
+    /// Onglet Téléchargés : artistes classés par dernier téléchargement (sinon de A à Z).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub playlists_hide_local: bool,
-    /// Onglet Playlists : playlists du compte (en ligne) masquées (sinon affichées).
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub playlists_hide_online: bool,
+    pub local_sort_recent: bool,
 }
 
 fn base_dir() -> Option<PathBuf> {
@@ -48,16 +86,25 @@ pub(crate) fn load_in(base: &Path) -> Config {
     crate::fsutil::load_json(&path_in(base)).unwrap_or_default()
 }
 
-/// Lit la configuration pour la MODIFIER puis la réécrire (`set_download_dir`, `set_sort_az`) : un réglage ne doit pas détruire les
-/// autres. Absente : valeurs par défaut. Illisible : mise de côté sous `config.json.corrupt-<date>` avant de repartir des valeurs par
+/// Lit la configuration dans `base` pour la MODIFIER puis la réécrire (`update_in`) : un réglage ne doit pas détruire les autres.
+/// Absente : valeurs par défaut. Illisible : mise de côté sous `config.json.corrupt-<date>` avant de repartir des valeurs par
 /// défaut (voir `fsutil::load_json_for_update`).
-fn load_for_update() -> Result<Config> {
-    load_for_update_in(&base_dir().context("HOME non défini")?)
-}
-
-/// Comme `load_for_update`, dans le dossier `base` indiqué.
 fn load_for_update_in(base: &Path) -> Result<Config> {
     crate::fsutil::load_json_for_update(&path_in(base))
+}
+
+/// Cycle « lire → modifier → réécrire » de la configuration, sous `store_lock` : deux réglages changés en même temps (threads de
+/// l'interface, ou client terminal et interface) ne s'écrasent pas. Tous les `set_*` passent par ici.
+fn update(change: impl FnOnce(&mut Config)) -> Result<()> {
+    update_in(&base_dir().context("HOME non défini")?, change)
+}
+
+/// Comme `update`, dans le dossier `base` indiqué.
+fn update_in(base: &Path, change: impl FnOnce(&mut Config)) -> Result<()> {
+    let _guard = crate::fsutil::store_lock();
+    let mut c = load_for_update_in(base)?;
+    change(&mut c);
+    save_in(base, &c)
 }
 
 /// Enregistre la configuration dans le dossier de configuration de l'utilisateur.
@@ -79,28 +126,28 @@ pub fn download_dir() -> PathBuf {
 
 /// Enregistre le répertoire de téléchargement par défaut (utilisé par CLI et GTK).
 pub fn set_download_dir(dir: &Path) -> Result<()> {
-    let mut c = load_for_update()?;
-    c.download_dir = Some(dir.to_path_buf());
-    save(&c)
+    update(|c| c.download_dir = Some(dir.to_path_buf()))
 }
 
 /// Enregistre l'ordre des artistes de Collection (`wishlist` = faux) ou de Souhaits (`wishlist` = vrai).
 pub fn set_sort_az(wishlist: bool, az: bool) -> Result<()> {
-    let mut c = load_for_update()?;
-    if wishlist {
-        c.wishlist_sort_az = az;
-    } else {
-        c.collection_sort_az = az;
-    }
-    save(&c)
+    update(|c| {
+        if wishlist {
+            c.wishlist_sort_az = az;
+        } else {
+            c.collection_sort_az = az;
+        }
+    })
 }
 
-/// Enregistre les sources affichées par l'onglet Playlists : les playlists locales (`local`) et celles du compte (`online`).
-pub fn set_playlist_sources(local: bool, online: bool) -> Result<()> {
-    let mut c = load_for_update()?;
-    c.playlists_hide_local = !local;
-    c.playlists_hide_online = !online;
-    save(&c)
+/// Enregistre l'ordre des artistes de l'onglet Téléchargés : par dernier téléchargement (`recent`) ou de A à Z.
+pub fn set_local_sort_recent(recent: bool) -> Result<()> {
+    update(|c| c.local_sort_recent = recent)
+}
+
+/// Enregistre les sources affichées par l'onglet Playlists.
+pub fn set_playlist_sources(sources: PlaylistSources) -> Result<()> {
+    update(|c| c.playlists_sources = sources)
 }
 
 #[cfg(test)]
@@ -137,13 +184,57 @@ mod tests {
         let _ = fs::remove_dir_all(&base);
         // Absent : tout est affiché.
         let c = load_in(&base);
-        assert!(!c.playlists_hide_local && !c.playlists_hide_online);
+        assert_eq!(c.playlists_sources, PlaylistSources::All);
         // Un réglage se relit sans détruire les autres.
-        let c = Config { download_dir: Some(PathBuf::from("/tmp/ma-musique")), playlists_hide_local: true, ..Config::default() };
+        let c =
+            Config { download_dir: Some(PathBuf::from("/tmp/ma-musique")), playlists_sources: PlaylistSources::Local, ..Config::default() };
         save_in(&base, &c).unwrap();
         let back = load_in(&base);
-        assert!(back.playlists_hide_local && !back.playlists_hide_online);
+        assert_eq!(back.playlists_sources, PlaylistSources::Local);
+        assert!(back.playlists_sources.shows_local() && !back.playlists_sources.shows_online());
         assert_eq!(back.download_dir, Some(PathBuf::from("/tmp/ma-musique")));
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn ordre_des_telecharges_a_z_par_defaut_et_sans_effet_sur_le_reste() {
+        let base = std::env::temp_dir().join(format!("bandoxyde-test-config-local-sort-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        assert!(!load_in(&base).local_sort_recent);
+        let c = Config { download_dir: Some(PathBuf::from("/tmp/ma-musique")), local_sort_recent: true, ..Config::default() };
+        save_in(&base, &c).unwrap();
+        let back = load_in(&base);
+        assert!(back.local_sort_recent);
+        assert_eq!(back.download_dir, Some(PathBuf::from("/tmp/ma-musique")));
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn reglages_modifies_en_meme_temps_ne_se_perdent_pas() {
+        let base = std::env::temp_dir().join(format!("bandoxyde-test-config-concurrent-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        // Chaque thread change un réglage différent, plusieurs fois : sans verrou, une lecture périmée en efface d'autres.
+        let changes: [fn(&mut Config); 5] = [
+            |c| c.collection_sort_az = true,
+            |c| c.wishlist_sort_az = true,
+            |c| c.local_sort_recent = true,
+            |c| c.playlists_sources = PlaylistSources::Online,
+            |c| c.download_dir = Some(PathBuf::from("/tmp/ma-musique")),
+        ];
+        std::thread::scope(|s| {
+            for change in changes {
+                let base = &base;
+                s.spawn(move || {
+                    for _ in 0..20 {
+                        update_in(base, change).unwrap();
+                    }
+                });
+            }
+        });
+        let c = load_in(&base);
+        assert!(c.collection_sort_az && c.wishlist_sort_az && c.local_sort_recent);
+        assert_eq!(c.playlists_sources, PlaylistSources::Online);
+        assert_eq!(c.download_dir, Some(PathBuf::from("/tmp/ma-musique")));
         let _ = fs::remove_dir_all(&base);
     }
 
