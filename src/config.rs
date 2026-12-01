@@ -1,6 +1,7 @@
 //! Configuration persistante de l'appli : `~/.config/bandoxyde/config.json` (droits 0600,
-//! écriture atomique tmp + renommage). Pour l'instant : le répertoire de téléchargement mp3,
-//! surchargeable — par défaut `offline::data_root()` (`~/.local/share/bandoxyde/music`).
+//! écriture atomique tmp + renommage). Le répertoire de téléchargement mp3, surchargeable — par défaut
+//! `offline::data_root()` (`~/.local/share/bandoxyde/music`) —, l'ordre des artistes de Collection / Souhaits et les sources affichées par
+//! l'onglet Playlists (locales, en ligne).
 
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
@@ -17,6 +18,12 @@ pub struct Config {
     /// Souhaits : artistes classés de A à Z (sinon par dernier ajout).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub wishlist_sort_az: bool,
+    /// Onglet Playlists : playlists locales masquées (sinon affichées).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub playlists_hide_local: bool,
+    /// Onglet Playlists : playlists du compte (en ligne) masquées (sinon affichées).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub playlists_hide_online: bool,
 }
 
 fn base_dir() -> Option<PathBuf> {
@@ -88,6 +95,14 @@ pub fn set_sort_az(wishlist: bool, az: bool) -> Result<()> {
     save(&c)
 }
 
+/// Enregistre les sources affichées par l'onglet Playlists : les playlists locales (`local`) et celles du compte (`online`).
+pub fn set_playlist_sources(local: bool, online: bool) -> Result<()> {
+    let mut c = load_for_update()?;
+    c.playlists_hide_local = !local;
+    c.playlists_hide_online = !online;
+    save(&c)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -113,6 +128,22 @@ mod tests {
             let md = fs::metadata(path_in(&base)).unwrap();
             assert_eq!(md.permissions().mode() & 0o777, 0o600);
         }
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn sources_des_playlists_toutes_affichees_par_defaut() {
+        let base = std::env::temp_dir().join(format!("bandoxyde-test-config-sources-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        // Absent : tout est affiché.
+        let c = load_in(&base);
+        assert!(!c.playlists_hide_local && !c.playlists_hide_online);
+        // Un réglage se relit sans détruire les autres.
+        let c = Config { download_dir: Some(PathBuf::from("/tmp/ma-musique")), playlists_hide_local: true, ..Config::default() };
+        save_in(&base, &c).unwrap();
+        let back = load_in(&base);
+        assert!(back.playlists_hide_local && !back.playlists_hide_online);
+        assert_eq!(back.download_dir, Some(PathBuf::from("/tmp/ma-musique")));
         let _ = fs::remove_dir_all(&base);
     }
 

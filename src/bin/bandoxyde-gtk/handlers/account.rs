@@ -35,13 +35,11 @@ pub(super) fn on_account(ui: &Ui, act: &Actions, ev: Event) {
                 lv.root.set_visible_child_name("login");
                 update_status(lv);
             }
-            pl_view.store.remove_all();
-            pl_view.forget_tracks();
+            pl_view.clear_online(); // les playlists locales restent affichées
             pl_view.syncing.set(false);
             *pl_view.next_cursor.borrow_mut() = None;
             pl_view.more_btn.set_visible(false);
-            pl_view.root.set_visible_child_name("login");
-            update_playlist_status(pl_view);
+            pl_view.set_session(false);
             account_btn.set_tooltip_text(Some("Menu"));
             account_item_label.set_label("Se connecter");
             account_status.set_visible(false);
@@ -61,9 +59,8 @@ pub(super) fn on_account(ui: &Ui, act: &Actions, ev: Event) {
                 lv.root.set_visible_child_name("content");
                 request(lv.kind, false);
             }
-            pl_view.store.remove_all();
-            pl_view.forget_tracks();
-            pl_view.root.set_visible_child_name("content");
+            pl_view.clear_online();
+            pl_view.set_session(true);
             request_playlists(false);
         }
         Event::Account(Err(msg)) => {

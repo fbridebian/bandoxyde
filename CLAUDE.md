@@ -54,12 +54,13 @@ mets-la à jour si tu ajoutes, renommes ou supprimes un module.
 | Besoin | Où |
 |---|---|
 | Boutons de l'en-tête du lecteur (♥, +, téléchargement) | `info_header.rs` : `sync_header_buttons` |
-| Widgets d'une page ou de la fenêtre | `ui.rs` (`Ui::build`, `build_*`), un module par page (`collection/`, `explorer.rs`, `local_page.rs`, `playlists_page.rs`) |
+| Widgets d'une page ou de la fenêtre | `ui.rs` (`Ui::build`, `build_*`), un module par page (`collection/`, `explorer.rs`, `local_page.rs`, `playlists_page.rs`, `local_playlists.rs`) |
 | Câblage des signaux, raccourcis clavier, onglets Ctrl+1…6 | `wiring.rs` (`wire_*`, `TABS`, `tab_fields`) ; appels dans `main.rs` |
 | Chargement en arrière-plan déclenché par l'interface | `actions.rs` (`make_*`, `Actions::new`) |
 | Messages du thread audio ou des tâches de fond | `events.rs` (`Cmd` / `Event`) ; `handlers/` (`handle_event` aiguille) |
 | Téléchargements mp3 (album, lot, liste de la Collection ou de l'Explorer, playlist, dossier) | `downloads.rs` ; liste d'albums d'une playlist : `local::album_urls`, `Playlist::album_urls` |
 | Menu contextuel des lignes (clic droit, ⋮), ♥ | `list_menu.rs` |
+| Onglet Playlists (playlists locales + du compte, sélecteur de sources) ; actions des playlists locales (renommer, supprimer, déplacer, retirer) | `playlists_page.rs` (lignes, filtre, `PlaylistView::replace_local` / `replace_online`) ; `local_playlists.rs` (`handle_local_action`) ; lecture du fichier : `actions.rs` (`make_rebuild_playlists`) |
 | Filtres texte / lieu / tag ; lecture des lieux et tags en fond | `collection/filters.rs` ; `collection/workers.rs` |
 | Regroupement par artiste | `collection/tree.rs` |
 | Pochettes (textures, échecs, cache disque) | `cover_cache.rs` ; noyau : `covers.rs` |

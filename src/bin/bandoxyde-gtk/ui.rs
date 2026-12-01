@@ -187,7 +187,8 @@ fn build_queue_page() -> QueuePage {
     QueuePage { page, list, album_header, queue_search, save_btn, clear_btn }
 }
 
-/// Fonction « Se connecter » passée aux pages qui exigent un compte (Collection, Souhaits, Playlists).
+/// Fonction « Se connecter » passée aux pages qui exigent un compte (Collection, Souhaits) ou le proposent (Playlists : bouton visible
+/// tant qu'aucun compte n'est connecté, les playlists locales restant affichées).
 fn login_requester(ev_tx: &async_channel::Sender<Event>) -> impl Fn() + 'static {
     let ev_tx = ev_tx.clone();
     move || {

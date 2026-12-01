@@ -1,23 +1,18 @@
-//! Onglet Local : playlists locales (fichier JSON), création, renommage, réorganisation,
-//! et albums téléchargés par l'appli (navigation, lecture hors ligne, ouverture du dossier, suppression d'un album ou d'un artiste).
+//! Onglet Local : albums téléchargés par l'appli (navigation, lecture hors ligne, ouverture du dossier, suppression d'un album ou d'un
+//! artiste). Contient aussi `run_local` et le popover « ajouter à une playlist locale » ; les playlists locales elles-mêmes s'affichent
+//! dans l'onglet Playlists (`playlists_page.rs`, `local_playlists.rs`).
 
 use crate::prelude::*;
 
-/// Onglet « Local » : playlists locales (disponibles sans connexion Bandcamp).
+/// Onglet « Local » : albums téléchargés par l'appli (disponibles sans connexion Bandcamp).
 pub(crate) struct LocalView {
     pub(crate) page: gtk::ScrolledWindow,
-    pub(crate) list_box: gtk::ListBox,
-    pub(crate) status: gtk::Label,
-    pub(crate) new_entry: gtk::Entry,
-    pub(crate) create_btn: gtk::Button,
     /// Section « Albums locaux » : albums téléchargés (le champ de filtre est câblé dans `build_local_page`).
     pub(crate) albums_box: gtk::ListBox,
     pub(crate) albums_status: gtk::Label,
     pub(crate) albums_search: gtk::SearchEntry,
     /// Lignes d'artistes et d'albums construites, pour le filtre.
     groups: Rc<RefCell<Vec<AlbumGroup>>>,
-    /// Lignes de playlists construites (nom, ligne) : sert à retrouver celles que l'utilisateur a dépliées.
-    pl_rows: Rc<RefCell<Vec<(String, adw::ExpanderRow)>>>,
 }
 
 /// Un artiste de « Albums locaux » : ligne dépliable + ses albums (texte de filtre déjà passé par `fold`).
@@ -27,26 +22,8 @@ struct AlbumGroup {
     albums: Vec<(adw::ActionRow, String, usize)>,
 }
 
-/// Construit l'onglet Local : création de playlist, albums téléchargés et playlists locales.
+/// Construit l'onglet Local : les albums téléchargés.
 pub(crate) fn build_local_page() -> LocalView {
-    let new_entry = gtk::Entry::builder().placeholder_text("Nom de la nouvelle playlist…").hexpand(true).build();
-    let create_btn = gtk::Button::with_label("Créer");
-    create_btn.add_css_class("suggested-action");
-    let top = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-    top.append(&new_entry);
-    top.append(&create_btn);
-    let status = gtk::Label::builder().xalign(0.0).build();
-    status.add_css_class("dim-label");
-    status.add_css_class("caption");
-    let list_box = gtk::ListBox::new();
-    list_box.add_css_class("boxed-list");
-    list_box.set_selection_mode(gtk::SelectionMode::None);
-    let placeholder = gtk::Label::new(Some("Aucune playlist locale.\nCharge un album ou un morceau, puis « + » pour l\'ajouter ici."));
-    placeholder.add_css_class("dim-label");
-    placeholder.set_wrap(true);
-    placeholder.set_margin_top(48);
-    placeholder.set_margin_bottom(48);
-    list_box.set_placeholder(Some(&placeholder));
     let heading = |text: &str| {
         let l = gtk::Label::builder().label(text).xalign(0.0).build();
         l.add_css_class("title-4");
@@ -79,31 +56,14 @@ pub(crate) fn build_local_page() -> LocalView {
     ));
 
     let col = gtk::Box::new(gtk::Orientation::Vertical, 8);
-    col.append(&heading("Playlists locales"));
-    col.append(&top);
-    col.append(&status);
-    col.append(&list_box);
-    let albums_heading = heading("Albums locaux");
-    albums_heading.set_margin_top(18);
-    col.append(&albums_heading);
+    col.append(&heading("Albums locaux"));
     col.append(&albums_search);
     col.append(&albums_status);
     col.append(&albums_box);
     let clamp =
         adw::Clamp::builder().maximum_size(720).margin_top(12).margin_bottom(12).margin_start(12).margin_end(12).child(&col).build();
     let page = gtk::ScrolledWindow::builder().vexpand(true).child(&clamp).build();
-    LocalView {
-        page,
-        list_box,
-        status,
-        new_entry,
-        create_btn,
-        albums_box,
-        albums_status,
-        albums_search,
-        groups,
-        pl_rows: Rc::new(RefCell::new(vec![])),
-    }
+    LocalView { page, albums_box, albums_status, albums_search, groups }
 }
 
 /// Filtre « Albums locaux » : un artiste reste affiché si son nom ou l'un de ses albums contient tous les mots
@@ -423,16 +383,6 @@ fn build_album_row(
     arow
 }
 
-/// Bouton plat à icône, avec info-bulle et action au clic (les lignes de playlists en comptent cinq).
-fn flat_button(icon: &str, tooltip: &str, on_click: impl Fn() + 'static) -> gtk::Button {
-    let b = gtk::Button::from_icon_name(icon);
-    b.add_css_class("flat");
-    b.set_valign(gtk::Align::Center);
-    b.set_tooltip_text(Some(tooltip));
-    b.connect_clicked(move |_| on_click());
-    b
-}
-
 /// Exécute une opération sur les fichiers de playlists locales (`op` : lecture, verrou, écriture) dans un thread, pour
 /// ne jamais bloquer la fenêtre sur un disque lent, puis envoie le résultat à l'interface. `done` fabrique le message
 /// de succès à partir de ce que renvoie `op` (par ex. « introuvable » quand rien n'a été trouvé à modifier).
@@ -443,297 +393,6 @@ pub(crate) fn run_local<T: Send + 'static>(
     done: impl FnOnce(T) -> String + Send + 'static,
 ) {
     spawn_event(ev_tx, move || Event::Local(op().map(done).map_err(err_text)));
-}
-
-/// Ligne d'une entrée (album ou morceau) d'une playlist : pochette, monter, descendre, retirer.
-fn playlist_entry_row(
-    playlist: &str,
-    e: &local::LocalEntry,
-    ev_tx: &async_channel::Sender<Event>,
-    covers: &Rc<CoverCache>,
-) -> adw::ActionRow {
-    // Titre et sous-titre d'une ligne libadwaita sont lus comme du balisage Pango : « & » et « < » doivent être échappés.
-    let erow = adw::ActionRow::builder()
-        .title(glib::markup_escape_text(&e.title))
-        .subtitle(glib::markup_escape_text(&format!("{} · {}", e.artist, e.kind.label())))
-        .build();
-    erow.set_tooltip_text(Some(&e.url));
-    let img = gtk::Image::from_icon_name(PLACEHOLDER_ICON);
-    img.set_pixel_size(32);
-    covers.show(&img, e.art_url.as_deref());
-    erow.add_prefix(&img);
-    let (name, url) = (playlist.to_string(), e.url.clone());
-    erow.add_suffix(&move_entry_button(ev_tx, playlist, &e.url, local::MoveDir::Up));
-    erow.add_suffix(&move_entry_button(ev_tx, playlist, &e.url, local::MoveDir::Down));
-    erow.add_suffix(&flat_button(
-        "user-trash-symbolic",
-        "Retirer de la playlist",
-        glib::clone!(
-            #[strong]
-            ev_tx,
-            #[strong]
-            name,
-            #[strong]
-            url,
-            move || {
-                run_local(
-                    &ev_tx,
-                    glib::clone!(
-                        #[strong]
-                        name,
-                        #[strong]
-                        url,
-                        move || local::remove_entry(&name, &url)
-                    ),
-                    glib::clone!(
-                        #[strong]
-                        name,
-                        move |removed| {
-                            if removed {
-                                format!("Retiré de « {name} »")
-                            } else {
-                                "Entrée introuvable : liste actualisée".to_string()
-                            }
-                        }
-                    ),
-                );
-            }
-        ),
-    ));
-    erow
-}
-
-/// Bouton monter / descendre d'une entrée de playlist (identifiée par son adresse). Entrée introuvable : la liste est réaffichée.
-fn move_entry_button(ev_tx: &async_channel::Sender<Event>, playlist: &str, url: &str, dir: local::MoveDir) -> gtk::Button {
-    let (icon, tooltip, moved) = match dir {
-        local::MoveDir::Up => ("go-up-symbolic", "Monter cette entrée", "Entrée montée"),
-        local::MoveDir::Down => ("go-down-symbolic", "Descendre cette entrée", "Entrée descendue"),
-    };
-    let (ev_tx, name, url) = (ev_tx.clone(), playlist.to_string(), url.to_string());
-    flat_button(icon, tooltip, move || {
-        let (name, url) = (name.clone(), url.clone());
-        run_local(
-            &ev_tx,
-            move || local::move_entry(&name, &url, dir),
-            move |pos| {
-                if pos.is_some() {
-                    moved.to_string()
-                } else {
-                    "Entrée introuvable : liste actualisée".to_string()
-                }
-            },
-        );
-    })
-}
-
-/// Boîte de dialogue « Renommer » d'une playlist.
-fn rename_playlist_dialog(window: &adw::ApplicationWindow, ev_tx: &async_channel::Sender<Event>, old: &str) {
-    let entry = gtk::Entry::builder().placeholder_text("Nouveau nom").text(old).build();
-    let d = adw::MessageDialog::builder().transient_for(window).heading(format!("Renommer « {old} »")).extra_child(&entry).build();
-    d.add_responses(&[("cancel", "Annuler"), ("ok", "Renommer")]);
-    d.set_response_appearance("ok", adw::ResponseAppearance::Suggested);
-    d.set_default_response(Some("ok"));
-    d.set_close_response("cancel");
-    let old = old.to_string();
-    d.connect_response(
-        None,
-        glib::clone!(
-            #[strong]
-            ev_tx,
-            move |_, r| {
-                if r != "ok" {
-                    return;
-                }
-                let new = entry.text().trim().to_string();
-                if new.is_empty() {
-                    return;
-                }
-                run_local(
-                    &ev_tx,
-                    glib::clone!(
-                        #[strong]
-                        old,
-                        #[strong]
-                        new,
-                        move || local::rename(&old, &new)
-                    ),
-                    move |()| format!("Playlist renommée en « {new} »"),
-                );
-            }
-        ),
-    );
-    d.present();
-}
-
-/// Bouton ↑ / ↓ d'une ligne de playlist ; `moved` (« montée », « descendue ») complète le message de succès.
-fn move_playlist_button(name: &str, ev_tx: &async_channel::Sender<Event>, dir: local::MoveDir, moved: &'static str) -> gtk::Button {
-    let (icon, tooltip) = match dir {
-        local::MoveDir::Up => ("go-up-symbolic", "Monter cette playlist"),
-        local::MoveDir::Down => ("go-down-symbolic", "Descendre cette playlist"),
-    };
-    let name = name.to_string();
-    let ev_tx = ev_tx.clone();
-    flat_button(icon, tooltip, move || {
-        run_local(
-            &ev_tx,
-            glib::clone!(
-                #[strong]
-                name,
-                move || local::move_playlist(&name, dir)
-            ),
-            glib::clone!(
-                #[strong]
-                name,
-                move |pos| {
-                    if pos.is_some() {
-                        format!("« {name} » {moved}")
-                    } else {
-                        format!("Playlist « {name} » introuvable : liste actualisée")
-                    }
-                }
-            ),
-        );
-    })
-}
-
-/// Boutons d'une ligne de playlist : lire, télécharger les albums, supprimer, renommer, monter, descendre.
-fn add_playlist_actions(
-    row: &adw::ExpanderRow,
-    pl: &local::LocalPlaylist,
-    ev_tx: &async_channel::Sender<Event>,
-    play_local: &Rc<dyn Fn(String)>,
-    download_albums: &Rc<dyn Fn(String, Vec<String>)>,
-    window: &adw::ApplicationWindow,
-) {
-    let name = pl.name.clone();
-    let (play_local, download_albums, ev_tx, window) = (play_local.clone(), download_albums.clone(), ev_tx.clone(), window.clone());
-    row.add_suffix(&flat_button(
-        "media-playback-start-symbolic",
-        "Lire cette playlist",
-        glib::clone!(
-            #[strong]
-            play_local,
-            #[strong]
-            name,
-            move || play_local(name.clone())
-        ),
-    ));
-    let albums = local::album_urls(&pl.entries);
-    let download = flat_button(
-        "folder-download-symbolic",
-        "Télécharger les albums de cette playlist (mp3)",
-        glib::clone!(
-            #[strong]
-            download_albums,
-            #[strong]
-            name,
-            #[strong]
-            albums,
-            move || download_albums(name.clone(), albums.clone())
-        ),
-    );
-    download.set_sensitive(!albums.is_empty());
-    row.add_suffix(&download);
-    row.add_suffix(&flat_button(
-        "user-trash-symbolic",
-        "Supprimer cette playlist",
-        glib::clone!(
-            #[strong]
-            ev_tx,
-            #[strong]
-            name,
-            move || {
-                run_local(
-                    &ev_tx,
-                    glib::clone!(
-                        #[strong]
-                        name,
-                        move || local::remove_playlist(&name)
-                    ),
-                    glib::clone!(
-                        #[strong]
-                        name,
-                        move |removed| {
-                            if removed {
-                                format!("Playlist « {name} » supprimée")
-                            } else {
-                                format!("Playlist « {name} » introuvable : liste actualisée")
-                            }
-                        }
-                    ),
-                );
-            }
-        ),
-    ));
-    row.add_suffix(&flat_button(
-        "document-edit-symbolic",
-        "Renommer cette playlist",
-        glib::clone!(
-            #[strong]
-            ev_tx,
-            #[strong]
-            window,
-            #[strong]
-            name,
-            move || rename_playlist_dialog(&window, &ev_tx, &name)
-        ),
-    ));
-    row.add_suffix(&move_playlist_button(&name, &ev_tx, local::MoveDir::Up, "montée"));
-    row.add_suffix(&move_playlist_button(&name, &ev_tx, local::MoveDir::Down, "descendue"));
-}
-
-/// Ligne dépliable d'une playlist : titre, boutons d'action, et entrées construites au premier dépliage seulement.
-fn playlist_row(
-    pl: &local::LocalPlaylist,
-    ev_tx: &async_channel::Sender<Event>,
-    covers: &Rc<CoverCache>,
-    play_local: &Rc<dyn Fn(String)>,
-    download_albums: &Rc<dyn Fn(String, Vec<String>)>,
-    window: &adw::ApplicationWindow,
-) -> adw::ExpanderRow {
-    let row =
-        adw::ExpanderRow::builder().title(glib::markup_escape_text(&pl.name)).subtitle(format!("{} entrée(s)", pl.entries.len())).build();
-    add_playlist_actions(&row, pl, ev_tx, play_local, download_albums, window);
-    let built = Cell::new(false);
-    let entries = pl.entries.clone();
-    let name = pl.name.clone();
-    let (ev_tx, covers) = (ev_tx.clone(), covers.clone());
-    row.connect_expanded_notify(move |r| {
-        if r.is_expanded() && !built.replace(true) {
-            for e in &entries {
-                r.add_row(&playlist_entry_row(&name, e, &ev_tx, &covers));
-            }
-        }
-    });
-    row
-}
-
-/// Remplit « Playlists locales » : une ligne dépliable par playlist (▶ lire, ⤓ télécharger les albums, renommer, monter, descendre, corbeille).
-/// Les entrées d'une playlist ne sont construites (widgets et pochettes) qu'à son premier dépliage, et les playlists
-/// que l'utilisateur avait ouvertes le restent après la reconstruction.
-pub(crate) fn fill_local_playlists(
-    lv: &LocalView,
-    db: &local::LocalDb,
-    ev_tx: &async_channel::Sender<Event>,
-    covers: &Rc<CoverCache>,
-    play_local: &Rc<dyn Fn(String)>,
-    download_albums: &Rc<dyn Fn(String, Vec<String>)>,
-    window: &adw::ApplicationWindow,
-) {
-    let open: HashSet<String> = lv.pl_rows.borrow().iter().filter(|(_, r)| r.is_expanded()).map(|(n, _)| n.clone()).collect();
-    while let Some(child) = lv.list_box.first_child() {
-        lv.list_box.remove(&child);
-    }
-    let total: usize = db.playlists.iter().map(|p| p.entries.len()).sum();
-    lv.status.set_label(&format!("{} playlist(s) · {} entrée(s) — ~/.config/bandoxyde/local_playlists.json", db.playlists.len(), total));
-    let mut built_rows = Vec::with_capacity(db.playlists.len());
-    for pl in &db.playlists {
-        let row = playlist_row(pl, ev_tx, covers, play_local, download_albums, window);
-        lv.list_box.append(&row);
-        row.set_expanded(open.contains(&pl.name)); // déclenche la construction des entrées si elle était ouverte
-        built_rows.push((pl.name.clone(), row));
-    }
-    *lv.pl_rows.borrow_mut() = built_rows;
 }
 
 /// Popover « ajouter à une playlist locale » : choisir une playlist existante ou en

@@ -17,7 +17,11 @@ pub(crate) struct Actions {
     pub(crate) download_playlist: Rc<dyn Fn(String)>,
     /// Relit les albums téléchargés (section « Albums locaux » de l'onglet Local).
     pub(crate) rebuild_albums: Rc<dyn Fn()>,
-    /// Relit les playlists locales (section « Playlists locales » de l'onglet Local).
+    /// Lit une playlist locale (son nom) comme un album.
+    pub(crate) play_local: Rc<dyn Fn(String)>,
+    /// Télécharge, après confirmation, les albums d'une playlist locale (son nom, adresses des pages des albums).
+    pub(crate) download_local: Rc<dyn Fn(String, Vec<String>)>,
+    /// Relit les playlists locales (celles de l'onglet Playlists).
     pub(crate) rebuild_playlists: Rc<dyn Fn()>,
     pub(crate) request: Rc<dyn Fn(ListKind, bool)>,
     pub(crate) request_playlists: Rc<dyn Fn(bool)>,
@@ -29,8 +33,6 @@ pub(crate) struct Actions {
 impl Actions {
     /// Assemble toutes les actions (une fonction `make_*` chacune) à partir des widgets de `ui`.
     pub(crate) fn new(ui: &Ui) -> Actions {
-        let play_local = make_play_local(ui);
-        let download_albums = make_download_albums(ui);
         Actions {
             load_url: make_load_url(ui),
             load_artist: make_load_artist(ui),
@@ -38,8 +40,10 @@ impl Actions {
             load_playlist: make_load_playlist(ui),
             load_playlist_tracks: make_load_playlist_tracks(ui),
             download_playlist: make_download_playlist(ui),
+            play_local: make_play_local(ui),
+            download_local: make_download_local(ui),
             rebuild_albums: make_rebuild_albums(ui),
-            rebuild_playlists: make_rebuild_playlists(ui, &play_local, &download_albums),
+            rebuild_playlists: make_rebuild_playlists(ui),
             request: make_request(ui),
             request_playlists: make_request_playlists(ui),
             request_discover: make_request_discover(ui),
@@ -140,7 +144,7 @@ fn make_download_playlist(ui: &Ui) -> Rc<dyn Fn(String)> {
 }
 
 /// Albums d'une playlist locale à télécharger : les adresses sont déjà connues (`local::album_urls`), seule la confirmation reste.
-fn make_download_albums(ui: &Ui) -> Rc<dyn Fn(String, Vec<String>)> {
+fn make_download_local(ui: &Ui) -> Rc<dyn Fn(String, Vec<String>)> {
     let ui = ui.clone();
     Rc::new(move |name: String, urls: Vec<String>| download_playlist_albums(&ui, &format!("la playlist locale « {name} »"), urls))
 }
@@ -167,13 +171,12 @@ fn make_rebuild_albums(ui: &Ui) -> Rc<dyn Fn()> {
     })
 }
 
-/// Playlists locales : le fichier JSON est lu dans un thread, les lignes sont reconstruites au retour
-/// (voir `fill_local_playlists` : playlists ouvertes mémorisées, entrées construites au dépliage).
-/// Un compteur de génération écarte une lecture périmée si deux demandes se suivent de près.
-fn make_rebuild_playlists(ui: &Ui, play_local: &Rc<dyn Fn(String)>, download_albums: &Rc<dyn Fn(String, Vec<String>)>) -> Rc<dyn Fn()> {
+/// Playlists locales : le fichier JSON est lu dans un thread, les lignes de l'onglet Playlists sont remplacées au retour
+/// (voir `PlaylistView::replace_local` : playlists ouvertes mémorisées). Un compteur de génération écarte une lecture
+/// périmée si deux demandes se suivent de près.
+fn make_rebuild_playlists(ui: &Ui) -> Rc<dyn Fn()> {
     let generation = Rc::new(Cell::new(0_u32));
-    let Ui { local_view, covers, ev_tx, window, .. } = ui.clone();
-    let (play_local, download_albums) = (play_local.clone(), download_albums.clone());
+    let Ui { pl_view, ev_tx, .. } = ui.clone();
     Rc::new(move || {
         let id = generation.get().wrapping_add(1);
         generation.set(id);
@@ -183,17 +186,9 @@ fn make_rebuild_playlists(ui: &Ui, play_local: &Rc<dyn Fn(String)>, download_alb
         });
         glib::spawn_future_local(glib::clone!(
             #[strong]
-            local_view,
-            #[strong]
-            covers,
+            pl_view,
             #[strong]
             ev_tx,
-            #[strong]
-            play_local,
-            #[strong]
-            download_albums,
-            #[strong]
-            window,
             #[strong]
             generation,
             async move {
@@ -202,8 +197,10 @@ fn make_rebuild_playlists(ui: &Ui, play_local: &Rc<dyn Fn(String)>, download_alb
                     return; // une demande plus récente est en route
                 }
                 match result {
-                    Ok(db) => fill_local_playlists(&local_view, &db, &ev_tx, &covers, &play_local, &download_albums, &window),
-                    Err(e) => local_view.status.set_label(&format!("Erreur : {e}")),
+                    Ok(db) => pl_view.replace_local(db.playlists),
+                    Err(e) => {
+                        let _ = ev_tx.try_send(Event::Error(format!("Playlists locales illisibles : {e}")));
+                    }
                 }
             }
         ));

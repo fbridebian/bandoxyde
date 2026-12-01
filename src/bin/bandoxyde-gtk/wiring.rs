@@ -8,33 +8,6 @@ use crate::prelude::*;
 /// Délai de frappe avant de lancer la recherche de l'Explorer.
 const SEARCH_DEBOUNCE: Duration = Duration::from_millis(300);
 
-/// Création d'une playlist locale (onglet Local).
-pub(crate) fn wire_local(ui: &Ui) {
-    let Ui { local_view, ev_tx, .. } = ui.clone();
-    // --- Création d'une playlist locale depuis l'onglet Local
-    let create_local: Rc<dyn Fn()> = Rc::new(glib::clone!(
-        #[strong]
-        local_view,
-        #[strong]
-        ev_tx,
-        move || {
-            let name = local_view.new_entry.text().trim().to_string();
-            if name.is_empty() {
-                return;
-            }
-            local_view.new_entry.set_text("");
-            let n = name.clone();
-            run_local(&ev_tx, move || local::create(&n), move |()| format!("Playlist « {name} » créée"));
-        }
-    ));
-    local_view.create_btn.connect_clicked(glib::clone!(
-        #[strong]
-        create_local,
-        move |_| create_local()
-    ));
-    local_view.new_entry.connect_activate(move |_| create_local());
-}
-
 /// Lit en arrière-plan les lieux ou les tags manquants (`sync` : `sync_locations` ou `sync_tags`) quand `entry` change.
 /// Même anti-rebond que le refiltrage : la lecture ne démarre qu'à la fin de la frappe.
 fn connect_debounced_sync(entry: &gtk::Entry, ui: &Ui, sync: fn(&ListView, &ListView, &async_channel::Sender<Event>)) {
@@ -119,12 +92,19 @@ pub(crate) fn wire_lists(ui: &Ui, act: &Actions) {
     }
 }
 
-/// Playlists du compte : actualisation, pagination, clic sur une ligne.
+/// Onglet Playlists : actualisation et pagination des playlists du compte, clic sur une ligne (playlist locale ou du compte), création
+/// d'une playlist locale et actions de leurs lignes (voir `local_playlists.rs`).
 pub(crate) fn wire_playlists(ui: &Ui, act: &Actions) {
-    let Ui { pl_view, .. } = ui.clone();
-    let Actions { load_playlist, load_playlist_tracks, request_playlists, download_playlist, .. } = act.clone();
+    let ui = ui.clone(); // valeur possédée : `glib::clone!` ne s'applique pas à une référence
+    let Ui { pl_view, ev_tx, .. } = ui.clone();
+    let Actions { load_playlist, load_playlist_tracks, request_playlists, download_playlist, play_local, download_local, .. } = act.clone();
     *pl_view.load_tracks.borrow_mut() = Some(load_playlist_tracks);
     *pl_view.download_playlist.borrow_mut() = Some(download_playlist);
+    *pl_view.local_hook.borrow_mut() = Some(Rc::new(glib::clone!(
+        #[strong]
+        ui,
+        move |action: LocalAction| handle_local_action(&ui, &download_local, action)
+    )));
     pl_view.refresh_btn.connect_clicked(glib::clone!(
         #[strong]
         request_playlists,
@@ -135,12 +115,15 @@ pub(crate) fn wire_playlists(ui: &Ui, act: &Actions) {
         request_playlists,
         move |_| request_playlists(true)
     ));
-    // Clic sur une playlist (ou sur une de ses pistes) : charge la playlist dans le lecteur. Sur une erreur de lecture : réessaie.
+    // Clic sur une playlist (ou sur une de ses pistes ou entrées) : charge la playlist dans le lecteur. Sur une erreur de lecture :
+    // réessaie.
     pl_view.view.connect_activate(glib::clone!(
         #[strong]
         pl_view,
         #[strong]
         load_playlist,
+        #[strong]
+        play_local,
         move |_, pos| {
             let Some(row) = pl_view.tree.item(pos).and_downcast::<gtk::TreeListRow>() else { return };
             let Some(obj) = row.item().and_downcast::<glib::BoxedAnyObject>() else { return };
@@ -148,11 +131,39 @@ pub(crate) fn wire_playlists(ui: &Ui, act: &Actions) {
                 pl_view.show_loading(url);
                 return;
             }
-            if let Some(url) = playlist_url_of(&row).filter(|u| !u.is_empty()) {
-                load_playlist(url);
+            match play_target(&row) {
+                Some(PlayTarget::Online(url)) if !url.is_empty() => load_playlist(url),
+                Some(PlayTarget::Local(name)) => play_local(name),
+                _ => {}
             }
         }
     ));
+    // --- Création d'une playlist locale (bouton « + » de la barre du haut)
+    let create_local: Rc<dyn Fn()> = Rc::new(glib::clone!(
+        #[strong]
+        pl_view,
+        #[strong]
+        ev_tx,
+        move || {
+            let name = pl_view.new_entry.text().trim().to_string();
+            if name.is_empty() {
+                return;
+            }
+            pl_view.new_entry.set_text("");
+            pl_view.create_menu.popdown();
+            if !pl_view.shows_local() {
+                pl_view.all_btn.set_active(true); // la nouvelle playlist doit se voir, même si seules celles du compte étaient affichées
+            }
+            let n = name.clone();
+            run_local(&ev_tx, move || local::create(&n), move |()| format!("Playlist « {name} » créée"));
+        }
+    ));
+    pl_view.create_btn.connect_clicked(glib::clone!(
+        #[strong]
+        create_local,
+        move |_| create_local()
+    ));
+    pl_view.new_entry.connect_activate(move |_| create_local());
 }
 
 /// Entrée de compte du menu (connexion / déconnexion) et vérification de la session au démarrage.

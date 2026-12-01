@@ -33,7 +33,8 @@ pub(crate) use crate::guard::*; // DoneGuard
 pub(crate) use crate::info_header::*; // AlbumHeader, sync_header_buttons, set_album, build_album_header
 pub(crate) use crate::list_menu::*; // RowMenu, make_row_menu, toggle_wishlist
 pub(crate) use crate::local_page::*; // LocalView, build_local_page, run_local, add_local_popover
-pub(crate) use crate::playlists_page::*; // PlaylistView, build_playlist_page
+pub(crate) use crate::local_playlists::*; // LocalAction, LocalActionHook, handle_local_action (actions des playlists locales)
+pub(crate) use crate::playlists_page::*; // PlaylistView, PlNode, PlayTarget, build_playlist_page (playlists locales et du compte)
 pub(crate) use crate::queue::*; // scroll_to_current, sync_queue_buttons (file de lecture)
 pub(crate) use crate::tabs::*; // TabSwitcher, build_tab_switcher (sélecteur d'onglets, libellés masqués si la fenêtre est étroite)
 pub(crate) use crate::ui::*; // Ui

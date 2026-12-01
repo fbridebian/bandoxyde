@@ -138,31 +138,34 @@ Test MPRIS : `playerctl -p io.github.bandoxyde status` · `playerctl -p io.githu
   - **Album déjà possédé** : si l'album affiché est dans ta collection (et pas dans tes souhaits), le ♥ n'apparaît pas (les souhaits
     servent à lister des albums à acheter) ; une icône non cliquable, celle de l'onglet Collection, prend sa place, avec l'info-bulle
     « Déjà dans ta collection ». Elle suit le chargement de la collection (qui peut arriver après l'album).
-- **Playlists** : visibles une fois connecté. Liste les playlists du compte **privées et publiques**
-  (badge « privée »/« publique », recherche, « Charger plus » pour la pagination).
-  Chaque playlist **se déplie** (flèche) pour lister ses pistes (titre, artiste, durée, pochette) : elles sont lues sur la page de la
+- **Playlists** : **toutes** les playlists dans une même liste, **locales** d'abord (sans connexion), puis celles du compte **privées et
+  publiques** (visibles une fois connecté ; badge « privée »/« publique », « Charger plus » pour la pagination). Un **sélecteur « Toutes | Locales | En ligne »** (sous la recherche) choisit les sources affichées ; le choix est
+  mémorisé dans `config.json`. Sans compte connecté, la liste montre les playlists locales et un bouton « Se connecter ».
+  La recherche porte sur le nom des playlists des sources affichées.
+  Chaque playlist **se déplie** (flèche) : une playlist du compte liste ses pistes (titre, artiste, durée, pochette), lues sur la page de la
   playlist au premier dépliage seulement, puis gardées jusqu'au rechargement de la liste ; en cas d'échec, un clic sur la ligne d'erreur réessaie.
-  Le bouton ⤓ d'une playlist **télécharge les albums de ses pistes** (voir « Hors ligne »).
-  Un clic sur une playlist (ou sur l'une de ses pistes) charge la playlist dans le lecteur : l'en-tête affiche d'abord la playlist (pochette,
+  Une playlist locale liste ses entrées avec pochette (celle de sa première entrée pour la playlist) ; les playlists ouvertes le restent
+  après une modification.
+  Le bouton ⤓ d'une playlist (locale ou du compte) **télécharge les albums de ses pistes** (voir « Hors ligne »).
+  Boutons d'une **playlist locale** : ⤓ (télécharger ses albums), 🗑 (la supprimer), ✏ (la renommer), ↑/↓ (la déplacer d'un cran) ; sur une
+  de ses **entrées** : 🗑 (la retirer), ↑/↓ (la déplacer). Le bouton « + » de la barre du haut **crée une playlist locale** (champ dans un
+  popover). En CLI : `local move <nom> <url|n°> <haut|bas>` et `local move-pl <nom> <haut|bas>`. Pour ajouter quelque chose : bouton « + » dans
+  l'en-tête de l'album chargé (ajoute l'**album**) ou « + » dans la barre du bas (ajoute le **morceau** en cours) → popover pour choisir la
+  playlist ou en créer une. Stockage : `~/.config/bandoxyde/local_playlists.json` (droits 0600). Les entrées sont des URL de pages
+  Bandcamp : à la lecture, chaque page est rechargée (les URL de flux signées expirent), la piste garde son album d'origine pour l'en-tête.
+  Un clic sur une playlist (ou sur l'une de ses pistes ou entrées) charge la playlist dans le lecteur : l'en-tête affiche d'abord la playlist (pochette,
   titre, nombre de pistes, durée), puis **dès qu'une piste démarre, il reprend les infos complètes
   de son album** (pochette, date de sortie, tags, « À propos », crédits, lien Bandcamp) — les mêmes
   qu'en lecture d'album direct ; la file d'attente reste celle de la playlist. La barre du bas
   montre la pochette propre à chaque piste et « artiste — album » du morceau en cours, et la
   pochette de la piste est aussi envoyée à MPRIS.
-- **Local** : deux sections, sans connexion. **Albums locaux** : les albums téléchargés par l'appli (dossier configuré et dossier par défaut),
+- **Local** : sans connexion. **Albums locaux** : les albums téléchargés par l'appli (dossier configuré et dossier par défaut),
   rangés **par artiste** : une ligne dépliable par artiste (nombre d'albums et de pistes), ses albums dessous. Un clic sur un album le charge depuis le disque
   et le lit, sans réseau ; le bouton ▶ d'un artiste lit **tous ses albums téléchargés** à la suite. Un champ de filtre cherche dans les artistes et les titres
   (accents/casse ignorés, mots dans n'importe quel ordre) et déplie les artistes trouvés. Chaque artiste affiche la **pochette de son premier album** (`cover.jpg` du dossier), chaque album la sienne (chargée au premier dépliage de l'artiste). Seuls les albums des deux dossiers connus de l'appli sont listés.
   Le bouton 📂 (album ou artiste) **ouvre le dossier dans le gestionnaire de fichiers** (pour un artiste : le dossier qui contient ses albums). Le bouton 🗑 d'un artiste **supprime du disque tous ses albums téléchargés** après confirmation (même garde-fous que ci-dessous ; son dossier est retiré s'il est alors vide ; un album refusé ou en échec n'empêche pas les autres, le bilan l'indique).
   Le bouton 🗑 d'un album le **supprime du disque** (dossier, mp3, pochette et entrées de l'index) après confirmation ; la suppression est refusée si le dossier n'est pas dans un des dossiers de téléchargement connus ou n'a pas d'`album.json`.
-  **Playlists locales** : chaque playlist (ligne dépliable) liste ses
-  entrées avec pochette ; boutons ▶ (lire), ⤓ (télécharger les albums de la playlist, voir « Hors ligne »), ✏ (renommer), 🗑 (supprimer la playlist ou une entrée),
-  ↑/↓ (déplacer la playlist, ou une entrée, d'un cran), et champ
-  en haut pour en créer une. En CLI : `local move <nom> <url|n°> <haut|bas>` et `local move-pl <nom> <haut|bas>`. Pour ajouter quelque chose : bouton « + » dans l'en-tête de l'album
-  chargé (ajoute l'**album**) ou « + » dans la barre du bas (ajoute le **morceau** en cours) →
-  popover pour choisir la playlist ou en créer une. Stockage : `~/.config/bandoxyde/local_playlists.json`
-  (droits 0600). Les entrées sont des URL de pages Bandcamp : à la lecture, chaque page est
-  rechargée (les URL de flux signées expirent), la piste garde son album d'origine pour l'en-tête.
+  Les playlists locales ne sont pas dans cet onglet : elles se trouvent dans l'onglet **Playlists**.
 - **Explorer** (sans connexion) : la **recherche globale Bandcamp** est le champ de la barre d'en-tête, visible depuis tous les onglets (albums, morceaux, artistes ;
   dès qu'on y saisit quelque chose, l'onglet Explorer passe au premier plan ; champ vidé = retour au discover ; la page n'a plus de champ de recherche propre ;
   les résultats (albums, morceaux **et artistes**) ont le même **menu contextuel** que Collection / Souhaits (clic droit ou bouton ⋮ : lire, ajouter à la file, playlist locale, ajouter aux / retirer des souhaits, télécharger, ouvrir sur Bandcamp ; sur un artiste, les actions portent sur tous ses albums, cherchés sur Bandcamp au moment du choix) ;

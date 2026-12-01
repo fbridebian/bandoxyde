@@ -19,6 +19,7 @@ mod handlers;
 mod info_header;
 mod list_menu;
 mod local_page;
+mod local_playlists;
 mod mpris;
 mod playlists_page;
 mod prelude;
@@ -55,9 +56,8 @@ fn build_ui(app: &adw::Application) {
     let act = Actions::new(&ui);
 
     // Câblage : chaque fonction relie un groupe de widgets à ses actions.
-    (act.rebuild_playlists)(); // onglet Local rempli depuis le disque dès le départ
+    (act.rebuild_playlists)(); // playlists locales de l'onglet Playlists lues depuis le disque dès le départ
     (act.rebuild_albums)();
-    wiring::wire_local(&ui);
     wiring::wire_lists(&ui, &act);
     wiring::wire_playlists(&ui, &act);
     wiring::wire_start_tab(&ui);
