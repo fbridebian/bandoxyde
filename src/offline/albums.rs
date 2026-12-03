@@ -56,7 +56,7 @@ pub fn try_load_album(page_url: &str, root: &Path) -> Option<Album> {
 
 /// Un album téléchargé, tel que listé dans l'onglet Téléchargés.
 #[derive(Debug, Clone)]
-pub struct LocalAlbum {
+pub struct OfflineAlbum {
     pub page_url: String,
     pub dir: PathBuf,
     pub title: String,
@@ -73,7 +73,7 @@ pub struct LocalAlbum {
     pub cover_url: Option<String>,
 }
 
-impl LocalAlbum {
+impl OfflineAlbum {
     /// Téléchargé en partie : la page annonçait plus de pistes qu'il n'en a été obtenu. Faux quand on ne sait pas
     /// combien en attendre (album téléchargé avant l'enregistrement de ce nombre).
     pub fn is_partial(&self) -> bool {
@@ -90,7 +90,7 @@ fn dir_bytes(dir: &Path) -> u64 {
 /// Range les albums pour l'affichage, par artiste (nom plié par `library::fold`, comme le regroupement de l'interface : les albums
 /// d'un artiste se suivent). `recent_first` faux : artistes de A à Z, albums par titre. Vrai : l'artiste dont un album a été
 /// téléchargé le plus récemment d'abord, et ses albums du plus récent au plus ancien.
-pub fn sort_albums(albums: &mut [LocalAlbum], recent_first: bool) {
+pub fn sort_albums(albums: &mut [OfflineAlbum], recent_first: bool) {
     if !recent_first {
         albums.sort_by_cached_key(|a| (crate::library::fold(&a.artist), a.title.to_lowercase(), a.dir.clone()));
         return;
@@ -110,14 +110,14 @@ pub fn sort_albums(albums: &mut [LocalAlbum], recent_first: bool) {
 /// Rang d'une page d'index pour choisir celle qui représente un album : la page de l'album d'abord (pas celle d'un
 /// morceau), puis l'ordre alphabétique pour que le choix soit stable d'un appel à l'autre.
 fn page_rank(url: &str) -> (bool, &str) {
-    (crate::local::page_kind(url) != Some(crate::local::EntryKind::Album), url)
+    (crate::bandcamp::page_kind(url) != Some(crate::bandcamp::ItemKind::Album), url)
 }
 
 /// Albums téléchargés dans les `roots` (index de chaque racine), triés par artiste puis par titre (`sort_albums`).
 /// Les entrées dont le dossier a disparu ou n'a plus d'album.json sont ignorées ; un même dossier
 /// n'apparaît qu'une fois (album téléchargé via la page de l'album et via celle d'un morceau), avec pour
 /// `page_url` la page de l'album si l'index la connaît.
-pub fn list_albums(roots: &[PathBuf]) -> Vec<LocalAlbum> {
+pub fn list_albums(roots: &[PathBuf]) -> Vec<OfflineAlbum> {
     let mut seen = HashSet::new();
     let mut out = vec![];
     for root in roots {
@@ -141,7 +141,7 @@ pub fn list_albums(roots: &[PathBuf]) -> Vec<LocalAlbum> {
             }
             let cover = e.dir.join("cover.jpg");
             let cover_url = cover.is_file().then(|| format!("file://{}", cover.display()));
-            out.push(LocalAlbum {
+            out.push(OfflineAlbum {
                 page_url: url.clone(),
                 dir: e.dir.clone(),
                 title: e.title.clone(),

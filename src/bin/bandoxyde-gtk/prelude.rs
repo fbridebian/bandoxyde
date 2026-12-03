@@ -2,11 +2,11 @@
 
 pub(crate) use adw::prelude::*;
 pub(crate) use bandoxyde::account::{Account, Fan, Item, ListKind};
-pub(crate) use bandoxyde::bandcamp::{self, Album, AlbumInfo, Track};
+pub(crate) use bandoxyde::bandcamp::{self, Album, AlbumInfo, ItemKind, Track};
 pub(crate) use bandoxyde::discover::{self, DiscoverParams, SORTS, TIME_WINDOWS};
 pub(crate) use bandoxyde::library::{self, Msg};
-pub(crate) use bandoxyde::local;
 pub(crate) use bandoxyde::offline;
+pub(crate) use bandoxyde::offline_playlists;
 pub(crate) use bandoxyde::player::{Playback, Player, Poll, Progress, RepeatMode};
 pub(crate) use bandoxyde::playlists::{PlaylistPage, PlaylistSummary};
 pub(crate) use bandoxyde::{covers, infocache, locations, now_secs, secrets, tags};
@@ -28,12 +28,12 @@ pub(crate) use crate::cover_cache::*; // CoverCache
 pub(crate) use crate::dialogs::*; // show_login
 pub(crate) use crate::downloads::*; // download_page, confirm_artist_download, download_displayed, download_explorer_results, download_playlist_albums…
 pub(crate) use crate::events::*; // Cmd, Event
-pub(crate) use crate::explorer::*; // ExplorerView, XRow, XKind, XMode, build_explorer_page
+pub(crate) use crate::explorer::*; // ExplorerView, XRow, XMode, build_explorer_page
 pub(crate) use crate::guard::*; // DoneGuard
 pub(crate) use crate::info_header::*; // AlbumHeader, sync_header_buttons, set_album, build_album_header
-pub(crate) use crate::list_menu::*; // RowMenu, make_row_menu, LocalMenu, make_local_menu, toggle_wishlist
-pub(crate) use crate::local_page::*; // LocalView, build_local_page (onglet Téléchargés), play_dirs, enqueue_dirs, open_folder, confirm_delete_*
+pub(crate) use crate::list_menu::*; // RowMenu, make_row_menu, OfflineMenu, make_offline_menu, toggle_wishlist
 pub(crate) use crate::local_playlists::*; // LocalAction, handle_local_action (actions des playlists locales), run_local, add_local_popover(_multi)
+pub(crate) use crate::offline_page::*; // OfflineView, build_offline_page (onglet Téléchargés), play_dirs, enqueue_dirs, open_folder, confirm_delete_*
 pub(crate) use crate::playlists_page::*; // PlaylistView, PlNode, PlayTarget, build_playlist_page (playlists locales et du compte)
 pub(crate) use crate::queue::*; // scroll_to_current, sync_queue_buttons (file de lecture)
 pub(crate) use crate::tabs::*; // TabSwitcher, build_tab_switcher (sélecteur d'onglets, libellés masqués si la fenêtre est étroite)

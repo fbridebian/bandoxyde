@@ -167,7 +167,7 @@ mod tests {
     use super::*;
 
     fn item(title: &str, artist: &str, art: Option<&str>) -> Item {
-        Item { title: title.into(), artist: artist.into(), url: None, kind: "a".into(), art_url: art.map(String::from) }
+        Item { title: title.into(), artist: artist.into(), url: None, kind: ItemKind::Album, art_url: art.map(String::from) }
     }
 
     fn titles(g: &Group) -> Vec<&str> {

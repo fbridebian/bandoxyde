@@ -86,7 +86,7 @@ pub(super) fn on_misc(ui: &Ui, act: &Actions, ev: Event) {
                 Err(e) => toasts.add_toast(toast(&format!("Playlists locales illisibles : {e}"))),
             }
         }
-        Event::LocalAlbumsChanged(result) => {
+        Event::OfflineAlbumsChanged(result) => {
             rebuild_albums(); // même après une erreur : une suppression en lot a pu réussir en partie
             let msg = match result {
                 Ok(m) => m,
@@ -94,8 +94,8 @@ pub(super) fn on_misc(ui: &Ui, act: &Actions, ev: Event) {
             };
             toasts.add_toast(toast(&msg));
         }
-        Event::LocalAlbums { albums, dir, downloaded } => {
-            ui.local_view.show(albums, dir, downloaded);
+        Event::OfflineAlbums { albums, dir, downloaded } => {
+            ui.offline_view.show(albums, dir, downloaded);
             // Chaque changement des albums téléchargés (téléchargement, suppression, autre dossier) passe par ici :
             // le bouton de téléchargement de l'en-tête suit.
             sync_header_buttons(ui);
@@ -119,11 +119,11 @@ fn on_explorer(ui: &Ui, mode: XMode, page: u32, result: Result<(Vec<XRow>, u64),
         xv.kind_bar.set_visible(mode == XMode::Search);
         xv.kind_row.set_visible(mode == XMode::Search);
         for (k, b) in &xv.kind_btns {
-            if *k == Some(XKind::Artist) {
+            if *k == Some(ItemKind::Artist) {
                 b.set_visible(!xv.artist_view.get());
             }
         }
-        if xv.artist_view.get() && xv.kind_mode.get() == Some(XKind::Artist) {
+        if xv.artist_view.get() && xv.kind_mode.get() == Some(ItemKind::Artist) {
             xv.kind_btns[0].1.set_active(true);
         }
         xv.kind_filter.changed(gtk::FilterChange::Different);

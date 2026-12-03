@@ -56,7 +56,7 @@ pub(super) fn on_album(ui: &Ui, ev: Event) {
                 Ok(info) => {
                     set_album(album_header, &info, covers);
                     // Les boutons de l'en-tête (♥, +, téléchargement) doivent viser l'album affiché.
-                    *current_page_url.borrow_mut() = local::page_kind(&url).map(|_| url.clone()).unwrap_or_default();
+                    *current_page_url.borrow_mut() = bandcamp::page_kind(&url).map(|_| url.clone()).unwrap_or_default();
                     sync_header_buttons(ui);
                 }
                 Err(msg) => toasts.add_toast(toast(&msg)),
@@ -124,7 +124,7 @@ fn load_album(ui: &Ui, album: Album) {
     set_album(album_header, &info, covers);
     *header_url.borrow_mut() = info.url.clone();
     // Page album/morceau chargée (vide si playlist) : active le « + » de l'en-tête.
-    *current_page_url.borrow_mut() = local::page_kind(&info.url).map(|_| info.url.clone()).unwrap_or_default();
+    *current_page_url.borrow_mut() = bandcamp::page_kind(&info.url).map(|_| info.url.clone()).unwrap_or_default();
     sync_header_buttons(ui);
     covers.show(now_cover, info.art_url.as_deref());
     *album_art.borrow_mut() = info.art_url.clone();

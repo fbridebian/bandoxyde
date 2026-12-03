@@ -12,7 +12,7 @@ use std::sync::{Mutex, MutexGuard};
 pub(crate) fn lock_or_recover<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     let at = std::panic::Location::caller(); // hors de la fermeture : `track_caller` ne s'y propage pas
     m.lock().unwrap_or_else(|poisoned| {
-        eprintln!("verrou empoisonné ({at}) : un thread a paniqué en le tenant, reprise des données");
+        eprintln!("[verrou] empoisonné ({at}) : un thread a paniqué en le tenant, reprise des données");
         m.clear_poison();
         poisoned.into_inner()
     })

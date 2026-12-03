@@ -505,7 +505,7 @@ fn list_albums_reports_size_and_partial_downloads() {
 
 #[test]
 fn sort_albums_by_name_or_by_most_recent_download() {
-    let mk = |artist: &str, title: &str, at: u64| LocalAlbum {
+    let mk = |artist: &str, title: &str, at: u64| OfflineAlbum {
         page_url: String::new(),
         dir: PathBuf::from(format!("/m/{artist}/{title}")),
         title: title.into(),
@@ -516,7 +516,7 @@ fn sort_albums_by_name_or_by_most_recent_download() {
         at,
         cover_url: None,
     };
-    let names = |v: &[LocalAlbum]| v.iter().map(|a| format!("{} {}", a.artist, a.title)).collect::<Vec<_>>();
+    let names = |v: &[OfflineAlbum]| v.iter().map(|a| format!("{} {}", a.artist, a.title)).collect::<Vec<_>>();
     let mut v = vec![mk("Zed", "B", 5), mk("Émilie", "Z", 9), mk("alpha", "A", 1), mk("Zed", "A", 8), mk("Emilie", "A", 2)];
     // De A à Z : accents et casse ignorés, « Emilie » et « Émilie » ne font qu'un artiste (leurs albums se suivent).
     sort_albums(&mut v, false);

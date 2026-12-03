@@ -5,7 +5,7 @@
 use anyhow::{anyhow, bail, Result};
 use bandoxyde::{
     account::{Account, ListKind},
-    bandcamp, config, discover, infocache, library, local, locations, offline, player, playlists, secrets,
+    bandcamp, config, discover, infocache, library, locations, offline, offline_playlists, player, playlists, secrets,
 };
 use player::{Playback, Player, Poll};
 use std::io::{BufRead, IsTerminal};
@@ -27,10 +27,10 @@ fn require_identity() -> Result<String> {
 }
 
 /// Direction d'un déplacement : `haut` | `up` ou `bas` | `down`.
-fn parse_dir(s: &str) -> Result<local::MoveDir> {
+fn parse_dir(s: &str) -> Result<offline_playlists::MoveDir> {
     match s {
-        "haut" | "up" => Ok(local::MoveDir::Up),
-        "bas" | "down" => Ok(local::MoveDir::Down),
+        "haut" | "up" => Ok(offline_playlists::MoveDir::Up),
+        "bas" | "down" => Ok(offline_playlists::MoveDir::Down),
         _ => bail!("direction attendue : haut|bas"),
     }
 }
@@ -143,7 +143,7 @@ fn local_cmd(args: &[String]) -> Result<()> {
         "list" | "ls" => local_list(),
         "new" => {
             let Some(name) = args.get(1) else { bail!("usage : bandoxyde local new <nom>") };
-            local::create(name)?;
+            offline_playlists::create(name)?;
             println!("Playlist locale « {name} » créée.");
             Ok(())
         }
@@ -152,12 +152,12 @@ fn local_cmd(args: &[String]) -> Result<()> {
                 bail!("usage : bandoxyde local add <nom> <url d'album ou de morceau>")
             };
             println!("Lecture de {url} …");
-            let entry = local::entry_from_url(url, identity.as_deref())?;
+            let entry = offline_playlists::entry_from_url(url, identity.as_deref())?;
             // La playlist est créée si elle n'existe pas encore.
-            let added = local::add_entry(name, entry.clone(), true)?;
+            let added = offline_playlists::add_entry(name, entry.clone(), true)?;
             println!(
                 "{} « {} » — {} ({}) ajouté à « {name} »{}",
-                if entry.kind == local::EntryKind::Track { "Morceau" } else { "Album" },
+                if entry.kind == bandcamp::ItemKind::Track { "Morceau" } else { "Album" },
                 entry.title,
                 entry.artist,
                 entry.url,
@@ -167,13 +167,13 @@ fn local_cmd(args: &[String]) -> Result<()> {
         }
         "rename" | "mv" => {
             let (Some(old), Some(new)) = (args.get(1), args.get(2)) else { bail!("usage : bandoxyde local rename <ancien> <nouveau>") };
-            local::rename(old, new)?;
+            offline_playlists::rename(old, new)?;
             println!("Playlist renommée en « {new} ».");
             Ok(())
         }
         "rm" => {
             let (Some(name), Some(sel)) = (args.get(1), args.get(2)) else { bail!("usage : bandoxyde local rm <nom> <url ou n°>") };
-            if local::remove_entry(name, sel)? {
+            if offline_playlists::remove_entry(name, sel)? {
                 println!("Entrée retirée de « {name} ».");
             } else {
                 println!("Aucune entrée correspondante dans « {name} ».");
@@ -182,7 +182,7 @@ fn local_cmd(args: &[String]) -> Result<()> {
         }
         "del" => {
             let Some(name) = args.get(1) else { bail!("usage : bandoxyde local del <nom>") };
-            if local::remove_playlist(name)? {
+            if offline_playlists::remove_playlist(name)? {
                 println!("Playlist « {name} » supprimée.");
             } else {
                 println!("Playlist « {name} » introuvable.");
@@ -191,7 +191,7 @@ fn local_cmd(args: &[String]) -> Result<()> {
         }
         "play" => {
             let Some(name) = args.get(1) else { bail!("usage : bandoxyde local play <nom>") };
-            let album = local::load_as_album(name, identity.as_deref())?;
+            let album = offline_playlists::load_as_album(name, identity.as_deref())?;
             run_player(album)
         }
         "move" => {
@@ -200,7 +200,7 @@ fn local_cmd(args: &[String]) -> Result<()> {
                 bail!("usage : bandoxyde local move <nom> <url ou n°> <haut|bas>")
             };
             let d = parse_dir(dir)?;
-            match local::move_entry(name, sel, d)? {
+            match offline_playlists::move_entry(name, sel, d)? {
                 Some(i) => println!("Entrée déplacée en position {}.", i + 1),
                 None => println!("Aucune entrée correspondante dans « {name} »."),
             }
@@ -210,7 +210,7 @@ fn local_cmd(args: &[String]) -> Result<()> {
             // Déplace une playlist dans la liste : local move-pl <nom> <haut|bas>
             let (Some(name), Some(dir)) = (args.get(1), args.get(2)) else { bail!("usage : bandoxyde local move-pl <nom> <haut|bas>") };
             let d = parse_dir(dir)?;
-            match local::move_playlist(name, d)? {
+            match offline_playlists::move_playlist(name, d)? {
                 Some(i) => println!("Playlist « {name} » déplacée en position {}.", i + 1),
                 None => println!("Playlist « {name} » introuvable."),
             }
@@ -221,7 +221,7 @@ fn local_cmd(args: &[String]) -> Result<()> {
 }
 
 fn local_list() -> Result<()> {
-    let db = local::load()?;
+    let db = offline_playlists::load()?;
     if db.playlists.is_empty() {
         println!("(aucune playlist locale — `bandoxyde local add <nom> <url>` pour en créer une)");
         return Ok(());
@@ -258,7 +258,7 @@ fn search_cmd(args: &[String]) -> Result<()> {
     println!("{} résultat(s) pour « {query} » :", hits.len());
     for h in &hits {
         let band = if h.band.is_empty() { String::new() } else { format!(" — {}", h.band) };
-        println!("- [{}] {}{}\n    {}", discover::kind_label(h.kind), h.name, band, h.url);
+        println!("- [{}] {}{}\n    {}", h.kind.label(), h.name, band, h.url);
     }
     Ok(())
 }
@@ -270,7 +270,7 @@ fn artist_cmd(args: &[String]) -> Result<()> {
     let hits = discover::artist_albums(url, name)?;
     println!("{} sortie(s) de « {} » :", hits.len(), name);
     for h in &hits {
-        println!("- [{}] {}\n    {}", discover::kind_label(h.kind), h.name, h.url);
+        println!("- [{}] {}\n    {}", h.kind.label(), h.name, h.url);
     }
     Ok(())
 }
@@ -575,7 +575,7 @@ fn account(debug: bool, count: u32) -> Result<()> {
                     println!("[debug] réponse (extrait) : {}", raw.chars().take(900).collect::<String>());
                 }
                 for it in page.items.iter().take(count as usize) {
-                    println!("- {} — {} [{}] {}", it.artist, it.title, it.kind, it.url.as_deref().unwrap_or("(pas de lien)"));
+                    println!("- {} — {} [{}] {}", it.artist, it.title, it.kind.code(), it.url.as_deref().unwrap_or("(pas de lien)"));
                 }
                 println!("({} élément(s) reçus, suite disponible : {})", page.items.len(), page.more_available);
             }

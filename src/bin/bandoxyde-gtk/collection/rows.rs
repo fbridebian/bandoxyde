@@ -140,7 +140,7 @@ fn bind_row(item: &gtk::ListItem, covers: &CoverCache) {
         Node::Item(it) => {
             title.set_label(&it.title);
             title.remove_css_class("heading");
-            sub.set_label(kind_label(&it.kind));
+            sub.set_label(it.kind.label());
             img.set_pixel_size(40);
             play.set_visible(true);
             play_btn.set_visible(false);

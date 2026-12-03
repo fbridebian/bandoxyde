@@ -32,13 +32,13 @@ données protégées sont des caches, des compteurs ou des fichiers écrits de f
 
 | Verrou | Protège | Où |
 |---|---|---|
-| `STORE_LOCK` + verrou de fichier `store.lock` (`store_lock()`) | Les cycles lire → modifier → réécrire de `local.rs` (playlists), de `offline` (`index.json`) et de `config.rs` (`config.json`, via `update`), entre threads **et** entre processus | `fsutil.rs` |
+| `STORE_LOCK` + verrou de fichier `store.lock` (`store_lock()`) | Les cycles lire → modifier → réécrire de `offline_playlists/` (playlists), de `offline` (`index.json`) et de `config.rs` (`config.json`, via `update`), entre threads **et** entre processus | `fsutil.rs` |
 | `INDEX_CACHE` | Copie en mémoire de `index.json` (`shared_index`) | `offline/index.rs` |
 | `PACING` | Cadence minimale des requêtes et pause après un 429 | `bandcamp/http.rs` |
 | `RATE_LIMIT_HOOK` | Rappel « Bandcamp limite les requêtes » (toast) | `bandcamp/http.rs` |
 | `IN_FLIGHT` | Pages en cours de chargement (pas de doublon) | `infocache.rs` |
-| `CURSORS` | Curseurs de pagination de la dernière recherche Explorer | `discover.rs` |
-| `Prefetch.slot`, `.fails`, `.inflight` | Octets pré-téléchargés de la piste suivante, échecs, téléchargements en cours | `player.rs` |
+| `CURSORS` | Curseurs de pagination de la dernière recherche Explorer | `discover/web.rs` |
+| `Prefetch.slot`, `.fails`, `.inflight` | Octets pré-téléchargés de la piste suivante, échecs, téléchargements en cours | `player/prefetch.rs` |
 
 ## Règles
 

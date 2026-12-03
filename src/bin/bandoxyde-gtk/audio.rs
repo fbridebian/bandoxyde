@@ -2,7 +2,7 @@
 //!
 //! La boucle (`audio_thread`) ne fait que recevoir : `handle_cmd` exécute une commande de l'interface, `on_tick` sonde le lecteur
 //! à chaque `TICK`, `on_load_progress` reprend les téléchargements de pistes terminés. Ces trois fonctions ne parlent au lecteur que
-//! par le trait `Playback` (défini dans `player.rs`) : les tests (en bas) y branchent un faux lecteur, sans carte son ni GTK.
+//! par le trait `Playback` (défini dans `player/playback.rs`) : les tests (en bas) y branchent un faux lecteur, sans carte son ni GTK.
 //!
 //! Le thread audio ne fait jamais de réseau : une demande de lecture (`request_*`) dont les octets ne sont pas déjà là lance un
 //! téléchargement dans un fil à part et rend aussitôt la main. Pause, volume, arrêt et déplacement restent donc réactifs pendant

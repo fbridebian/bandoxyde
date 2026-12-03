@@ -34,7 +34,7 @@ pub(crate) struct Ui {
     pub(crate) col_view: Rc<ListView>,
     pub(crate) wish_view: Rc<ListView>,
     pub(crate) pl_view: Rc<PlaylistView>,
-    pub(crate) local_view: Rc<LocalView>,
+    pub(crate) offline_view: Rc<OfflineView>,
     pub(crate) xv: Rc<ExplorerView>,
     pub(crate) view_stack: adw::ViewStack,
     pub(crate) elapsed: gtk::Label,
@@ -345,7 +345,7 @@ struct Pages {
     col_view: Rc<ListView>,
     wish_view: Rc<ListView>,
     pl_view: Rc<PlaylistView>,
-    local_view: Rc<LocalView>,
+    offline_view: Rc<OfflineView>,
     xv: Rc<ExplorerView>,
     view_stack: adw::ViewStack,
     switcher_box: gtk::Box,
@@ -364,21 +364,21 @@ fn build_pages(
     let col_view = build_list_page(ListKind::Collection, covers.clone(), locs.clone(), login_requester(ev_tx));
     let wish_view = build_list_page(ListKind::Wishlist, covers.clone(), locs.clone(), login_requester(ev_tx));
     let pl_view = build_playlist_page(covers.clone(), login_requester(ev_tx));
-    let local_view = build_local_page(ev_tx, covers);
+    let offline_view = build_offline_page(ev_tx, covers);
     let xv = build_explorer_page(covers.clone(), search);
     let view_stack = adw::ViewStack::new();
     view_stack.add_titled_with_icon(player_page, Some("player"), "Lecteur", "media-playback-start-symbolic");
     view_stack.add_titled_with_icon(&col_view.root, Some("collection"), "Collection", collection_tab_icon());
     view_stack.add_titled_with_icon(&wish_view.root, Some("wishlist"), "Souhaits", wish_icon(true));
     view_stack.add_titled_with_icon(&pl_view.root, Some("playlists"), "Playlists", playlists_tab_icon());
-    view_stack.add_titled_with_icon(&local_view.page, Some("local"), "Téléchargés", "folder-download-symbolic");
+    view_stack.add_titled_with_icon(&offline_view.page, Some("offline"), "Téléchargés", "folder-download-symbolic");
     view_stack.add_titled_with_icon(&xv.page, Some("explorer"), "Explorer", "system-search-symbolic");
     let TabSwitcher { root: switcher, labels: tab_labels } = build_tab_switcher(&view_stack);
     let switcher_box = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     switcher_box.set_halign(gtk::Align::Center);
     switcher_box.set_margin_bottom(6);
     switcher_box.append(&switcher);
-    Pages { col_view, wish_view, pl_view, local_view, xv, view_stack, switcher_box, tab_labels }
+    Pages { col_view, wish_view, pl_view, offline_view, xv, view_stack, switcher_box, tab_labels }
 }
 
 /// Largeur minimale de la fenêtre. Avec un point de rupture, libadwaita ignore le minimum du contenu : sans `width-request`, la fenêtre
@@ -452,7 +452,7 @@ impl Ui {
         } = build_header();
         let QueuePage { page: player_page, list, album_header, queue_search, save_btn: queue_save_btn, clear_btn: queue_clear_btn } =
             build_queue_page();
-        let Pages { col_view, wish_view, pl_view, local_view, xv, view_stack, switcher_box, tab_labels } =
+        let Pages { col_view, wish_view, pl_view, offline_view, xv, view_stack, switcher_box, tab_labels } =
             build_pages(&player_page, search, &ev_tx, &covers);
         let toasts = adw::ToastOverlay::new();
         let loading_bar = build_loading_bar();
@@ -482,7 +482,7 @@ impl Ui {
             col_view,
             wish_view,
             pl_view,
-            local_view,
+            offline_view,
             xv,
             view_stack,
             elapsed: bar.elapsed,

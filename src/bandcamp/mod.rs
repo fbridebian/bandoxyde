@@ -9,18 +9,22 @@
 //!   pause des travaux de fond (`bulk_pause`, la seule pause « de politesse » de l'appli),
 //!   garde-fous sur l'hôte du cookie (`is_bandcamp_host`, `is_cookie_target`), `fetch_page`, `get_json`, `post_json`, `download` ;
 //! - `html.rs` : mini-outils HTML (`extract_attr`, `extract_attr_after`, `inner_html`, `text_content`, décodage des entités) ;
+//! - `kind.rs` : `ItemKind` (album, morceau, artiste), le genre d'un élément, partagé par la recherche, les listes du compte et
+//!   l'Explorer, et `page_kind` (genre de la page pointée par une URL) ;
 //! - `parse.rs` : analyse des pages d'album, types `Track` / `Album` / `AlbumInfo` / `Release`,
 //!   `parse_album`, `parse_album_info`, `parse_release`, `page_album_url`, `unique_page_urls`, `describe_keys` ;
 //! - ici : `fetch_tracks_auth`, `fetch_album_auth`, `fetch_album_info_auth`, `inspect` (réseau + analyse).
 
 mod html;
 mod http;
+mod kind;
 mod parse;
 
 pub use html::{extract_attr, extract_attr_after};
 pub(crate) use html::{inner_html, text_content};
 pub use http::{agent, bulk_pause, download, fetch_page, get_json, is_bandcamp_host, origin_of, post_json, set_rate_limit_hook};
 pub(crate) use http::{agent_noredir, call_with_retry, is_cookie_target, join_location, USER_AGENT};
+pub use kind::{page_kind, ItemKind};
 pub use parse::{
     describe_keys, page_album_url, parse_album, parse_album_info, parse_release, unique_page_urls, Album, AlbumInfo, Release, Track,
 };

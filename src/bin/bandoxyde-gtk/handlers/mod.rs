@@ -38,8 +38,8 @@ pub(crate) async fn handle_event(ui: &Ui, act: &Actions, mpris: &Option<MprisPla
         | Event::ArtistUrls { .. }
         | Event::Local(_)
         | Event::LocalPlaylists { .. }
-        | Event::LocalAlbumsChanged(_)
-        | Event::LocalAlbums { .. }
+        | Event::OfflineAlbumsChanged(_)
+        | Event::OfflineAlbums { .. }
         | Event::Cover(..)
         | Event::CoverFailed(_) => on_misc(ui, act, ev),
     }

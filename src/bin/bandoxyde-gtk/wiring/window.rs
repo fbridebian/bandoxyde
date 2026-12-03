@@ -1,0 +1,141 @@
+//! Câblage de la fenêtre : compte, onglet de départ, menu d'en-tête, téléchargement de l'album affiché.
+
+use crate::prelude::*;
+
+/// Entrée de compte du menu (connexion / déconnexion) et vérification de la session au démarrage.
+pub(crate) fn wire_account(ui: &Ui) {
+    let Ui { account_btn, account_item, state, window, ev_tx, .. } = ui.clone();
+    // --- Compte : entrée du menu d'en-tête (connexion / déconnexion) et vérification au démarrage
+    account_item.connect_clicked(glib::clone!(
+        #[strong]
+        state,
+        #[strong]
+        window,
+        #[strong]
+        ev_tx,
+        move |_| {
+            account_btn.popdown();
+            if state.identity.borrow().is_none() {
+                return show_login(&window, ev_tx.clone());
+            }
+            let who = state.fan.borrow().as_ref().map(|f| f.username.clone()).unwrap_or_default();
+            let d = adw::MessageDialog::builder()
+                .transient_for(&window)
+                .heading(format!("Connecté en tant que « {who} »"))
+                .body("Se déconnecter supprime le cookie enregistré sur cet ordinateur.")
+                .build();
+            d.add_responses(&[("cancel", "Annuler"), ("logout", "Se déconnecter")]);
+            d.set_response_appearance("logout", adw::ResponseAppearance::Destructive);
+            d.set_close_response("cancel");
+            d.connect_response(
+                None,
+                glib::clone!(
+                    #[strong]
+                    ev_tx,
+                    move |_, r| {
+                        if r == "logout" {
+                            // Trousseau (D-Bus : peut attendre un déverrouillage) et suppression du cache
+                            // de listes : jamais dans le fil de l'interface, sous peine de geler la fenêtre.
+                            spawn_event(&ev_tx, || {
+                                secrets::delete();
+                                library::clear();
+                                Event::NoAccount
+                            });
+                        }
+                    }
+                ),
+            );
+            d.present();
+        }
+    ));
+    spawn_event(&ev_tx, || match secrets::load() {
+        None => Event::NoAccount,
+        Some(id) => match Account::new(&id).fan() {
+            Ok((fan, _)) => Event::Account(Ok((fan, id, true))),
+            Err(e) => Event::Account(Err(format!("Session Bandcamp refusée ({e:#}). Reconnecte-toi."))),
+        },
+    });
+}
+
+/// Dès que l'onglet affiché change (clic, raccourci, lecture d'un album…), l'onglet de départ n'est plus à choisir : voir `pick_start_tab`.
+pub(crate) fn wire_start_tab(ui: &Ui) {
+    let Ui { view_stack, start_tab_pending, .. } = ui.clone();
+    view_stack.connect_visible_child_name_notify(glib::clone!(
+        #[strong]
+        start_tab_pending,
+        move |_| start_tab_pending.set(false)
+    ));
+}
+
+/// Entrées « Raccourcis clavier » et « À propos » du menu d'en-tête.
+pub(crate) fn wire_menu(ui: &Ui) {
+    let Ui { account_btn, shortcuts_item, about_item, window, .. } = ui.clone();
+    shortcuts_item.connect_clicked(glib::clone!(
+        #[strong]
+        account_btn,
+        #[strong]
+        window,
+        move |_| {
+            account_btn.popdown();
+            show_shortcuts(&window);
+        }
+    ));
+    about_item.connect_clicked(glib::clone!(
+        #[strong]
+        account_btn,
+        #[strong]
+        window,
+        move |_| {
+            account_btn.popdown();
+            show_about(&window);
+        }
+    ));
+}
+
+/// Téléchargement mp3 de l'album affiché et dossier de téléchargement (entrée du menu d'en-tête).
+pub(crate) fn wire_downloads(ui: &Ui) {
+    let ui = ui.clone(); // valeur possédée : `glib::clone!` ne s'applique pas à une référence
+    let Ui { account_btn, dir_item, album_header, current_page_url, batch_banner, batch_stop, .. } = ui.clone();
+    // --- Téléchargement (album seul ou lot) : le bouton du bandeau demande l'arrêt (effectif après la piste en cours).
+    batch_banner.connect_button_clicked(glib::clone!(
+        #[strong]
+        batch_banner,
+        move |_| {
+            batch_stop.store(true, std::sync::atomic::Ordering::Relaxed);
+            batch_banner.set_title("Annulation après la piste en cours…");
+            batch_banner.set_button_label(None);
+        }
+    ));
+    // --- Explorer : le bouton ⤓ télécharge les résultats affichés (même confirmation et même bandeau que les autres lots).
+    // Deux boutons, une action : celui du discover (ligne des filtres) et celui de la recherche (ligne Tout / Albums / Morceaux).
+    for btn in [&ui.xv.dl_btn, &ui.xv.kind_dl_btn] {
+        btn.connect_clicked(glib::clone!(
+            #[strong]
+            ui,
+            move |_| download_explorer_results(&ui, &ui.xv)
+        ));
+    }
+    // --- Téléchargement de l'album affiché en mp3 (hors ligne), dans le dossier de téléchargement
+    album_header.dl_btn.connect_clicked(glib::clone!(
+        #[strong]
+        current_page_url,
+        #[strong]
+        ui,
+        move |_| {
+            let url = current_page_url.borrow().clone();
+            if bandcamp::page_kind(&url).is_none() {
+                return;
+            }
+            download_page(&ui, url);
+        }
+    ));
+    // --- Dossier de téléchargement mp3 (entrée du menu d'en-tête)
+    dir_item.connect_clicked(glib::clone!(
+        #[strong]
+        ui,
+        move |_| {
+            account_btn.popdown();
+            choose_download_dir(&ui);
+        }
+    ));
+}

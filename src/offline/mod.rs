@@ -12,8 +12,8 @@
 //! - `paths.rs` : dossiers (`data_root`, `offline_roots`), noms sûrs (`sanitize`), dossier d'un album (`album_dir_for`) ;
 //! - `index.rs` : `index.json` (`Index`, `IndexEntry` : dossier, pistes obtenues et attendues, `load_index`, `shared_index`, `is_downloaded`, `downloaded_dir`, `DownloadedPage`, `downloaded_pages`) ;
 //! - `download.rs` : écriture d'un album (`download_album`, qui rend un `DownloadedAlbum` : dossier, pistes obtenues, pistes en échec ; `download_album_with` ajoute un suivi piste par piste et l'annulation) ;
-//! - `albums.rs` : relecture (`album_from_dir`, `try_load_album`), liste de l'onglet Téléchargés (`LocalAlbum` : taille, pistes attendues ; `list_albums`,
-//!   `sort_albums`), suppression (`delete_album`, `delete_albums`), file réunie (`combine_albums`), fichier local d'une piste (`find_local_track`).
+//! - `albums.rs` : relecture (`album_from_dir`, `try_load_album`), liste de l'onglet Téléchargés (`OfflineAlbum` : taille, pistes attendues ;
+//!   `list_albums`, `sort_albums`), suppression (`delete_album`, `delete_albums`), file réunie (`combine_albums`), fichier local d'une piste (`find_local_track`).
 
 mod albums;
 mod download;
@@ -23,7 +23,7 @@ mod paths;
 mod tests;
 
 pub use albums::{
-    album_from_dir, combine_albums, delete_album, delete_albums, find_local_track, list_albums, sort_albums, try_load_album, LocalAlbum,
+    album_from_dir, combine_albums, delete_album, delete_albums, find_local_track, list_albums, sort_albums, try_load_album, OfflineAlbum,
 };
 pub use download::{download_album, download_album_with, DownloadCancelled, DownloadedAlbum};
 pub use index::{downloaded_dir, downloaded_pages, is_downloaded, load_index, shared_index, DownloadedPage, Index, IndexEntry};

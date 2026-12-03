@@ -148,8 +148,8 @@ fn download_one(
 /// l'en-tête, menu contextuel). Déjà téléchargé, dans le dossier de téléchargement ou dans un ancien : demande d'abord confirmation,
 /// car le retéléchargement remplace ses fichiers, et il se fait dans la racine où l'album se trouve (pas de seconde copie).
 pub(crate) fn download_page(ui: &Ui, url: String) {
-    match ui.local_view.downloaded_page(&url) {
-        None => start_download(vec![url], true, ui.local_view.download_dir(), ui),
+    match ui.offline_view.downloaded_page(&url) {
+        None => start_download(vec![url], true, ui.offline_view.download_dir(), ui),
         Some(page) => confirm_redownload(ui, url, page),
     }
 }
@@ -159,7 +159,7 @@ fn confirm_redownload(ui: &Ui, url: String, page: offline::DownloadedPage) {
     if notify_if_busy(ui) {
         return;
     }
-    let current = ui.local_view.download_dir();
+    let current = ui.offline_view.download_dir();
     let mut body = format!("Cet album est déjà téléchargé dans {}. Le télécharger à nouveau remplacera ses fichiers.", page.dir.display());
     if page.root != current {
         body.push_str(&format!(" Il reste dans son dossier actuel, qui n'est plus le dossier de téléchargement ({}).", current.display()));
@@ -184,14 +184,14 @@ pub(crate) fn choose_download_dir(ui: &Ui) {
     let dlg = gtk::FileDialog::builder()
         .title("Dossier de téléchargement mp3")
         .modal(true)
-        .initial_folder(&gtk::gio::File::for_path(ui.local_view.download_dir()))
+        .initial_folder(&gtk::gio::File::for_path(ui.offline_view.download_dir()))
         .build();
     let ev_tx = ui.ev_tx.clone();
     dlg.select_folder(Some(&ui.window), None::<&gtk::gio::Cancellable>, move |res| {
         let Ok(file) = res else { return };
         let Some(p) = file.path() else { return };
         // L'écriture de `config.json` (verrou, fsync) se fait dans un thread : le résultat revient par `Event::DownloadDirChanged`, dont un
-        // succès relit l'onglet Téléchargés (`Event::LocalAlbums`), donc met à jour le dossier gardé en mémoire.
+        // succès relit l'onglet Téléchargés (`Event::OfflineAlbums`), donc met à jour le dossier gardé en mémoire.
         spawn_event(&ev_tx, move || {
             Event::DownloadDirChanged(match bandoxyde::config::set_download_dir(&p) {
                 Ok(()) => Ok(format!("Dossier de téléchargement : {}", p.display())),
@@ -252,7 +252,7 @@ fn confirm_batch_download(ui: &Ui, heading: &str, what: &str, urls: Vec<String>)
     if notify_if_busy(ui) {
         return;
     }
-    let body = batch_body(urls.len(), what, &ui.local_view.download_dir());
+    let body = batch_body(urls.len(), what, &ui.offline_view.download_dir());
     let dialog = adw::MessageDialog::builder().transient_for(&ui.window).heading(heading).body(body.as_str()).build();
     dialog.add_responses(&[("cancel", "Annuler"), ("download", "Télécharger")]);
     dialog.set_response_appearance("download", adw::ResponseAppearance::Suggested);
@@ -261,7 +261,7 @@ fn confirm_batch_download(ui: &Ui, heading: &str, what: &str, urls: Vec<String>)
     let ui = ui.clone();
     dialog.connect_response(None, move |_, resp| {
         if resp == "download" {
-            let root = ui.local_view.download_dir();
+            let root = ui.offline_view.download_dir();
             start_download(urls.clone(), false, root, &ui);
         }
     });
@@ -287,7 +287,7 @@ pub(crate) fn download_explorer_results(ui: &Ui, xv: &ExplorerView) {
         .filter_map(|i| xv.shown.item(i).and_downcast::<glib::BoxedAnyObject>())
         .filter_map(|o| {
             let r = o.borrow::<XRow>();
-            if r.kind != XKind::Artist && r.url.starts_with("https://") {
+            if r.kind != ItemKind::Artist && r.url.starts_with("https://") {
                 Some(r.url.clone())
             } else {
                 None
@@ -299,7 +299,7 @@ pub(crate) fn download_explorer_results(ui: &Ui, xv: &ExplorerView) {
 }
 
 /// Télécharge, après confirmation, les albums d'une playlist (locale ou du compte). `what` la désigne dans le message
-/// (« la playlist « X » ») ; `urls` : pages d'albums sans doublon (`local::album_urls`, `Playlist::album_urls`).
+/// (« la playlist « X » ») ; `urls` : pages d'albums sans doublon (`offline_playlists::album_urls`, `Playlist::album_urls`).
 pub(crate) fn download_playlist_albums(ui: &Ui, what: &str, urls: Vec<String>) {
     if urls.is_empty() {
         let _ = ui.ev_tx.try_send(Event::Info("Aucun album à télécharger dans cette playlist.".into()));

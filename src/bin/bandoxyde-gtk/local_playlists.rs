@@ -1,5 +1,5 @@
 //! Playlists locales : actions de leurs lignes dans l'onglet Playlists (télécharger leurs albums, renommer, supprimer, déplacer une
-//! playlist ou une de ses entrées, retirer une entrée) et ajout à une playlist. Les lignes (`playlists_page.rs`) ne portent qu'une
+//! playlist ou une de ses entrées, retirer une entrée) et ajout à une playlist. Les lignes (`playlists_page/rows.rs`) ne portent qu'une
 //! action GIO avec un nom ou un couple (playlist, adresse) pour paramètre ; elles produisent une `LocalAction`, exécutée ici
 //! (`handle_local_action`). `run_local` lance toute opération sur le fichier des playlists ; `add_local_popover` (« + », menus des
 //! lignes) et `add_local_popover_multi` (plusieurs pages à la fois) choisissent la playlist qui reçoit des albums.
@@ -16,9 +16,9 @@ pub(crate) enum LocalAction {
     /// Supprime la playlist (nom).
     Delete(String),
     /// Monte ou descend la playlist (nom) dans la liste des playlists locales.
-    MovePlaylist(String, local::MoveDir),
+    MovePlaylist(String, offline_playlists::MoveDir),
     /// Monte ou descend une entrée dans sa playlist.
-    MoveEntry { playlist: String, url: String, dir: local::MoveDir },
+    MoveEntry { playlist: String, url: String, dir: offline_playlists::MoveDir },
     /// Retire une entrée de sa playlist.
     RemoveEntry { playlist: String, url: String },
 }
@@ -41,7 +41,7 @@ pub(crate) fn handle_local_action(ui: &Ui, download_local: &Rc<dyn Fn(String, Ve
             glib::clone!(
                 #[strong]
                 name,
-                move || local::remove_playlist(&name)
+                move || offline_playlists::remove_playlist(&name)
             ),
             move |removed| {
                 if removed {
@@ -53,15 +53,15 @@ pub(crate) fn handle_local_action(ui: &Ui, download_local: &Rc<dyn Fn(String, Ve
         ),
         LocalAction::MovePlaylist(name, dir) => {
             let moved = match dir {
-                local::MoveDir::Up => "montée",
-                local::MoveDir::Down => "descendue",
+                offline_playlists::MoveDir::Up => "montée",
+                offline_playlists::MoveDir::Down => "descendue",
             };
             run_local(
                 ev_tx,
                 glib::clone!(
                     #[strong]
                     name,
-                    move || local::move_playlist(&name, dir)
+                    move || offline_playlists::move_playlist(&name, dir)
                 ),
                 move |pos| {
                     if pos.is_some() {
@@ -74,12 +74,12 @@ pub(crate) fn handle_local_action(ui: &Ui, download_local: &Rc<dyn Fn(String, Ve
         }
         LocalAction::MoveEntry { playlist, url, dir } => {
             let moved = match dir {
-                local::MoveDir::Up => "Entrée montée",
-                local::MoveDir::Down => "Entrée descendue",
+                offline_playlists::MoveDir::Up => "Entrée montée",
+                offline_playlists::MoveDir::Down => "Entrée descendue",
             };
             run_local(
                 ev_tx,
-                move || local::move_entry(&playlist, &url, dir),
+                move || offline_playlists::move_entry(&playlist, &url, dir),
                 move |pos| {
                     if pos.is_some() {
                         moved.to_string()
@@ -94,7 +94,7 @@ pub(crate) fn handle_local_action(ui: &Ui, download_local: &Rc<dyn Fn(String, Ve
             glib::clone!(
                 #[strong]
                 playlist,
-                move || local::remove_entry(&playlist, &url)
+                move || offline_playlists::remove_entry(&playlist, &url)
             ),
             move |removed| {
                 if removed {
@@ -136,7 +136,7 @@ fn rename_playlist_dialog(window: &adw::ApplicationWindow, ev_tx: &async_channel
                         old,
                         #[strong]
                         new,
-                        move || local::rename(&old, &new)
+                        move || offline_playlists::rename(&old, &new)
                     ),
                     move |()| format!("Playlist renommée en « {new} »"),
                 );
@@ -194,7 +194,7 @@ pub(crate) fn add_local_popover_multi(
     let combo = adw::ComboRow::builder().title("Playlist existante").model(&model).build();
     {
         spawn_then(
-            || local::load().map(|db| db.playlists.into_iter().map(|p| p.name).collect::<Vec<String>>()).unwrap_or_default(),
+            || offline_playlists::load().map(|db| db.playlists.into_iter().map(|p| p.name).collect::<Vec<String>>()).unwrap_or_default(),
             glib::clone!(
                 #[strong]
                 model,
@@ -268,13 +268,13 @@ pub(crate) fn add_local_popover_multi(
 /// (albums d'un artiste) : une requête par page, espacées par la cadence minimale des requêtes, et un bilan.
 fn add_urls(name: &str, urls: &[String], identity: Option<&str>) -> anyhow::Result<String> {
     if let [url] = urls {
-        let e = local::entry_from_url(url, identity)?;
-        let added = local::add_entry(name, e, true)?;
+        let e = offline_playlists::entry_from_url(url, identity)?;
+        let added = offline_playlists::add_entry(name, e, true)?;
         return Ok(if added { format!("Ajouté à « {name} »") } else { format!("Déjà présent dans « {name} »") });
     }
     let (mut added, mut already, mut failed, mut last_err) = (0_usize, 0_usize, 0_usize, None);
     for url in urls {
-        match local::entry_from_url(url, identity).and_then(|e| local::add_entry(name, e, true)) {
+        match offline_playlists::entry_from_url(url, identity).and_then(|e| offline_playlists::add_entry(name, e, true)) {
             Ok(true) => added += 1,
             Ok(false) => already += 1,
             Err(e) => {

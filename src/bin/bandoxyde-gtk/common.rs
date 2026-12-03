@@ -143,14 +143,6 @@ pub(crate) fn spawn_save(work: impl FnOnce() -> anyhow::Result<()> + Send + 'sta
     });
 }
 
-/// Libellé d'un type d'élément de liste (`"t"` → « morceau », sinon « album »).
-pub(crate) fn kind_label(k: &str) -> &'static str {
-    match k {
-        "t" => "morceau",
-        _ => "album",
-    }
-}
-
 /// Charge la feuille de style de l'appli (`style.css`, compilée dans le binaire) pour toutes les fenêtres.
 pub(crate) fn load_css() {
     let Some(display) = gtk::gdk::Display::default() else { return };

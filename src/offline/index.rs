@@ -19,7 +19,7 @@ pub struct IndexEntry {
     /// Pistes obtenues et écrites sur le disque.
     pub tracks: usize,
     /// Pistes que la page annonçait au téléchargement. 0 : inconnu (album téléchargé avant l'ajout de ce champ), donc jamais
-    /// signalé comme incomplet. Supérieur à `tracks` : téléchargé en partie (voir `LocalAlbum::is_partial`).
+    /// signalé comme incomplet. Supérieur à `tracks` : téléchargé en partie (voir `OfflineAlbum::is_partial`).
     #[serde(default)]
     pub expected: usize,
 }
@@ -110,7 +110,7 @@ pub struct DownloadedPage {
 /// Toutes les pages téléchargées dans l'une des `roots` (en général `offline_roots()` : dossier configuré, puis dossier par défaut) :
 /// URL de page → racine et dossier de l'album (d'après les index). Une page présente dans plusieurs racines garde la première
 /// de la liste. Pour un appelant qui doit tester « déjà téléchargé ? » à répétition sans toucher au disque (l'interface en garde une
-/// copie, voir `Event::LocalAlbums`) : à lire dans un thread de fond, puis à consulter en mémoire.
+/// copie, voir `Event::OfflineAlbums`) : à lire dans un thread de fond, puis à consulter en mémoire.
 pub fn downloaded_pages(roots: &[PathBuf]) -> HashMap<String, DownloadedPage> {
     let mut pages = HashMap::new();
     for root in roots {

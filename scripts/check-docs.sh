@@ -7,8 +7,9 @@
 #   1. chaque nom en MAJUSCULES cité entre accents graves dans la doc existe dans le code (`const`, `static` ou variable d'environnement) ;
 #   2. chaque module `.rs` est cité dans `ARCHITECTURE.md` ;
 #   3. les sous-commandes de `USAGE` (src/main.rs) et celles du README sont les mêmes ;
-#   4. aucun vouvoiement dans le code ni la doc (tout le projet tutoie).
-# Code de sortie 0 : tout est d'accord ; 1 : au moins un écart (affiché).
+#   4. aucun vouvoiement dans le code ni la doc (tout le projet tutoie) ;
+#   5. (avertissement seulement) aucun fichier `.rs` ne dépasse MAX_RS_LINES lignes (hors `tests.rs`) : un fichier trop long se découpe.
+# Code de sortie 0 : tout est d'accord ; 1 : au moins un écart (affiché). Les avertissements « ⚠ » ne changent pas le code de sortie.
 set -u
 cd "$(dirname "$0")/.." || exit 2
 
@@ -22,6 +23,9 @@ problem() {
 
 # Mots en majuscules qui ne sont pas des constantes du projet (méthodes HTTP, formats, noms de fichiers…).
 IGNORED=" GET POST HEAD JSON HTML URL HTTP HTTPS TODO README LICENSE PATH "
+
+# Seuil de l'avertissement de la section 5 (lignes par fichier `.rs`). Valeur citée nulle part ailleurs : voir CLAUDE.md, « Conventions ».
+MAX_RS_LINES=600
 
 # 1. Constantes citées ------------------------------------------------------------------------------------------------------------
 names=$(grep -ohE '`[A-Z][A-Z0-9_]{3,}`' "${DOCS[@]}" | tr -d '`' | sort -u)
@@ -58,6 +62,14 @@ if hits=$(grep -rnwE '(tapez|choisissez|saisissez|cliquez|utilisez|entrez|vérif
   echo "$hits" | while IFS= read -r l; do echo "✗ vouvoiement : $l"; done
   status=1
 fi
+
+# 5. Taille des fichiers (avertissement : n'échoue pas) ---------------------------------------------------------------------------
+while IFS= read -r f; do
+  lines=$(wc -l <"$f")
+  if [ "$lines" -gt "$MAX_RS_LINES" ]; then
+    echo "⚠ $f fait $lines lignes (plus de $MAX_RS_LINES) : à découper en sous-modules (voir CLAUDE.md, « Conventions »)"
+  fi
+done < <(find src -name '*.rs' -not -name tests.rs | sort)
 
 [ "$status" -eq 0 ] && echo "OK : la doc et le code sont d'accord."
 exit "$status"

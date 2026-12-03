@@ -9,8 +9,7 @@
 //! Bandcamp exige le domaine de base, l'en-tête `X-Requested-With` et une origine `bandcamp.com`.
 //! Les pages sur un domaine personnalisé d'artiste ne sont pas gérées : le cookie n'y est jamais envoyé.
 
-use crate::bandcamp::{self, USER_AGENT};
-use crate::local::{self, EntryKind};
+use crate::bandcamp::{self, ItemKind, USER_AGENT};
 use anyhow::{bail, Context, Result};
 use serde_json::Value;
 
@@ -53,8 +52,8 @@ pub struct Target {
 /// Lit les identifiants de l'élément (`data-tralbum`) et le crumb du point d'accès de `action`
 /// (`collect_item_cb` ou `uncollect_item_cb`, dans `data-crumbs`) dans la page.
 fn parse_target_for(html: &str, page_url: &str, action: Action) -> Result<Target> {
-    let kind =
-        local::page_kind(page_url).context("seules les pages d'album ou de morceau sur bandcamp.com peuvent être ajoutées aux souhaits")?;
+    let kind = bandcamp::page_kind(page_url)
+        .context("seules les pages d'album ou de morceau sur bandcamp.com peuvent être ajoutées aux souhaits")?;
     let raw = bandcamp::extract_attr(html, "data-tralbum").context("données de la page introuvables (data-tralbum)")?;
     let data: Value = serde_json::from_str(&raw).context("JSON data-tralbum invalide")?;
     // L'identifiant est en général à la racine, parfois seulement dans `current`.
@@ -63,10 +62,7 @@ fn parse_target_for(html: &str, page_url: &str, action: Action) -> Result<Target
     let item_id = pick("id").context("identifiant de l'élément introuvable dans la page")?;
     let band_id = pick("band_id").context("identifiant de l'artiste introuvable dans la page")?;
     let crumb = find_crumb(html, action).context("jeton « crumb » introuvable : session expirée, ou page sur un domaine personnalisé ?")?;
-    let item_type = match kind {
-        EntryKind::Album => "album",
-        EntryKind::Track => "track",
-    };
+    let item_type = if kind == ItemKind::Track { "track" } else { "album" };
     Ok(Target { item_id, band_id, item_type, crumb })
 }
 

@@ -114,7 +114,7 @@ pub(crate) async fn setup(ui: &Ui) -> Option<MprisPlayer> {
             Some(p)
         }
         Err(e) => {
-            eprintln!("MPRIS indisponible : {e}");
+            eprintln!("[mpris] indisponible : {e}");
             None
         }
     }

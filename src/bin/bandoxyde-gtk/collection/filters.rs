@@ -238,7 +238,13 @@ mod tests {
     const URL: &str = "https://zoe.bandcamp.com/album/etoile";
 
     fn entry(title: &str, artist: &str, url: Option<&str>) -> ListEntry {
-        ListEntry::new(Item { title: title.into(), artist: artist.into(), url: url.map(String::from), kind: "a".into(), art_url: None })
+        ListEntry::new(Item {
+            title: title.into(),
+            artist: artist.into(),
+            url: url.map(String::from),
+            kind: ItemKind::Album,
+            art_url: None,
+        })
     }
 
     /// Table avec le lieu de l'artiste de `URL` et les tags de `URL`.

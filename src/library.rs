@@ -263,6 +263,7 @@ pub fn sync(f: &dyn Fetch, kind: ListKind, fan_id: i64, full_refresh: bool, now:
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::bandcamp::ItemKind;
     use std::cell::{Cell, RefCell};
 
     fn item(n: usize) -> Item {
@@ -270,7 +271,7 @@ mod tests {
             title: format!("T{n}"),
             artist: "A".into(),
             url: Some(format!("https://a.bandcamp.com/album/{n}")),
-            kind: "a".into(),
+            kind: ItemKind::Album,
             art_url: None,
         }
     }
@@ -323,7 +324,7 @@ mod tests {
         assert_eq!(fold("BÄRLIN"), "barlin");
         assert_eq!(fold("Numéro 6 — Çà et là"), "numero 6 — ca et la");
         assert_eq!(fold("物の怪 (Mononoke)"), "物の怪 (mononoke)");
-        let it = Item { title: "Resurrection Song".into(), artist: "BÄRLIN".into(), url: None, kind: "t".into(), art_url: None };
+        let it = Item { title: "Resurrection Song".into(), artist: "BÄRLIN".into(), url: None, kind: ItemKind::Track, art_url: None };
         assert!(matches(&it, ""));
         assert!(matches(&it, "barlin"));
         assert!(matches(&it, "resurrection barlin")); // mots dans le désordre

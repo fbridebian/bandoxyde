@@ -4,6 +4,7 @@
 //! Toutes les erreurs incluent le code HTTP et un extrait de la réponse pour faciliter le diagnostic.
 //! Le cookie n'est jamais affiché.
 
+use crate::bandcamp::ItemKind;
 use anyhow::{anyhow, bail, Context, Result};
 use serde::{Deserialize, Serialize};
 
@@ -31,10 +32,27 @@ pub struct Item {
     pub artist: String,
     /// Lien de la page de l'album ou du morceau (à donner à `bandcamp::fetch_album_auth`).
     pub url: Option<String>,
-    /// "a" = album, "t" = morceau.
-    pub kind: String,
+    /// Album ou morceau. Sur disque (cache) et dans l'API c'est un texte : `"t"` = morceau, tout le reste = album.
+    #[serde(with = "kind_text")]
+    pub kind: ItemKind,
     /// Pochette (URL fournie par Bandcamp, ou reconstruite à partir de l'identifiant).
     pub art_url: Option<String>,
+}
+
+/// Le cache disque garde le genre d'un élément de liste sous forme de texte (`"a"` / `"t"`). Les anciens caches, qui gardent le texte brut
+/// de l'API, restent lisibles : tout ce qui n'est pas `"t"` est un album.
+mod kind_text {
+    use crate::bandcamp::ItemKind;
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    pub fn serialize<S: Serializer>(kind: &ItemKind, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_char(kind.code())
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<ItemKind, D::Error> {
+        let text = String::deserialize(deserializer)?;
+        Ok(ItemKind::from_list_type(&text))
+    }
 }
 
 #[derive(Debug, Default)]
@@ -203,7 +221,7 @@ pub fn parse_page(raw: &str) -> Result<Page> {
             title: i.item_title.or(i.album_title).unwrap_or_else(|| "(sans titre)".into()),
             artist: i.band_name.unwrap_or_default(),
             url: i.item_url,
-            kind: i.tralbum_type.or(i.item_type).unwrap_or_default(),
+            kind: ItemKind::from_list_type(&i.tralbum_type.or(i.item_type).unwrap_or_default()),
             art_url: i.item_art_url.filter(|u| u.starts_with("https://")).or_else(|| {
                 let id = match i.item_art_id? {
                     serde_json::Value::Number(n) => n.to_string(),

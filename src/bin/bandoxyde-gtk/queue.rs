@@ -69,7 +69,7 @@ fn queue_page_urls(ui: &Ui) -> Vec<String> {
                 .or_else(|| (!shown.is_empty()).then(|| shown.clone()))
                 .or_else(|| t.url.clone().filter(|u| u.starts_with("https://")))
         })
-        .filter(|u| local::page_kind(u).is_some() && seen.insert(u.clone()))
+        .filter(|u| bandcamp::page_kind(u).is_some() && seen.insert(u.clone()))
         .collect()
 }
 

@@ -143,7 +143,8 @@ fn make_download_playlist(ui: &Ui) -> Rc<dyn Fn(String)> {
     })
 }
 
-/// Albums d'une playlist locale à télécharger : les adresses sont déjà connues (`local::album_urls`), seule la confirmation reste.
+/// Albums d'une playlist locale à télécharger : les adresses sont déjà connues (`offline_playlists::album_urls`), seule la confirmation
+/// reste.
 fn make_download_local(ui: &Ui) -> Rc<dyn Fn(String, Vec<String>)> {
     let ui = ui.clone();
     Rc::new(move |name: String, urls: Vec<String>| download_playlist_albums(&ui, &format!("la playlist locale « {name} »"), urls))
@@ -156,14 +157,14 @@ fn make_play_local(ui: &Ui) -> Rc<dyn Fn(String)> {
         ui.set_loading(true);
         let identity = identity(&ui.state);
         spawn_event(&ui.ev_tx, move || {
-            let r = local::load_as_album(&name, identity.as_deref()).map_err(err_text);
+            let r = offline_playlists::load_as_album(&name, identity.as_deref()).map_err(err_text);
             Event::Tracks(r)
         });
     })
 }
 
 /// Onglet Téléchargés : l'index, les dossiers des albums (tailles) et la config sont lus dans un thread (disque), le résultat arrive
-/// par `Event::LocalAlbums` (qui sert aussi de copie en mémoire du dossier de téléchargement et des pages téléchargées, voir `LocalView`). Appelée seulement quand des albums téléchargés ont changé (téléchargement, suppression, autre dossier),
+/// par `Event::OfflineAlbums` (qui sert aussi de copie en mémoire du dossier de téléchargement et des pages téléchargées, voir `OfflineView`). Appelée seulement quand des albums téléchargés ont changé (téléchargement, suppression, autre dossier),
 /// jamais pour une playlist.
 fn make_rebuild_albums(ui: &Ui) -> Rc<dyn Fn()> {
     let ev_tx = ui.ev_tx.clone();
@@ -171,7 +172,7 @@ fn make_rebuild_albums(ui: &Ui) -> Rc<dyn Fn()> {
         spawn_event(&ev_tx, || {
             let dir = bandoxyde::config::download_dir();
             let roots = offline::offline_roots(); // mêmes racines que la liste et la lecture : un album resté dans l'ancien dossier compte
-            Event::LocalAlbums { albums: offline::list_albums(&roots), downloaded: offline::downloaded_pages(&roots), dir }
+            Event::OfflineAlbums { albums: offline::list_albums(&roots), downloaded: offline::downloaded_pages(&roots), dir }
         });
     })
 }
@@ -183,7 +184,10 @@ fn make_rebuild_playlists(ui: &Ui) -> Rc<dyn Fn()> {
     let Ui { pl_view, ev_tx, .. } = ui.clone();
     Rc::new(move || {
         let generation = pl_view.next_local_generation();
-        spawn_event(&ev_tx, move || Event::LocalPlaylists { generation, result: local::load().map(|db| db.playlists).map_err(err_text) });
+        spawn_event(&ev_tx, move || Event::LocalPlaylists {
+            generation,
+            result: offline_playlists::load().map(|db| db.playlists).map_err(err_text),
+        });
     })
 }
 
@@ -262,7 +266,7 @@ fn make_request_search(ui: &Ui) -> Rc<dyn Fn(String)> {
     Rc::new(move |q: String| {
         // Filtre Tout / Artistes / Albums / Morceaux : demandé au serveur (plus de résultats du genre voulu
         // qu'en filtrant localement une recherche « tout »).
-        let filter = xv.kind_mode.get().map_or("", XKind::search_filter);
+        let filter = xv.kind_mode.get().map_or("", ItemKind::search_filter);
         spawn_event(&ev_tx, move || {
             let r = discover::search(&q, filter).map(rows_from_hits);
             Event::Explorer { mode: XMode::Search, page: 0, result: r.map_err(err_text), append: false, artist: false }
@@ -286,10 +290,10 @@ fn rows_from_hits(hits: Vec<discover::SearchHit>) -> (Vec<XRow>, u64) {
         .into_iter()
         .map(|h| XRow {
             title: h.name,
-            sub: format!("{} · {}", h.band, discover::kind_label(h.kind)),
+            sub: format!("{} · {}", h.band, h.kind.label()),
             url: h.url,
             art: h.art_url,
-            kind: XKind::from_hit(h.kind),
+            kind: h.kind.or_album(),
         })
         .collect();
     let total = rows.len() as u64;

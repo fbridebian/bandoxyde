@@ -156,7 +156,7 @@ pub fn download_album_with(album: &Album, root: &Path, progress: &mut dyn FnMut(
     save_index(root, &idx)?;
 
     if !errors.is_empty() {
-        eprintln!("{} piste(s) en échec : {}", errors.len(), errors.join(" ; "));
+        eprintln!("[téléchargement] {} piste(s) en échec : {}", errors.len(), errors.join(" ; "));
     }
     Ok(DownloadedAlbum { dir, saved: ok, failed: errors })
 }

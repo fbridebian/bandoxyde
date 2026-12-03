@@ -265,7 +265,7 @@ pub(crate) fn show_about(window: &adw::ApplicationWindow) {
 }
 
 /// Raccourcis clavier de la fenêtre principale, par groupe : (touches, action).
-/// À tenir d'accord avec `wire_shortcuts` et `wire_playback` (`wiring.rs`).
+/// À tenir d'accord avec `wire_shortcuts` et `wire_playback` (`wiring/shortcuts.rs`, `wiring/controls.rs`).
 const SHORTCUTS: [(&str, &[(&str, &str)]); 2] = [
     (
         "Lecture",

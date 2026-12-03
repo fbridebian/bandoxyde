@@ -23,7 +23,7 @@ Lance seulement `cargo fmt --check` et `bash scripts/check-docs.sh` : ni l'un ni
     cargo test                                   # sans réseau ; les tests `live_*` (`#[ignore]`) interrogent Bandcamp
     cargo test sequence                          # un seul module : le filtre porte sur le chemin du test (`sequence::tests::…`)
     cargo test --lib offline                     # noyau seul (crate `bandoxyde`) ; interface : `cargo test --bin bandoxyde-gtk filters`
-    bash scripts/check-docs.sh                   # doc ↔ code, sans compiler : constantes citées, modules, sous-commandes du CLI, tutoiement
+    bash scripts/check-docs.sh                   # doc ↔ code, sans compiler : constantes citées, modules, sous-commandes du CLI, tutoiement, taille des fichiers (avertissement)
     xvfb-run -a dbus-run-session -- bash scripts/smoke-gui.sh   # test de fumée de l'interface (`make smoke`)
 
 - Prérequis : Rust ≥ 1.89, en-têtes ALSA, GTK ≥ 4.12, libadwaita ≥ 1.4, libdbus, `pkg-config`. Sans l'interface :
@@ -43,7 +43,7 @@ Lance seulement `cargo fmt --check` et `bash scripts/check-docs.sh` : ni l'un ni
 ## Conventions
 - Tout est en français : commentaires, doc comments, messages de l'interface (tutoiement), README. Typographie française (« », …).
 - Ré-exports : `bandcamp/mod.rs` et `offline/mod.rs` listent **explicitement** leurs noms publics (`pub use http::{…};`). Nouvelle fonction ou
-  nouveau type public dans `bandcamp/{http,parse}.rs` ou `offline/*.rs` : ajoute-le à cette liste (et au bloc `//!` du `mod.rs`), sinon il reste
+  nouveau type public dans `bandcamp/{http,kind,parse}.rs` ou `offline/*.rs` : ajoute-le à cette liste (et au bloc `//!` du `mod.rs`), sinon il reste
   invisible hors du module. Un élément `pub(super)` s'importe par son chemin (`use super::index::save_index;`), sans `use super::*;`.
 - Où est défini un nom de l'interface ? `prelude.rs` indique, à côté de chaque module, ses noms principaux ; sinon
   `grep -rn "fn nom\b" src/bin/bandoxyde-gtk` (les modules de `collection/` sont décrits dans `collection/mod.rs`).
@@ -65,28 +65,35 @@ Lance seulement `cargo fmt --check` et `bash scripts/check-docs.sh` : ni l'un ni
   clone ordinaire, alors que `#[weak]` ignorerait la fermeture une fois le widget détruit. Dans une fonction qui reçoit `ui: &Ui`, on prend
   ce qu'il faut par `let Ui { a, b, .. } = ui.clone();`, puis `clone!` ou `move`. On ne capture que des variables possédées : pas de champ
   (`xv.loc` : lie-le d'abord à une variable) ni de référence (`ui: &Ui` : fais d'abord `let ui = ui.clone();`).
-- `BANDOXYDE_DEBUG=1` active des traces de diagnostic (lecteur).
+- `BANDOXYDE_DEBUG=1` active des traces de diagnostic (lecteur) : on les garde derrière `diag::debug_enabled()`. Tout message de diagnostic
+  commence par son domaine entre crochets (`[audio]`, `[http]`, `[données]`…), voir `diag.rs`.
 - Valeurs réglables (délais, plafonds, nombres de tentatives, tailles de cache) : une constante nommée dans le code, **jamais** recopiée en
   chiffres dans le README, `CLAUDE.md`, `ARCHITECTURE.md` ni dans un commentaire d'un autre endroit. Écris « voir `NOM` dans `fichier.rs` » :
   si la valeur change, la doc ne ment pas. Un chiffre qui découle d'une mesure (par exemple « ≈100 pages avant 429 ») reste permis, avec sa source.
+- Taille des fichiers : un fichier `.rs` qui grossit trop devient un dossier (`x.rs` → `x/mod.rs` + sous-modules par rôle), pour rester simple à
+  parcourir. Le seuil est la variable en tête de `scripts/check-docs.sh` (un avertissement, pas une erreur ; les `tests.rs` sont exemptés). Un
+  découpage se fait **à comportement identique** : un renommage ou une extraction annexe peut l'accompagner, mais la description du patch les
+  liste. Le `mod.rs` ré-exporte explicitement les noms publics
+  (les chemins utilisés ailleurs ne changent pas) ; `ARCHITECTURE.md`, la carte ci-dessous et les autres pages qui citent l'ancien fichier sont
+  mis à jour dans le même patch.
 
 ## Carte rapide : besoin → fichier
 | Besoin | Où |
 |---|---|
 | Boutons de l'en-tête du lecteur (♥, +, téléchargement) | `info_header.rs` : `sync_header_buttons` |
-| Widgets d'une page ou de la fenêtre | `ui.rs` (`Ui::build`, `build_*`), un module par page (`collection/`, `explorer.rs`, `local_page.rs`, `playlists_page.rs`, `local_playlists.rs`) |
-| Câblage des signaux, raccourcis clavier, onglets Ctrl+1…6 | `wiring.rs` (`wire_*`, `TABS`, `tab_fields`) ; appels dans `main.rs` |
+| Widgets d'une page ou de la fenêtre | `ui.rs` (`Ui::build`, `build_*`), un module par page (`collection/`, `explorer.rs`, `offline_page/`, `playlists_page/`, `local_playlists.rs`) |
+| Câblage des signaux, raccourcis clavier, onglets Ctrl+1…6 | `wiring/` (`wire_*`, un fichier par thème ; `shortcuts.rs` : `TABS`, `tab_fields`) ; appels dans `main.rs` |
 | Chargement en arrière-plan déclenché par l'interface | `actions.rs` (`make_*`, `Actions::new`) |
 | Messages du thread audio ou des tâches de fond | `events.rs` (`Cmd` / `Event`) ; `handlers/` (`handle_event` aiguille) |
-| Téléchargements mp3 (album, lot, liste de la Collection ou de l'Explorer, playlist, dossier) | `downloads.rs` ; liste d'albums d'une playlist : `local::album_urls`, `Playlist::album_urls` |
-| Menu contextuel des lignes (clic droit, ⋮), ♥ ; menu des lignes de l'onglet Téléchargés (`make_local_menu`) | `list_menu.rs` |
-| Onglet Playlists (playlists locales + du compte, sélecteur de sources) ; actions des playlists locales (renommer, supprimer, déplacer, retirer, ajouter à une playlist : `run_local`, `add_local_popover`) | `playlists_page.rs` (lignes, filtre, `PlaylistView::replace_local` / `replace_online`) ; `local_playlists.rs` (`handle_local_action`) ; lecture du fichier : `actions.rs` (`make_rebuild_playlists`), résultat : `Event::LocalPlaylists` |
+| Téléchargements mp3 (album, lot, liste de la Collection ou de l'Explorer, playlist, dossier) | `downloads.rs` ; liste d'albums d'une playlist : `offline_playlists::album_urls`, `Playlist::album_urls` |
+| Menu contextuel des lignes (clic droit, ⋮), ♥ ; menu des lignes de l'onglet Téléchargés (`make_offline_menu`) | `list_menu/` (`mod.rs` : `make_row_menu`, `make_offline_menu`, `toggle_wishlist` ; `remote.rs` et `downloaded.rs` : entrées des menus) |
+| Onglet Playlists (playlists locales + du compte, sélecteur de sources) ; actions des playlists locales (renommer, supprimer, déplacer, retirer, ajouter à une playlist : `run_local`, `add_local_popover`) | `playlists_page/` (`mod.rs` : `PlaylistView::replace_local` / `replace_online` ; `page.rs` : construction, filtre ; `rows.rs` : lignes et actions de leurs boutons) ; `local_playlists.rs` (`handle_local_action`) ; lecture du fichier : `actions.rs` (`make_rebuild_playlists`), résultat : `Event::LocalPlaylists` |
 | Filtres texte / lieu / tag ; lecture des lieux et tags en fond | `collection/filters.rs` ; `collection/workers.rs` |
 | Regroupement par artiste | `collection/tree.rs` |
 | Pochettes (textures, échecs, cache disque) | `cover_cache.rs` ; noyau : `covers.rs` |
-| Lecture, file, ordre aléatoire / répétition | `player.rs`, `requests.rs` (demandes de lecture, testées sans audio), `sequence.rs` (noyau) ; thread audio : `audio.rs` ; MPRIS : `mpris.rs` |
+| Lecture, file, ordre aléatoire / répétition | `player/` (`mod.rs` : `Player` ; `playback.rs` : `Playback`, gapless ; `prefetch.rs` : pré-téléchargement), `requests.rs` (demandes de lecture, testées sans audio), `sequence.rs` (noyau) ; thread audio : `audio.rs` ; MPRIS : `mpris.rs` |
 | Réseau Bandcamp : requêtes / analyse des pages | `bandcamp/http.rs` / `bandcamp/parse.rs` |
-| Albums téléchargés (disque, index, tailles, pistes attendues) ; onglet Téléchargés (liste, tri, dossier, pastille « Incomplet ») | `offline/` ; `local_page.rs` |
+| Albums téléchargés (disque, index, tailles, pistes attendues) ; onglet Téléchargés (liste, tri, dossier, pastille « Incomplet ») | `offline/` ; `offline_page/` (`mod.rs` : vue et filtre ; `rows.rs` : lignes ; `folders.rs` : actions sur les dossiers) |
 | Sous-commandes du client terminal | `main.rs` (racine de `src/`) |
 | Threads, verrous, ordre des verrous | `THREADS.md` |
 | Ajout fréquent pas à pas (événement, sous-commande, onglet, téléchargement) | `docs/RECETTES.md` |
@@ -95,7 +102,7 @@ Lance seulement `cargo fmt --check` et `bash scripts/check-docs.sh` : ni l'un ni
 
 ## Interface GTK, recettes, environnement : documents à part
 Ces trois sujets ont leur page, à lire **quand tu touches à ce domaine** (pas besoin de tout lire avant de commencer) :
-- `docs/INTERFACE-GTK.md` : où toucher dans l'interface (`ui.rs`, `wiring.rs`, `events.rs`, `handlers/`, `actions.rs`), ne jamais bloquer le fil GTK,
+- `docs/INTERFACE-GTK.md` : où toucher dans l'interface (`ui.rs`, `wiring/`, `events.rs`, `handlers/`, `actions.rs`), ne jamais bloquer le fil GTK,
   `DoneGuard`, téléchargements (`downloads.rs`), boutons de l'en-tête (`sync_header_buttons`), taille minimale de la fenêtre.
 - `docs/RECETTES.md` : nouvel événement, nouvelle sous-commande du client terminal, nouveau téléchargement, nouvel onglet, nouvelle API publique du noyau.
 - `docs/ENVIRONNEMENT.md` : compiler sans `rustup` (Rust versionné des dépôts, `PATH`), durée de la première compilation, test de fumée, mesures.
@@ -111,7 +118,7 @@ Ces trois sujets ont leur page, à lire **quand tu touches à ce domaine** (pas 
   terminal) depuis le thread audio.
 - Un fichier de la personne qu'on relit pour le modifier puis le réécrire (config, index) se lit par `fsutil::load_json_for_update` : un fichier
   illisible est mis de côté (`<nom>.corrupt-<date>`), jamais écrasé par un `unwrap_or_default()` suivi d'un `save`. `load_json` reste pour la
-  simple consultation. Les playlists locales (`local.rs`) refusent de réécrire un fichier illisible.
+  simple consultation. Les playlists locales (`offline_playlists/`) refusent de réécrire un fichier illisible.
 - Pochettes en échec : cache négatif de durée `FAILED_RETRY_DELAY` dans `cover_cache.rs`, pour ne pas les retélécharger à chaque
   défilement. Ne le contourne pas en vidant `requested` ailleurs que dans `CoverCache`.
 - Redirections HTTP : suivies à la main, adresse relative résolue par `join_location` (`bandcamp/http.rs`). Le cookie de compte n'est envoyé qu'aux domaines bandcamp.com. Les fichiers de configuration et de cache s'écrivent par

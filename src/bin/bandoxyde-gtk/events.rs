@@ -81,15 +81,15 @@ pub(crate) enum Event {
     /// demandes se suivent de près.
     LocalPlaylists {
         generation: u32,
-        result: Result<Vec<local::LocalPlaylist>, String>,
+        result: Result<Vec<offline_playlists::LocalPlaylist>, String>,
     },
     /// Suppression d'albums téléchargés (un ou plusieurs) ; message pour toast. Relit l'onglet Téléchargés même en cas d'erreur
     /// (une suppression en lot peut avoir réussi en partie).
-    LocalAlbumsChanged(Result<String, String>),
+    OfflineAlbumsChanged(Result<String, String>),
     /// Albums téléchargés, dossier de téléchargement courant et pages déjà téléchargées (dans ce dossier ou dans un ancien : lus sur disque en arrière-plan).
-    /// L'interface garde ce dossier et ces pages en mémoire (`LocalView`) : le fil GTK ne relit ni la config ni l'index.
-    LocalAlbums {
-        albums: Vec<offline::LocalAlbum>,
+    /// L'interface garde ce dossier et ces pages en mémoire (`OfflineView`) : le fil GTK ne relit ni la config ni l'index.
+    OfflineAlbums {
+        albums: Vec<offline::OfflineAlbum>,
         dir: std::path::PathBuf,
         /// URL de page → racine et dossier de l'album, pour toutes les racines de lecture, pas seulement `dir`
         /// (voir `offline::downloaded_pages`).

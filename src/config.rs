@@ -60,8 +60,8 @@ pub struct Config {
     #[serde(default, skip_serializing_if = "PlaylistSources::is_all")]
     pub playlists_sources: PlaylistSources,
     /// Onglet Téléchargés : artistes classés par dernier téléchargement (sinon de A à Z).
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub local_sort_recent: bool,
+    #[serde(default, rename = "local_sort_recent", skip_serializing_if = "std::ops::Not::not")]
+    pub offline_sort_recent: bool,
 }
 
 fn base_dir() -> Option<PathBuf> {
@@ -141,8 +141,8 @@ pub fn set_sort_az(wishlist: bool, az: bool) -> Result<()> {
 }
 
 /// Enregistre l'ordre des artistes de l'onglet Téléchargés : par dernier téléchargement (`recent`) ou de A à Z.
-pub fn set_local_sort_recent(recent: bool) -> Result<()> {
-    update(|c| c.local_sort_recent = recent)
+pub fn set_offline_sort_recent(recent: bool) -> Result<()> {
+    update(|c| c.offline_sort_recent = recent)
 }
 
 /// Enregistre les sources affichées par l'onglet Playlists.
@@ -200,11 +200,11 @@ mod tests {
     fn ordre_des_telecharges_a_z_par_defaut_et_sans_effet_sur_le_reste() {
         let base = std::env::temp_dir().join(format!("bandoxyde-test-config-local-sort-{}", std::process::id()));
         let _ = fs::remove_dir_all(&base);
-        assert!(!load_in(&base).local_sort_recent);
-        let c = Config { download_dir: Some(PathBuf::from("/tmp/ma-musique")), local_sort_recent: true, ..Config::default() };
+        assert!(!load_in(&base).offline_sort_recent);
+        let c = Config { download_dir: Some(PathBuf::from("/tmp/ma-musique")), offline_sort_recent: true, ..Config::default() };
         save_in(&base, &c).unwrap();
         let back = load_in(&base);
-        assert!(back.local_sort_recent);
+        assert!(back.offline_sort_recent);
         assert_eq!(back.download_dir, Some(PathBuf::from("/tmp/ma-musique")));
         let _ = fs::remove_dir_all(&base);
     }
@@ -217,7 +217,7 @@ mod tests {
         let changes: [fn(&mut Config); 5] = [
             |c| c.collection_sort_az = true,
             |c| c.wishlist_sort_az = true,
-            |c| c.local_sort_recent = true,
+            |c| c.offline_sort_recent = true,
             |c| c.playlists_sources = PlaylistSources::Online,
             |c| c.download_dir = Some(PathBuf::from("/tmp/ma-musique")),
         ];
@@ -232,7 +232,7 @@ mod tests {
             }
         });
         let c = load_in(&base);
-        assert!(c.collection_sort_az && c.wishlist_sort_az && c.local_sort_recent);
+        assert!(c.collection_sort_az && c.wishlist_sort_az && c.offline_sort_recent);
         assert_eq!(c.playlists_sources, PlaylistSources::Online);
         assert_eq!(c.download_dir, Some(PathBuf::from("/tmp/ma-musique")));
         let _ = fs::remove_dir_all(&base);

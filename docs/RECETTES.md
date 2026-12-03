@@ -13,7 +13,7 @@ Marches à suivre pour les ajouts fréquents (événement, sous-commande, télé
   confirmation, ni le bandeau, ni le message de fin (`BatchSummary::message`) : un téléchargement doit se comporter pareil quel que soit
   le bouton, et le bouton « Annuler » du bandeau doit rester valable pour tous.
 - **Nouvel onglet** : module de page (`build_xxx_page`) avec `mod x;` dans `main.rs` et sa ligne dans `prelude.rs` ; champ dans `Ui` et
-  `view_stack.add_titled_with_icon` dans `Ui::build` ; entrée dans `TABS` et `tab_fields` (`wiring.rs`) ; fonction `wire_xxx` appelée depuis `main.rs`.
+  `view_stack.add_titled_with_icon` dans `Ui::build` ; entrée dans `TABS` et `tab_fields` (`wiring/shortcuts.rs`) ; fonction `wire_xxx` appelée depuis `main.rs`.
   Les raccourcis Ctrl+1…6 de `wire_shortcuts` ont leurs bornes écrites en dur (codes de touches 10 à 15, chiffres 1 à 6) : à étendre, et le
   tableau des raccourcis du README aussi.
 - **Nouvelle fonction ou type public du noyau** : un `///` (une phrase sur le contrat) ; dans `bandcamp/` ou `offline/`, ajoute-le aussi à la liste

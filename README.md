@@ -190,7 +190,7 @@ Test MPRIS : `playerctl -p io.github.bandoxyde status` · `playerctl -p io.githu
   un bouton **⤓** (tout à droite de la ligne Tout / Artistes / Albums / Morceaux en recherche ; de la ligne Tag / Lieu / ↻ en discover) télécharge en mp3 les albums et morceaux affichés (filtre Tout / Albums / Morceaux
   compris, artistes exclus : leurs albums se téléchargent par le menu de leur ligne), avec la même confirmation, le même bandeau et le même
   bilan que les autres téléchargements en lot (voir « Hors ligne ») ;
-  debounce `SEARCH_DEBOUNCE` (`wiring.rs`) ; **un clic sur un artiste affiche la liste de ses sorties** (albums + singles, grille `#music-grid`
+  debounce `SEARCH_DEBOUNCE` (`wiring/explorer.rs`) ; **un clic sur un artiste affiche la liste de ses sorties** (albums + singles, grille `#music-grid`
   de sa page `/music`, ou repli par recherche filtrée sur le nom du band si la page redirige)) ;
   sinon discover avec filtres
   tri (nouveautés, best-sellers) / tag(s) (champ libre : un genre s'y saisit comme un tag) / **lieu** / **période** et « Charger plus ».
@@ -370,14 +370,14 @@ Pendant la lecture, `pw-top` (PipeWire) montre la fréquence réellement utilis�
   d'origine de la piste (une seule fois) pour obtenir une adresse fraîche, avec ton cookie si tu es connecté. Si cela échoue aussi, la
   piste est **sautée** (signalée) et la suivante est essayée : le saut fonctionne dans tous les modes (normal, aléatoire, répétition).
 - Infos d'album mises en cache sur disque (`~/.cache/bandoxyde/albums/`, fraîcheur `FRESH_SECS` dans `infocache.rs`, entrées périmées rafraîchies en arrière-plan) : en lecture de playlist, l'en-tête reprend les infos de l'album de la piste **instantanément** dès la deuxième lecture.
-- La piste suivante est pré-téléchargée en arrière-plan (`MAX_PREFETCH_TRIES` tentatives max par piste dans `player.rs`, un seul téléchargement à la fois par piste). Les octets
+- La piste suivante est pré-téléchargée en arrière-plan (`MAX_PREFETCH_TRIES` tentatives max par piste dans `player/prefetch.rs`, un seul téléchargement à la fois par piste). Les octets
   sont repérés par l'**identité de la piste** (son flux ou son fichier), jamais par sa position dans la file : changer d'album ne peut donc pas
   faire jouer la piste d'un autre album. Les infos d'album des pistes à venir sont pré-chargées dans le même cache, sans bloquer l'interface.
   Demander une piste que le pré-téléchargement est en train de charger **attend ce téléchargement** (au plus `PREFETCH_WAIT`) au lieu d'en
   lancer un second ; un fil de pré-téléchargement qui panique lève quand même sa réservation. **Répéter le morceau** et un clic sur la ligne
   jouée relancent la piste depuis la mémoire, sans la retélécharger.
-- **Lecture gapless** : à moins de `GAPLESS_AHEAD_SECS` (`player.rs`) de la fin d'une piste, la suivante (déjà pré-téléchargée) est ajoutée à la suite dans le même sink rodio — aucun blanc entre les pistes quand leur format est identique à la sortie (cas général : mp3 44,1 kHz stéréo). Sinon (fréquence/canaux différents), repli sur le remplacement de sink habituel. Désactivable avec la variable d'environnement `BANDOXYDE_NOGAPLESS=1`.
-- Lecture d'une playlist locale : les pages de ses entrées sont rechargées en parallèle borné (`LOAD_THREADS` threads, `local.rs`).
+- **Lecture gapless** : à moins de `GAPLESS_AHEAD_SECS` (`player/playback.rs`) de la fin d'une piste, la suivante (déjà pré-téléchargée) est ajoutée à la suite dans le même sink rodio — aucun blanc entre les pistes quand leur format est identique à la sortie (cas général : mp3 44,1 kHz stéréo). Sinon (fréquence/canaux différents), repli sur le remplacement de sink habituel. Désactivable avec la variable d'environnement `BANDOXYDE_NOGAPLESS=1`.
+- Lecture d'une playlist locale : les pages de ses entrées sont rechargées en parallèle borné (`LOAD_THREADS` threads, `offline_playlists/resolve.rs`).
 - Caches disque plafonnés : pochettes `MAX_COVER_FILES` fichiers dans `covers.rs` (éviction des **moins récemment utilisées** : chaque lecture depuis le cache rafraîchit la date du fichier), infos d'album `MAX_ENTRIES` dans `infocache.rs` (éviction des plus anciennes). Le ménage ne se fait que toutes les `EVICT_EVERY` écritures, valeur de `fsutil.rs` (et à la première de chaque lancement) : le plafond peut être dépassé de `EVICT_EVERY − 1` fichiers au plus entre deux ménages. Textures en mémoire : `MAX_TEXTURES`.
 - Écritures atomiques (tmp unique + rename) en 0600 ; celles des données de la personne (playlists, index des téléchargements, réglages) sont en plus durables (`fsync`), et un `index.json` ou un `config.json` illisible est mis de côté (`<nom>.corrupt-<date>`) avant d'être réécrit, au lieu d'être écrasé (les playlists locales illisibles ne sont jamais réécrites : erreur affichée) ; les pochettes ne sont mises en cache que si les octets ressemblent à une image (magic JPEG/PNG/GIF/WebP), et une pochette en échec peut être réessayée plus tard.
 - Redirections HTTP suivies à la main (le cookie n'est jamais envoyé hors de bandcamp.com) ; une adresse de redirection relative (`/x`, `x`, `//hote/x`) est résolue par rapport à la page d'origine.
