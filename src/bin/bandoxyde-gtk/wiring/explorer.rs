@@ -185,7 +185,7 @@ fn wire_explorer_search(ui: &Ui, act: &Actions) {
                         }
                         // Vue artiste en cours : une recherche avec le même nom est ignorée.
                         let shown_artist = artist_guard.take();
-                        if !shown_artist.is_empty() && library::fold(&text) == library::fold(&shown_artist) {
+                        if !shown_artist.is_empty() && text::fold(&text) == text::fold(&shown_artist) {
                             return;
                         }
                         if text.trim().is_empty() {

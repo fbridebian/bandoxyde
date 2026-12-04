@@ -89,7 +89,7 @@ pub(super) fn build_filter(
 
 /// Vrai si `e` satisfait à la fois la recherche libre, le lieu et le tag (requêtes déjà passées par `fold`, vides = sans condition).
 fn entry_matches(e: &ListEntry, query: &str, loc_query: &str, tag_query: &str, locs: &LocFilter) -> bool {
-    library::words_match(&e.hay, query) && location_matches(e, loc_query, locs) && tag_matches(&e.item, tag_query, locs)
+    text::words_match(&e.hay, query) && location_matches(e, loc_query, locs) && tag_matches(&e.item, tag_query, locs)
 }
 
 /// Vrai si le lieu de l'artiste de `it` contient tous les mots de la requête (déjà passée par `fold`).
@@ -106,7 +106,7 @@ fn location_matches(e: &ListEntry, folded_query: &str, locs: &LocFilter) -> bool
 
 /// Tags d'un élément sous la forme stockée en mémoire : passés par `fold`, séparés par des espaces.
 pub(crate) fn fold_tags(tags: &[String]) -> String {
-    library::fold(&tags.join(" "))
+    text::fold(&tags.join(" "))
 }
 
 /// Vrai si les tags de `it` contiennent tous les mots de la requête (déjà passée par `fold`).
@@ -250,8 +250,8 @@ mod tests {
     /// Table avec le lieu de l'artiste de `URL` et les tags de `URL`.
     fn locs(place: Option<&str>, tags: Option<&str>) -> LocFilter {
         let key = locations::artist_key(URL).unwrap();
-        let map = place.map(|p| (key, (p.to_string(), library::fold(p)))).into_iter().collect();
-        let tags = tags.map(|t| (URL.to_string(), library::fold(t))).into_iter().collect();
+        let map = place.map(|p| (key, (p.to_string(), text::fold(p)))).into_iter().collect();
+        let tags = tags.map(|t| (URL.to_string(), text::fold(t))).into_iter().collect();
         LocFilter::new(map, tags)
     }
 

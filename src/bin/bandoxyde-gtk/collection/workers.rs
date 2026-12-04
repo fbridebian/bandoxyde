@@ -45,7 +45,7 @@ impl LocFilter {
         let map = locations::load()
             .into_iter()
             .map(|(k, v)| {
-                let folded = library::fold(&v);
+                let folded = text::fold(&v);
                 (k, (v, folded))
             })
             .collect();

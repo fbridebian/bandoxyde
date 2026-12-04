@@ -184,8 +184,8 @@ pub fn parse_discover(raw: &str, page: u32) -> Result<DiscoverPage> {
 /// et ancienneté maximale en jours (via la date de sortie). `max_age_days = 0` = sans limite.
 pub fn item_matches(it: &DiscoverItem, location_query: &str, max_age_days: u32, now: i64) -> bool {
     if !location_query.trim().is_empty() {
-        let loc = crate::library::fold(it.location.as_deref().unwrap_or(""));
-        let q = crate::library::fold(location_query);
+        let loc = crate::text::fold(it.location.as_deref().unwrap_or(""));
+        let q = crate::text::fold(location_query);
         if !q.split_whitespace().all(|w| loc.contains(w)) {
             return false;
         }

@@ -39,7 +39,7 @@ pub fn fetch(item_url: &str) -> Result<Vec<String>> {
 
 /// Vrai si `folded_tags` (tags passés par `fold`, séparés par des espaces) contient tous les mots de la requête.
 pub fn matches(folded_tags: &str, folded_query: &str) -> bool {
-    crate::library::words_match(folded_tags, folded_query)
+    crate::text::words_match(folded_tags, folded_query)
 }
 
 #[cfg(test)]

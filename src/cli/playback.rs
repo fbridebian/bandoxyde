@@ -4,7 +4,7 @@
 use anyhow::Result;
 use bandoxyde::account::Account;
 use bandoxyde::player::{Playback, Player, Poll};
-use bandoxyde::{bandcamp, infocache, library, offline, playlists, secrets};
+use bandoxyde::{bandcamp, infocache, offline, playlists, secrets, text};
 use std::io::BufRead;
 use std::sync::mpsc;
 use std::thread;
@@ -179,10 +179,10 @@ fn announce_skipped(p: &mut Player) {
 }
 
 fn list_queue(p: &Player, query: &str) {
-    let q = library::fold(query);
+    let q = text::fold(query);
     let mut shown = 0;
     for (i, t) in p.queue().iter().enumerate() {
-        if !q.is_empty() && !library::words_match(&library::fold(&format!("{} {} {}", t.title, t.artist, t.album)), &q) {
+        if !q.is_empty() && !text::words_match(&text::fold(&format!("{} {} {}", t.title, t.artist, t.album)), &q) {
             continue;
         }
         let mark = if i == p.current_index() { "▶" } else { " " };

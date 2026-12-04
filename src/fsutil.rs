@@ -73,6 +73,12 @@ pub(crate) fn data_base() -> Option<PathBuf> {
     xdg_base("XDG_DATA_HOME", ".local/share")
 }
 
+/// Répertoire de téléchargement par défaut dédié à l'application (`<data>/bandoxyde/music`).
+pub(crate) fn data_root() -> Result<PathBuf> {
+    let base = data_base().context("HOME non défini")?;
+    Ok(base.join("bandoxyde").join("music"))
+}
+
 /// Hash FNV-1a 64 bits d'une chaîne : stable d'une version de Rust à l'autre (contrairement à
 /// `DefaultHasher`, dont l'algorithme n'est pas garanti), donc adapté aux noms de fichiers de cache.
 pub(crate) fn stable_hash(s: &str) -> u64 {

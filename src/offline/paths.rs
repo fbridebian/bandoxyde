@@ -1,22 +1,15 @@
 //! Chemins des téléchargements : répertoires de lecture hors ligne, noms de fichiers sûrs, dossier d'un album.
 
 use crate::bandcamp::{Album, AlbumInfo};
-use anyhow::{Context, Result};
 use std::fs;
 use std::path::{Path, PathBuf};
-
-/// Répertoire de téléchargement par défaut dédié à l'application.
-pub fn data_root() -> Result<PathBuf> {
-    let base = crate::fsutil::data_base().context("HOME non défini")?;
-    Ok(base.join("bandoxyde").join("music"))
-}
 
 /// Racines consultées pour la lecture hors ligne : le répertoire de téléchargement
 /// configuré d'abord, puis le répertoire par défaut de l'appli s'il est différent
 /// (les albums téléchargés avant un changement de réglage restent trouvés).
 pub fn offline_roots() -> Vec<PathBuf> {
     let mut roots = vec![crate::config::download_dir()];
-    if let Ok(def) = data_root() {
+    if let Ok(def) = crate::fsutil::data_root() {
         if !roots.contains(&def) {
             roots.push(def);
         }

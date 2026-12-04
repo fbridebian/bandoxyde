@@ -201,11 +201,11 @@ pub(crate) fn wire_queue_search(ui: &Ui) {
         #[strong]
         rows,
         move |s| {
-            let q = library::fold(s.text().trim());
+            let q = text::fold(s.text().trim());
             let tr = tracks.borrow();
             for (i, (row, _)) in rows.borrow().iter().enumerate() {
                 let Some(t) = tr.get(i) else { continue };
-                let visible = q.is_empty() || library::words_match(&library::fold(&format!("{} {} {}", t.title, t.artist, t.album)), &q);
+                let visible = q.is_empty() || text::words_match(&text::fold(&format!("{} {} {}", t.title, t.artist, t.album)), &q);
                 row.set_visible(visible);
             }
         }

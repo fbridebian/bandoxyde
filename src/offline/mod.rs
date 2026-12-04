@@ -9,7 +9,7 @@
 //! Contenu (les noms publics sont ré-exportés explicitement ci-dessous : une nouvelle fonction ou un nouveau type public doit
 //! être ajouté à la liste `pub use` de son module ; les éléments `pub(super)` s'importent par leur chemin :
 //! `super::index::save_index`) :
-//! - `paths.rs` : dossiers (`data_root`, `offline_roots`), noms sûrs (`sanitize`), dossier d'un album (`album_dir_for`) ;
+//! - `paths.rs` : dossiers (`offline_roots`), noms sûrs (`sanitize`), dossier d'un album (`album_dir_for`) ;
 //! - `index.rs` : `index.json` (`Index`, `IndexEntry` : dossier, pistes obtenues et attendues, `load_index`, `shared_index`, `is_downloaded`, `downloaded_dir`, `DownloadedPage`, `downloaded_pages`) ;
 //! - `download.rs` : écriture d'un album (`download_album`, qui rend un `DownloadedAlbum` : dossier, pistes obtenues, pistes en échec ; `download_album_with` ajoute un suivi piste par piste et l'annulation) ;
 //! - `albums.rs` : relecture (`album_from_dir`, `try_load_album`), liste de l'onglet Téléchargés (`OfflineAlbum` : taille, pistes attendues ;
@@ -27,4 +27,4 @@ pub use albums::{
 };
 pub use download::{download_album, download_album_with, DownloadCancelled, DownloadedAlbum};
 pub use index::{downloaded_dir, downloaded_pages, is_downloaded, load_index, shared_index, DownloadedPage, Index, IndexEntry};
-pub use paths::{album_dir_for, data_root, offline_roots, sanitize};
+pub use paths::{album_dir_for, offline_roots, sanitize};

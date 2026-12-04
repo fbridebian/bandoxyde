@@ -81,7 +81,7 @@ pub(crate) fn build_playlist_page(covers: Rc<CoverCache>, on_login: impl Fn() + 
         #[strong]
         pv,
         move |s| {
-            *pv.query.borrow_mut() = library::fold(s.text().trim());
+            *pv.query.borrow_mut() = text::fold(s.text().trim());
             pv.filter.changed(gtk::FilterChange::Different);
             if pv.filtered.n_items() > 0 {
                 pv.view.scroll_to(0, gtk::ListScrollFlags::NONE, None);
@@ -116,8 +116,8 @@ fn build_filter(query: &Rc<RefCell<String>>, show_local: &Rc<Cell<bool>>, show_o
         let Some(o) = obj.downcast_ref::<glib::BoxedAnyObject>() else { return true };
         let node = o.borrow::<PlNode>();
         match &*node {
-            PlNode::Playlist(p) => show_online.get() && library::words_match(&p.hay, &query.borrow()),
-            PlNode::Local(l) => show_local.get() && library::words_match(&l.hay, &query.borrow()),
+            PlNode::Playlist(p) => show_online.get() && text::words_match(&p.hay, &query.borrow()),
+            PlNode::Local(l) => show_local.get() && text::words_match(&l.hay, &query.borrow()),
             _ => true,
         }
     })

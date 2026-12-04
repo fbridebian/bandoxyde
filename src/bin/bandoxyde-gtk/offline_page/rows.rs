@@ -80,7 +80,7 @@ pub(super) fn build_artist_group(
     for a in items {
         let arow = build_album_row(a, ev_tx, menu, &mut pending);
         row.add_row(&arow);
-        rows.push(AlbumRow { row: arow, hay: library::fold(&format!("{} {}", a.title, a.artist)), tracks: a.tracks, bytes: a.bytes });
+        rows.push(AlbumRow { row: arow, hay: text::fold(&format!("{} {}", a.title, a.artist)), tracks: a.tracks, bytes: a.bytes });
     }
     // Le clic droit sur un album ouvre le menu de l'album, pas celui de l'artiste.
     let album_rows = rows.iter().map(|r| r.row.clone().upcast::<gtk::Widget>()).collect();
@@ -98,7 +98,7 @@ pub(super) fn build_artist_group(
             }
         }
     ));
-    let folded_artist = library::fold(&artist_name);
+    let folded_artist = text::fold(&artist_name);
     row.set_expanded(open.contains(&folded_artist));
     AlbumGroup { row, artist: folded_artist, albums: rows }
 }

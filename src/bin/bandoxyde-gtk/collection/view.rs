@@ -284,7 +284,7 @@ fn connect_signals(lv: &Rc<ListView>, sort_dd: &gtk::DropDown) {
     lv.search.connect_search_changed({
         let lv = lv.clone();
         move |s| {
-            *lv.query.borrow_mut() = library::fold(s.text().trim());
+            *lv.query.borrow_mut() = text::fold(s.text().trim());
             apply_filter(&lv);
         }
     });
@@ -295,7 +295,7 @@ fn connect_signals(lv: &Rc<ListView>, sort_dd: &gtk::DropDown) {
         #[strong]
         lv,
         move |e| {
-            *lv.loc_query.borrow_mut() = library::fold(e.text().trim());
+            *lv.loc_query.borrow_mut() = text::fold(e.text().trim());
             let lv = lv.clone();
             debounce.call(FILTER_DEBOUNCE, move || apply_filter(&lv));
         }
@@ -306,7 +306,7 @@ fn connect_signals(lv: &Rc<ListView>, sort_dd: &gtk::DropDown) {
         #[strong]
         lv,
         move |e| {
-            *lv.tag_query.borrow_mut() = library::fold(e.text().trim());
+            *lv.tag_query.borrow_mut() = text::fold(e.text().trim());
             let lv = lv.clone();
             debounce.call(FILTER_DEBOUNCE, move || apply_filter(&lv));
         }

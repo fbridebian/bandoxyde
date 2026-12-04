@@ -82,7 +82,7 @@ pub(crate) struct PlaylistRow {
 impl PlaylistRow {
     /// Résumé de playlist avec son texte de recherche normalisé.
     pub(crate) fn new(summary: PlaylistSummary) -> Self {
-        let hay = library::fold(&summary.title);
+        let hay = text::fold(&summary.title);
         Self { summary, hay }
     }
 }
@@ -104,7 +104,7 @@ pub(crate) struct LocalRow {
 impl LocalRow {
     /// Playlist locale avec son texte de recherche normalisé.
     pub(crate) fn new(playlist: offline_playlists::LocalPlaylist) -> Self {
-        let hay = library::fold(&playlist.name);
+        let hay = text::fold(&playlist.name);
         Self { playlist, hay }
     }
 }

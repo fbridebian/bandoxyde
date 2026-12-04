@@ -9,7 +9,7 @@ pub(crate) use bandoxyde::offline;
 pub(crate) use bandoxyde::offline_playlists;
 pub(crate) use bandoxyde::player::{Playback, Player, Poll, Progress, RepeatMode};
 pub(crate) use bandoxyde::playlists::{PlaylistPage, PlaylistSummary};
-pub(crate) use bandoxyde::{covers, infocache, locations, now_secs, secrets, tags};
+pub(crate) use bandoxyde::{covers, infocache, locations, now_secs, secrets, tags, text};
 pub(crate) use gtk::glib;
 pub(crate) use mpris_server::{LoopStatus, Metadata, PlaybackStatus, Player as MprisPlayer, Time, TrackId};
 pub(crate) use std::cell::{Cell, RefCell};

@@ -254,8 +254,8 @@ impl OfflineView {
         let mut groups: Vec<AlbumGroup> = vec![];
         let mut start = 0;
         while start < albums.len() {
-            let key = library::fold(&albums[start].artist);
-            let end = albums[start..].iter().position(|a| library::fold(&a.artist) != key).map_or(albums.len(), |p| start + p);
+            let key = text::fold(&albums[start].artist);
+            let end = albums[start..].iter().position(|a| text::fold(&a.artist) != key).map_or(albums.len(), |p| start + p);
             let group = build_artist_group(&albums[start..end], &open, &self.ev_tx, &self.covers, &self.menu);
             start = end;
             self.list.append(&group.row);
@@ -273,7 +273,7 @@ impl OfflineView {
 /// Filtre : un artiste reste affiché si son nom ou l'un de ses albums contient tous les mots de la requête ; si c'est son nom,
 /// tous ses albums restent affichés. Un filtre actif déplie les artistes retenus. Met aussi à jour la ligne d'état.
 fn apply_album_filter(search: &gtk::SearchEntry, groups: &RefCell<Vec<AlbumGroup>>, status: &gtk::Label) {
-    let q = library::fold(search.text().trim());
+    let q = text::fold(search.text().trim());
     let words: Vec<&str> = q.split_whitespace().collect();
     let all_in = |hay: &str| words.iter().all(|w| hay.contains(w));
     let (mut shown, mut total, mut tracks) = (0, 0, 0);

@@ -11,7 +11,7 @@ pub(super) fn on_bg_reads(ui: &Ui, ev: Event) {
             match result {
                 Ok(loc) => {
                     let raw = loc.unwrap_or_default();
-                    let folded = library::fold(&raw);
+                    let folded = text::fold(&raw);
                     locs.map.borrow_mut().insert(origin, (raw, folded));
                 }
                 Err(_) => {

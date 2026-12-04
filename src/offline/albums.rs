@@ -87,21 +87,21 @@ fn dir_bytes(dir: &Path) -> u64 {
     entries.filter_map(|e| e.ok()?.metadata().ok()).filter(|m| m.is_file()).map(|m| m.len()).sum()
 }
 
-/// Range les albums pour l'affichage, par artiste (nom plié par `library::fold`, comme le regroupement de l'interface : les albums
+/// Range les albums pour l'affichage, par artiste (nom plié par `text::fold`, comme le regroupement de l'interface : les albums
 /// d'un artiste se suivent). `recent_first` faux : artistes de A à Z, albums par titre. Vrai : l'artiste dont un album a été
 /// téléchargé le plus récemment d'abord, et ses albums du plus récent au plus ancien.
 pub fn sort_albums(albums: &mut [OfflineAlbum], recent_first: bool) {
     if !recent_first {
-        albums.sort_by_cached_key(|a| (crate::library::fold(&a.artist), a.title.to_lowercase(), a.dir.clone()));
+        albums.sort_by_cached_key(|a| (crate::text::fold(&a.artist), a.title.to_lowercase(), a.dir.clone()));
         return;
     }
     let mut newest: HashMap<String, u64> = HashMap::new();
     for a in albums.iter() {
-        let at = newest.entry(crate::library::fold(&a.artist)).or_insert(0);
+        let at = newest.entry(crate::text::fold(&a.artist)).or_insert(0);
         *at = (*at).max(a.at);
     }
     albums.sort_by_cached_key(|a| {
-        let artist = crate::library::fold(&a.artist);
+        let artist = crate::text::fold(&a.artist);
         let latest = newest.get(&artist).copied().unwrap_or(0);
         (std::cmp::Reverse(latest), artist, std::cmp::Reverse(a.at), a.title.to_lowercase(), a.dir.clone())
     });

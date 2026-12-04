@@ -6,6 +6,7 @@
 //! (les souhaits disparaissent quand on achète) ou à la demande.
 
 use crate::account::{Account, Item, ListKind, Page};
+use crate::text::{fold, words_match};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
@@ -57,15 +58,6 @@ pub fn key(it: &Item) -> String {
     }
 }
 
-/// Texte "de recherche" : minuscules et sans accents (« BÄRLIN » → « barlin », « numéro » → « numero »).
-pub fn fold(s: &str) -> String {
-    use unicode_normalization::{char::is_combining_mark, UnicodeNormalization};
-    if s.is_ascii() {
-        return s.to_ascii_lowercase(); // cas courant : ni accents à retirer ni normalisation Unicode
-    }
-    s.nfd().filter(|c| !is_combining_mark(*c)).collect::<String>().to_lowercase()
-}
-
 /// Texte dans lequel on cherche un élément : titre + artiste, passés par `fold`. À calculer une fois par
 /// élément (à son insertion dans la liste) et à réutiliser avec `words_match` à chaque saisie.
 pub fn search_text(item: &Item) -> String {
@@ -79,12 +71,6 @@ pub fn matches(item: &Item, folded_query: &str) -> bool {
         return true;
     }
     words_match(&search_text(item), folded_query)
-}
-
-/// Vrai si `folded_hay` contient chacun des mots de `folded_query` (les deux déjà passés par `fold`) ;
-/// une requête vide correspond à tout.
-pub fn words_match(folded_hay: &str, folded_query: &str) -> bool {
-    folded_query.split_whitespace().all(|w| folded_hay.contains(w))
 }
 
 fn kind_name(kind: ListKind) -> &'static str {
@@ -320,10 +306,7 @@ mod tests {
     }
 
     #[test]
-    fn fold_and_match() {
-        assert_eq!(fold("BÄRLIN"), "barlin");
-        assert_eq!(fold("Numéro 6 — Çà et là"), "numero 6 — ca et la");
-        assert_eq!(fold("物の怪 (Mononoke)"), "物の怪 (mononoke)");
+    fn search_text_and_match() {
         let it = Item { title: "Resurrection Song".into(), artist: "BÄRLIN".into(), url: None, kind: ItemKind::Track, art_url: None };
         assert!(matches(&it, ""));
         assert!(matches(&it, "barlin"));

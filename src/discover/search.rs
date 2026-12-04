@@ -75,8 +75,8 @@ pub fn artist_albums(url: &str, artist: &str) -> Result<Vec<SearchHit>> {
             return Ok(hits);
         }
     }
-    let a = crate::library::fold(artist);
-    Ok(search(artist, "")?.into_iter().filter(|h| h.kind.is_playable() && crate::library::fold(&h.band) == a).collect())
+    let a = crate::text::fold(artist);
+    Ok(search(artist, "")?.into_iter().filter(|h| h.kind.is_playable() && crate::text::fold(&h.band) == a).collect())
 }
 
 /// Analyse le `#music-grid` d'une page artiste :

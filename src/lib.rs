@@ -23,3 +23,4 @@ mod requests;
 pub mod secrets;
 pub mod sequence;
 pub mod tags;
+pub mod text;

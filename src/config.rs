@@ -1,7 +1,7 @@
 //! Configuration persistante de l'appli : `~/.config/bandoxyde/config.json` (droits 0600,
 //! écriture atomique tmp + renommage). Le répertoire de téléchargement mp3, surchargeable — par défaut
-//! `offline::data_root()` (`~/.local/share/bandoxyde/music`) —, l'ordre des artistes de Collection / Souhaits / Téléchargés et les sources affichées par
-//! l'onglet Playlists (locales, en ligne).
+//! `fsutil::data_root()` (`~/.local/share/bandoxyde/music`) —, l'ordre des artistes de Collection / Souhaits / Téléchargés et les
+//! sources affichées par l'onglet Playlists (locales, en ligne).
 
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
@@ -121,7 +121,7 @@ pub(crate) fn save_in(base: &Path, c: &Config) -> Result<()> {
 /// Répertoire de téléchargement effectif : celui enregistré, sinon le défaut de l'appli.
 pub fn download_dir() -> PathBuf {
     let configured = base_dir().and_then(|b| load_in(&b).download_dir);
-    configured.unwrap_or_else(|| crate::offline::data_root().unwrap_or_else(|_| PathBuf::from(".")))
+    configured.unwrap_or_else(|| crate::fsutil::data_root().unwrap_or_else(|_| PathBuf::from(".")))
 }
 
 /// Enregistre le répertoire de téléchargement par défaut (utilisé par CLI et GTK).
