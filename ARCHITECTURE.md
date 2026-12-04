@@ -33,7 +33,7 @@ Mets cette liste à jour si tu ajoutes, renommes ou supprimes un module.
 - `src/lock.rs`    : `lock_or_recover`, prise de verrou `Mutex` unique du noyau (reprise des données si un thread a paniqué en le tenant, avec trace sur stderr)
 - `src/fsutil.rs`  : utilitaires fichiers internes (dossiers XDG, écriture atomique en 0600 (variantes `*_durable` avec `fsync` pour les données de la personne), `load_json` / `save_json`, `load_json_for_update` (lecture avant réécriture : un fichier illisible est mis de côté), éviction des caches : ménage toutes les `EVICT_EVERY` écritures, `now_secs` : heure Unix, réexportée par `lib.rs`)
 - `src/lib.rs`     : crate `bandoxyde`, noyau partagé par le client terminal et l'interface graphique
-- `src/main.rs`    : client terminal (binaire `bandoxyde`)
+- `src/main.rs`    : client terminal (binaire `bandoxyde`) : l'aide `USAGE` et l'aiguillage des sous-commandes ; `src/cli/` : une sous-commande par fichier — `mod.rs` (ré-exports), `playback.rs` (lecture dans le terminal), `local_playlists.rs` (`local …`), `explore.rs` (`search`, `artist`, `discover`), `account.rs` (`login`, `account`, `playlists`, `offline`), `download.rs`, `inspect.rs` (`info`, `location`), `args.rs` (lecture des options, testée)
 - `data/` : fichier `.desktop` et icône SVG · `scripts/smoke-gui.sh` : test de fumée de l'interface · `scripts/check-docs.sh` : cohérence doc ↔ code et taille des fichiers, sans compiler · `Makefile` : `make check`, `make smoke`…
 - `docs/` : pages de détail pour les agents (`INTERFACE-GTK.md`, `RECETTES.md`, `ENVIRONNEMENT.md`)
 - `src/bin/bandoxyde-gtk/` : interface GTK4/libadwaita, découpée par rôle :

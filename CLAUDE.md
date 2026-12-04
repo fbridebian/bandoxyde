@@ -94,7 +94,7 @@ Lance seulement `cargo fmt --check` et `bash scripts/check-docs.sh` : ni l'un ni
 | Lecture, file, ordre aléatoire / répétition | `player/` (`mod.rs` : `Player` ; `playback.rs` : `Playback`, gapless ; `prefetch.rs` : pré-téléchargement), `requests.rs` (demandes de lecture, testées sans audio), `sequence.rs` (noyau) ; thread audio : `audio.rs` ; MPRIS : `mpris.rs` |
 | Réseau Bandcamp : requêtes / analyse des pages | `bandcamp/http.rs` / `bandcamp/parse.rs` |
 | Albums téléchargés (disque, index, tailles, pistes attendues) ; onglet Téléchargés (liste, tri, dossier, pastille « Incomplet ») | `offline/` ; `offline_page/` (`mod.rs` : vue et filtre ; `rows.rs` : lignes ; `folders.rs` : actions sur les dossiers) |
-| Sous-commandes du client terminal | `main.rs` (racine de `src/`) |
+| Sous-commandes du client terminal | `main.rs` (`USAGE` et aiguillage) ; `cli/` (une sous-commande par fichier ; `cli/args.rs` : `has_flag`, `flag_number`) |
 | Threads, verrous, ordre des verrous | `THREADS.md` |
 | Ajout fréquent pas à pas (événement, sous-commande, onglet, téléchargement) | `docs/RECETTES.md` |
 | Compiler sans `rustup`, première compilation, test de fumée | `docs/ENVIRONNEMENT.md` |
