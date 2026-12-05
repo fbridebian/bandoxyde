@@ -14,7 +14,7 @@ const PLACE_DEBOUNCE: Duration = Duration::from_millis(350);
 /// Affiche dans l'Explorer les albums d'un artiste (`url` : racine de son site). `set_text` émet `search-changed`, dont l'anti-rebond
 /// relancerait une recherche : `artist_guard` garde le nom affiché et `search_gen` annule le délai déjà programmé.
 fn show_artist(
-    xv: &ExplorerView,
+    explorer_view: &ExplorerView,
     artist_guard: &RefCell<String>,
     search_gen: &Cell<u32>,
     request_artist: &Rc<dyn Fn(String, String)>,
@@ -22,9 +22,9 @@ fn show_artist(
     name: String,
 ) {
     *artist_guard.borrow_mut() = name.clone();
-    xv.search.set_text(&name);
+    explorer_view.search.set_text(&name);
     search_gen.set(search_gen.get().wrapping_add(1));
-    xv.status.set_label(&format!("Albums de {name}…"));
+    explorer_view.status.set_label(&format!("Albums de {name}…"));
     request_artist(url, name);
 }
 
@@ -37,9 +37,9 @@ pub(crate) fn wire_explorer(ui: &Ui, act: &Actions) {
 
 /// Explorer : menu et ▶ des lignes, clic sur une ligne, clic sur le nom de l'artiste (en-tête du lecteur).
 fn wire_explorer_rows(ui: &Ui, act: &Actions) {
-    let Ui { album_header, xv, view_stack, header_url, current_page_url, artist_guard, search_gen, ev_tx, .. } = ui.clone();
+    let Ui { album_header, explorer_view, view_stack, header_url, current_page_url, artist_guard, search_gen, ev_tx, .. } = ui.clone();
     let Actions { load_url, request_artist, .. } = act.clone();
-    *xv.row_menu.borrow_mut() = Some(make_row_menu(ui, act));
+    *explorer_view.row_menu.borrow_mut() = Some(make_row_menu(ui, act));
     // ▶ des lignes : album / morceau -> lecture ; artiste -> on lit d'abord la liste de ses sorties (réseau,
     // en arrière-plan), puis `Event::ArtistUrls` lance la lecture de toute la file.
     let play_row: Rc<dyn Fn(ItemKind, String, String)> = Rc::new(glib::clone!(
@@ -61,11 +61,11 @@ fn wire_explorer_rows(ui: &Ui, act: &Actions) {
             });
         }
     ));
-    *xv.play_row.borrow_mut() = Some(play_row);
+    *explorer_view.play_row.borrow_mut() = Some(play_row);
     // Clic sur une ligne : album/morceau -> lecture ; artiste -> liste de ses sorties.
-    xv.view.connect_activate(glib::clone!(
+    explorer_view.view.connect_activate(glib::clone!(
         #[strong]
-        xv,
+        explorer_view,
         #[strong]
         load_url,
         #[strong]
@@ -75,10 +75,10 @@ fn wire_explorer_rows(ui: &Ui, act: &Actions) {
         #[strong]
         artist_guard,
         move |_, pos| {
-            let Some(obj) = xv.shown.item(pos).and_downcast::<glib::BoxedAnyObject>() else { return };
-            let row = obj.borrow::<XRow>();
+            let Some(obj) = explorer_view.shown.item(pos).and_downcast::<glib::BoxedAnyObject>() else { return };
+            let row = obj.borrow::<ExplorerRow>();
             if row.kind == ItemKind::Artist {
-                show_artist(&xv, &artist_guard, &search_gen, &request_artist, row.url.clone(), row.title.clone());
+                show_artist(&explorer_view, &artist_guard, &search_gen, &request_artist, row.url.clone(), row.title.clone());
             } else if !row.url.is_empty() {
                 load_url(row.url.clone());
             }
@@ -92,7 +92,7 @@ fn wire_explorer_rows(ui: &Ui, act: &Actions) {
         #[strong]
         view_stack,
         #[strong]
-        xv,
+        explorer_view,
         #[strong]
         request_artist,
         #[strong]
@@ -121,7 +121,7 @@ fn wire_explorer_rows(ui: &Ui, act: &Actions) {
                 return;
             }
             view_stack.set_visible_child_name("explorer");
-            show_artist(&xv, &artist_guard, &search_gen, &request_artist, bandcamp::origin_of(&page), name);
+            show_artist(&explorer_view, &artist_guard, &search_gen, &request_artist, bandcamp::origin_of(&page), name);
         }
     ));
 }
@@ -129,19 +129,19 @@ fn wire_explorer_rows(ui: &Ui, act: &Actions) {
 /// Explorer : champ de recherche de l'en-tête (avec debounce) et choix du type Tout / Artistes / Albums / Morceaux.
 /// Dès qu'on y saisit quelque chose, l'onglet Explorer passe au premier plan, sans attendre le délai.
 fn wire_explorer_search(ui: &Ui, act: &Actions) {
-    let Ui { xv, artist_guard, search_gen, view_stack, .. } = ui.clone();
+    let Ui { explorer_view, artist_guard, search_gen, view_stack, .. } = ui.clone();
     let Actions { request_search, request_discover, .. } = act.clone();
     // Changer de genre dans une recherche relance la recherche (le filtre est côté serveur). Dans la vue d'un artiste,
     // le filtre est local et déjà appliqué par `explorer`.
-    for (_, btn) in &xv.kind_btns {
+    for (_, btn) in &explorer_view.kind_btns {
         btn.connect_toggled(glib::clone!(
             #[strong]
-            xv,
+            explorer_view,
             #[strong]
             request_search,
             move |b| {
-                let text = xv.search.text().trim().to_string();
-                if b.is_active() && xv.kind_bar.is_visible() && !xv.artist_view.get() && !text.is_empty() {
+                let text = explorer_view.search.text().trim().to_string();
+                if b.is_active() && explorer_view.kind_bar.is_visible() && !explorer_view.artist_view.get() && !text.is_empty() {
                     request_search(text);
                 }
             }
@@ -150,7 +150,7 @@ fn wire_explorer_search(ui: &Ui, act: &Actions) {
     // --- Onglet Explorer : recherche globale + discover (requêtes en arrière-plan)
     // Artiste : liste de ses sorties (grille #music-grid : /album/ + /track/).
     // Recherche : debounce `SEARCH_DEBOUNCE` ; champ vide = retour au discover.
-    xv.search.connect_search_changed(glib::clone!(
+    explorer_view.search.connect_search_changed(glib::clone!(
         #[strong]
         search_gen,
         #[strong]
@@ -202,10 +202,10 @@ fn wire_explorer_search(ui: &Ui, act: &Actions) {
 
 /// Explorer : filtres de « Découvrir » (tri, période, tag, lieu), actualisation et « Charger plus ».
 fn wire_explorer_filters(ui: &Ui, act: &Actions) {
-    let Ui { xv, x_state, ev_tx, .. } = ui.clone();
+    let Ui { explorer_view, discover_next_page, ev_tx, .. } = ui.clone();
     let Actions { request_discover, .. } = act.clone();
     // Filtres discover : combos = relance page 0 ; champs texte = Entrée ; bouton refresh.
-    for combo in [&xv.sort, &xv.time] {
+    for combo in [&explorer_view.sort, &explorer_view.time] {
         combo.connect_notify_local(
             Some("selected"),
             glib::clone!(
@@ -215,15 +215,15 @@ fn wire_explorer_filters(ui: &Ui, act: &Actions) {
             ),
         );
     }
-    xv.tag.connect_activate(glib::clone!(
+    explorer_view.tag.connect_activate(glib::clone!(
         #[strong]
         request_discover,
         move |_| request_discover(0, false)
     ));
-    wire_explorer_location(&xv, &ev_tx, &request_discover);
+    wire_explorer_location(&explorer_view, &ev_tx, &request_discover);
     // Tag : changement de texte (même sans Entrée) = relance avec debounce.
     let tag_debounce = Debounce::default();
-    xv.tag.connect_changed(glib::clone!(
+    explorer_view.tag.connect_changed(glib::clone!(
         #[strong]
         request_discover,
         move |_| {
@@ -237,20 +237,20 @@ fn wire_explorer_filters(ui: &Ui, act: &Actions) {
             );
         }
     ));
-    xv.refresh_btn.connect_clicked(glib::clone!(
+    explorer_view.refresh_btn.connect_clicked(glib::clone!(
         #[strong]
         request_discover,
         move |_| request_discover(0, false)
     ));
-    xv.more_btn.connect_clicked(glib::clone!(
+    explorer_view.more_btn.connect_clicked(glib::clone!(
         #[strong]
         request_discover,
         #[strong]
-        x_state,
+        discover_next_page,
         move |_| {
-            // x_state contient la prochaine page non lue (peut être > page demandée
+            // discover_next_page contient la prochaine page non lue (peut être > page demandée
             // si des filtres ont forcé le balayage de plusieurs pages).
-            let (page, _) = *x_state.borrow();
+            let page = discover_next_page.get();
             request_discover(page, true);
         }
     ));
@@ -258,48 +258,52 @@ fn wire_explorer_filters(ui: &Ui, act: &Actions) {
 
 /// Champ « Lieu » de l'Explorer : Entrée relance la recherche ; la frappe propose des villes (recherche de lieux, avec debounce) ;
 /// en choisir une filtre côté serveur par son identifiant.
-fn wire_explorer_location(xv: &Rc<ExplorerView>, ev_tx: &async_channel::Sender<Event>, request_discover: &Rc<dyn Fn(u32, bool)>) {
-    xv.loc.connect_activate(glib::clone!(
+fn wire_explorer_location(
+    explorer_view: &Rc<ExplorerView>,
+    ev_tx: &async_channel::Sender<Event>,
+    request_discover: &Rc<dyn Fn(u32, bool)>,
+) {
+    explorer_view.loc.connect_activate(glib::clone!(
         #[strong]
-        xv,
+        explorer_view,
         #[strong]
         request_discover,
         move |_| {
-            xv.loc_pop.popdown();
+            explorer_view.loc_pop.popdown();
             request_discover(0, false);
         }
     ));
     // Champ « Lieu » : la frappe propose des villes (recherche de lieux, avec debounce) ; en choisir une filtre côté
     // serveur par son identifiant. Entrée sans choix = filtre sur le texte, côté client, comme avant.
     let loc_debounce = Debounce::default();
-    xv.loc.connect_changed(glib::clone!(
+    explorer_view.loc.connect_changed(glib::clone!(
         #[strong]
-        xv,
+        explorer_view,
         #[strong]
         ev_tx,
         #[strong]
         request_discover,
         move |e| {
-            if xv.loc_silent.get() {
+            if explorer_view.loc_silent.get() {
                 return;
             }
-            xv.loc_id.set(0); // le texte a changé : le lieu choisi ne vaut plus
+            explorer_view.loc_id.set(0); // le texte a changé : le lieu choisi ne vaut plus
             let text = e.text().trim().to_string();
             loc_debounce.call(
                 PLACE_DEBOUNCE,
                 glib::clone!(
                     #[strong]
-                    xv,
+                    explorer_view,
                     #[strong]
                     ev_tx,
                     #[strong]
                     request_discover,
                     move || {
                         if text.is_empty() {
-                            xv.loc_pop.popdown();
+                            explorer_view.loc_pop.popdown();
                             request_discover(0, false); // champ vidé : retour à « partout »
                         } else if text.chars().count() < 2 {
-                            xv.loc_pop.popdown();
+                            explorer_view.loc_pop.popdown();
                         } else {
                             spawn_event(&ev_tx, move || {
                                 let result = discover::search_places(&text, 10).map_err(err_text);
@@ -311,19 +315,19 @@ fn wire_explorer_location(xv: &Rc<ExplorerView>, ev_tx: &async_channel::Sender<E
             );
         }
     ));
-    xv.loc_list.connect_row_activated(glib::clone!(
+    explorer_view.loc_list.connect_row_activated(glib::clone!(
         #[strong]
-        xv,
+        explorer_view,
         #[strong]
         request_discover,
         move |_, row| {
-            let Some(place) = xv.loc_places.borrow().get(row.index() as usize).cloned() else { return };
-            xv.loc_silent.set(true);
-            xv.loc.set_text(&place.fullname);
-            xv.loc.set_position(-1);
-            xv.loc_silent.set(false);
-            xv.loc_id.set(place.id);
-            xv.loc_pop.popdown();
+            let Some(place) = explorer_view.loc_places.borrow().get(row.index() as usize).cloned() else { return };
+            explorer_view.loc_silent.set(true);
+            explorer_view.loc.set_text(&place.fullname);
+            explorer_view.loc.set_position(-1);
+            explorer_view.loc_silent.set(false);
+            explorer_view.loc_id.set(place.id);
+            explorer_view.loc_pop.popdown();
             request_discover(0, false);
         }
     ));

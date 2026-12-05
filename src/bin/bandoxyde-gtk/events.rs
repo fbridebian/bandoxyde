@@ -99,9 +99,9 @@ pub(crate) enum Event {
     DownloadDirChanged(Result<String, String>),
     /// Résultats de l'onglet Explorer (recherche globale ou discover) : lignes + total serveur.
     Explorer {
-        mode: XMode,
+        mode: ExplorerMode,
         page: u32,
-        result: Result<(Vec<XRow>, u64), String>,
+        result: Result<(Vec<ExplorerRow>, u64), String>,
         append: bool,
         /// Résultats de la vue d'un artiste (albums + morceaux) : affiche le filtre Tout / Albums / Morceaux.
         artist: bool,

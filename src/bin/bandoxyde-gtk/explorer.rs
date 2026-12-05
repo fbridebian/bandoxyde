@@ -4,7 +4,7 @@ use crate::prelude::*;
 
 /// Ligne affichée dans l'onglet Explorer (résultat de recherche ou item discover).
 #[derive(Clone)]
-pub(crate) struct XRow {
+pub(crate) struct ExplorerRow {
     pub(crate) title: String,
     pub(crate) sub: String,
     pub(crate) url: String,
@@ -16,7 +16,7 @@ pub(crate) struct XRow {
 pub(crate) type PlayRow = Rc<RefCell<Option<Rc<dyn Fn(ItemKind, String, String)>>>>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum XMode {
+pub(crate) enum ExplorerMode {
     Search,
     Discover,
 }
@@ -29,7 +29,7 @@ pub(crate) const MAX_AUTO_PAGES: u32 = 5;
 pub(crate) const MAX_AUTO_ROWS: usize = 45;
 
 /// Ligne Explorer à partir d'un item discover.
-pub(crate) fn xrow_from_discover(it: &discover::DiscoverItem) -> XRow {
+pub(crate) fn xrow_from_discover(it: &discover::DiscoverItem) -> ExplorerRow {
     let mut sub = it.artist.clone();
     for e in [&it.genre, &it.location].into_iter().flatten() {
         if !sub.is_empty() {
@@ -43,7 +43,7 @@ pub(crate) fn xrow_from_discover(it: &discover::DiscoverItem) -> XRow {
         }
         sub.push_str(&r.french());
     }
-    XRow {
+    ExplorerRow {
         title: it.title.clone(),
         sub,
         url: it.url.clone(),
@@ -103,7 +103,7 @@ pub(crate) struct ExplorerView {
 /// à l'action choisie, voir `RowTarget::RemoteArtist`). `None` sans adresse Bandcamp exploitable.
 fn xtarget_of(item: &gtk::ListItem) -> Option<RowTarget> {
     let obj = item.item().and_downcast::<glib::BoxedAnyObject>()?;
-    let r = obj.borrow::<XRow>();
+    let r = obj.borrow::<ExplorerRow>();
     if !r.url.starts_with("https://") {
         return None;
     }
@@ -125,25 +125,25 @@ pub(crate) fn search_status(store: &gtk::gio::ListStore, shown: &gtk::FilterList
 }
 
 /// Remplit et ouvre la liste de suggestions de lieux (la ferme si elle est vide).
-pub(crate) fn fill_places(xv: &ExplorerView, places: Vec<discover::Place>) {
-    while let Some(c) = xv.loc_list.first_child() {
-        xv.loc_list.remove(&c);
+pub(crate) fn fill_places(explorer_view: &ExplorerView, places: Vec<discover::Place>) {
+    while let Some(c) = explorer_view.loc_list.first_child() {
+        explorer_view.loc_list.remove(&c);
     }
     for p in &places {
         let label =
             gtk::Label::builder().label(&p.fullname).xalign(0.0).margin_top(6).margin_bottom(6).margin_start(8).margin_end(8).build();
-        xv.loc_list.append(&label);
+        explorer_view.loc_list.append(&label);
         // Une ligne non focalisable : cliquer dessus ne retire pas le focus du champ.
-        if let Some(row) = xv.loc_list.last_child() {
+        if let Some(row) = explorer_view.loc_list.last_child() {
             row.set_focusable(false);
         }
     }
     if places.is_empty() {
-        xv.loc_pop.popdown();
+        explorer_view.loc_pop.popdown();
     } else {
-        xv.loc_pop.popup();
+        explorer_view.loc_pop.popup();
     }
-    *xv.loc_places.borrow_mut() = places;
+    *explorer_view.loc_places.borrow_mut() = places;
 }
 
 /// Liste déroulante compacte (un `GtkDropDown`, pas un `AdwComboRow`) : plusieurs tiennent sur une seule ligne.
@@ -325,7 +325,7 @@ fn build_result_row(item: &gtk::ListItem, row_menu: &RowMenu, play_row: &PlayRow
             let Some(item) = weak.upgrade() else { return };
             let Some(obj) = item.item().and_downcast::<glib::BoxedAnyObject>() else { return };
             let (kind, url, title) = {
-                let r = obj.borrow::<XRow>();
+                let r = obj.borrow::<ExplorerRow>();
                 (r.kind, r.url.clone(), r.title.clone())
             };
             let action = play_row.borrow().clone();
@@ -386,7 +386,7 @@ fn bind_result_row(item: &gtk::ListItem, covers: &CoverCache) {
     let Some(txt) = img.next_sibling().and_downcast::<gtk::Box>() else { return };
     let Some(title) = txt.first_child().and_downcast::<gtk::Label>() else { return };
     let Some(sub) = title.next_sibling().and_downcast::<gtk::Label>() else { return };
-    let r = obj.borrow::<XRow>();
+    let r = obj.borrow::<ExplorerRow>();
     let Some(play_btn) = txt.next_sibling().and_downcast::<gtk::Button>() else { return };
     let playable = r.url.starts_with("https://");
     play_btn.set_visible(playable);
@@ -437,7 +437,7 @@ pub(crate) fn build_explorer_page(covers: Rc<CoverCache>, search: gtk::SearchEnt
             if !artist_view.get() {
                 return true; // en recherche, le serveur a déjà filtré : rien à faire ici
             }
-            o.downcast_ref::<glib::BoxedAnyObject>().map(|o| o.borrow::<XRow>().kind == m).unwrap_or(true)
+            o.downcast_ref::<glib::BoxedAnyObject>().map(|o| o.borrow::<ExplorerRow>().kind == m).unwrap_or(true)
         }
     ));
     let shown = gtk::FilterListModel::new(Some(store.clone()), Some(kind_filter.clone()));

@@ -5,7 +5,8 @@ use crate::prelude::*;
 
 /// Déclare le lecteur sur le bus D-Bus de session et relie ses commandes à celles du thread audio.
 pub(crate) async fn setup(ui: &Ui) -> Option<MprisPlayer> {
-    let Ui { volume, cur_pos, playing, tx, .. } = ui.clone();
+    let Ui { cur_pos, playing, tx, .. } = ui.clone();
+    let volume = ui.bar.volume.clone();
 
     match MprisPlayer::builder(APP_ID)
         .identity(APP_NAME)

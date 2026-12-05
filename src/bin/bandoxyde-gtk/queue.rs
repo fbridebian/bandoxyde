@@ -75,27 +75,8 @@ fn queue_page_urls(ui: &Ui) -> Vec<String> {
 
 /// Vide la file : arrête la lecture (thread audio), retire les lignes et remet la barre du bas à zéro.
 fn clear_queue(ui: &Ui) {
-    let Ui {
-        list,
-        rows,
-        tracks,
-        now_idx,
-        cur_pos,
-        playing,
-        play_btn,
-        now_title,
-        now_sub,
-        now_cover,
-        covers,
-        progress,
-        elapsed,
-        total,
-        album_art,
-        queue_search,
-        toasts,
-        tx,
-        ..
-    } = ui;
+    let Ui { list, rows, tracks, now_idx, cur_pos, playing, covers, album_art, queue_search, toasts, tx, .. } = ui;
+    let PlayerBar { play_btn, now_title, now_sub, now_cover, progress, elapsed, total, .. } = ui.bar.as_ref();
     let _ = tx.send(Cmd::Clear);
     while let Some(child) = list.first_child() {
         list.remove(&child);

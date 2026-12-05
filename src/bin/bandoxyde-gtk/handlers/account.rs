@@ -13,7 +13,8 @@ fn pick_start_tab(ui: &Ui, connected: bool) {
 
 /// Connexion, déconnexion et vérification de la session.
 pub(super) fn on_account(ui: &Ui, act: &Actions, ev: Event) {
-    let Ui { account_btn, account_item_label, account_status, toasts, state, col_view, wish_view, pl_view, window, tx, ev_tx, .. } = ui;
+    let Ui { toasts, state, col_view, wish_view, pl_view, window, tx, ev_tx, .. } = ui;
+    let HeaderMenu { account_btn, account_item_label, account_status, .. } = ui.menu.as_ref();
     let Actions { request, request_playlists, .. } = act;
     match ev {
         Event::ShowLogin => show_login(window, ev_tx.clone()),

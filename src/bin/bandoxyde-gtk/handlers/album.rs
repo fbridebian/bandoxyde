@@ -105,21 +105,8 @@ fn enqueue_album(ui: &Ui, album: Album) {
 
 /// Remplace la file par les pistes d'un album ou d'une playlist, et met l'en-tête à jour.
 fn load_album(ui: &Ui, album: Album) {
-    let Ui {
-        list,
-        album_header,
-        covers,
-        state,
-        start_tab_pending,
-        now_cover,
-        tracks,
-        rows,
-        album_art,
-        header_url,
-        current_page_url,
-        tx,
-        ..
-    } = ui;
+    let Ui { list, album_header, covers, state, start_tab_pending, tracks, rows, album_art, header_url, current_page_url, tx, .. } = ui;
+    let now_cover = &ui.bar.now_cover;
     let Album { info, tracks: new_tracks } = album;
     set_album(album_header, &info, covers);
     *header_url.borrow_mut() = info.url.clone();

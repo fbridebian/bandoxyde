@@ -7,6 +7,7 @@
 
 mod actions;
 mod audio;
+mod background;
 mod collection;
 mod common;
 mod cover_cache;
@@ -26,6 +27,7 @@ mod prelude;
 mod queue;
 mod tabs;
 mod ui;
+mod widgets;
 mod wiring;
 
 use crate::prelude::*;

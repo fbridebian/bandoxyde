@@ -13,7 +13,7 @@ fn tab_fields(ui: &Ui, tab: &str) -> Option<(gtk::SearchEntry, Vec<gtk::Entry>)>
         "wishlist" => Some((ui.wish_view.search.clone(), vec![ui.wish_view.tag.clone(), ui.wish_view.loc.clone()])),
         "playlists" => Some((ui.pl_view.search.clone(), vec![])),
         "offline" => Some((ui.offline_view.search.clone(), vec![])),
-        "explorer" => Some((ui.xv.search.clone(), vec![ui.xv.tag.clone(), ui.xv.loc.clone()])),
+        "explorer" => Some((ui.explorer_view.search.clone(), vec![ui.explorer_view.tag.clone(), ui.explorer_view.loc.clone()])),
         _ => None,
     }
 }

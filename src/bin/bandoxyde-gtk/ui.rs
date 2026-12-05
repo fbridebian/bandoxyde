@@ -7,19 +7,8 @@ use std::sync::atomic::AtomicBool;
 /// Cloner un `Ui` ne copie rien : ce ne sont que des références comptées vers les mêmes widgets.
 #[derive(Clone)]
 pub(crate) struct Ui {
-    /// Bouton de menu en haut à gauche : ouvre un popover avec `account_item` et `dir_item`.
-    pub(crate) account_btn: gtk::MenuButton,
-    /// Entrée du menu : connexion / déconnexion (même icône que l'ancien bouton de compte).
-    pub(crate) account_item: gtk::Button,
-    /// Libellé de `account_item` : « Se connecter » ou « Se déconnecter » selon l'état de la session.
-    pub(crate) account_item_label: gtk::Label,
-    /// Entrée du menu : choisir le dossier de téléchargement mp3.
-    pub(crate) dir_item: gtk::Button,
-    /// Ligne d'état en tête du menu : « Connecté en tant que … » (masquée hors connexion).
-    pub(crate) account_status: gtk::Label,
-    /// Entrées du menu : fenêtre des raccourcis clavier, « À propos ».
-    pub(crate) shortcuts_item: gtk::Button,
-    pub(crate) about_item: gtk::Button,
+    /// Menu de l'en-tête (compte, dossier de téléchargement, raccourcis, à propos) : voir `HeaderMenu`.
+    pub(crate) menu: Rc<HeaderMenu>,
     pub(crate) list: gtk::ListBox,
     pub(crate) album_header: Rc<AlbumHeader>,
     pub(crate) queue_search: gtk::SearchEntry,
@@ -35,22 +24,10 @@ pub(crate) struct Ui {
     pub(crate) wish_view: Rc<ListView>,
     pub(crate) pl_view: Rc<PlaylistView>,
     pub(crate) offline_view: Rc<OfflineView>,
-    pub(crate) xv: Rc<ExplorerView>,
+    pub(crate) explorer_view: Rc<ExplorerView>,
     pub(crate) view_stack: adw::ViewStack,
-    pub(crate) elapsed: gtk::Label,
-    pub(crate) total: gtk::Label,
-    pub(crate) progress: gtk::Scale,
-    pub(crate) now_title: gtk::Label,
-    pub(crate) now_sub: gtk::Label,
-    pub(crate) now_cover: gtk::Image,
-    pub(crate) prev_btn: gtk::Button,
-    pub(crate) play_btn: gtk::Button,
-    pub(crate) next_btn: gtk::Button,
-    pub(crate) shuffle_btn: gtk::ToggleButton,
-    pub(crate) repeat_btn: gtk::ToggleButton,
-    pub(crate) add_now_btn: gtk::Button,
-    pub(crate) mute_btn: gtk::Button,
-    pub(crate) volume: gtk::Scale,
+    /// Barre du bas : morceau en cours, progression, contrôles de lecture et volume : voir `PlayerBar`.
+    pub(crate) bar: Rc<PlayerBar>,
     pub(crate) window: adw::ApplicationWindow,
     pub(crate) tracks: Rc<RefCell<Vec<Track>>>,
     pub(crate) rows: Rc<RefCell<Vec<(adw::ActionRow, gtk::Label)>>>,
@@ -65,7 +42,9 @@ pub(crate) struct Ui {
     pub(crate) current_page_url: Rc<RefCell<String>>,
     pub(crate) artist_guard: Rc<RefCell<String>>,
     pub(crate) offline_prefetched: Rc<Cell<bool>>,
-    pub(crate) x_state: Rc<RefCell<(u32, u64)>>,
+    /// Prochaine page non lue de la découverte de l'Explorer (peut dépasser la page demandée quand des filtres ont forcé le balayage de
+    /// plusieurs pages).
+    pub(crate) discover_next_page: Rc<Cell<u32>>,
     pub(crate) search_gen: Rc<Cell<u32>>,
     pub(crate) downloading: Rc<Cell<bool>>,
     /// Bandeau de progression du téléchargement en lot (visible = lot en cours) et demande d'annulation.
@@ -73,8 +52,25 @@ pub(crate) struct Ui {
     pub(crate) batch_stop: Arc<AtomicBool>,
     pub(crate) seeking: Rc<Cell<bool>>,
     pub(crate) tx: Sender<Cmd>,
-    pub(crate) cmd_tx: Sender<Cmd>,
     pub(crate) ev_tx: async_channel::Sender<Event>,
+}
+
+/// Entrées du menu de l'en-tête : le bouton en haut à gauche ouvre un popover qui les contient. Un seul champ dans `Ui` (`ui.menu`).
+#[derive(Clone)]
+pub(crate) struct HeaderMenu {
+    /// Bouton de menu en haut à gauche : ouvre un popover avec `account_item` et `dir_item`.
+    pub(crate) account_btn: gtk::MenuButton,
+    /// Entrée du menu : connexion / déconnexion (même icône que l'ancien bouton de compte).
+    pub(crate) account_item: gtk::Button,
+    /// Libellé de `account_item` : « Se connecter » ou « Se déconnecter » selon l'état de la session.
+    pub(crate) account_item_label: gtk::Label,
+    /// Entrée du menu : choisir le dossier de téléchargement mp3.
+    pub(crate) dir_item: gtk::Button,
+    /// Ligne d'état en tête du menu : « Connecté en tant que … » (masquée hors connexion).
+    pub(crate) account_status: gtk::Label,
+    /// Entrées du menu : fenêtre des raccourcis clavier, « À propos ».
+    pub(crate) shortcuts_item: gtk::Button,
+    pub(crate) about_item: gtk::Button,
 }
 
 /// Entrée du menu de l'en-tête : bouton plat « icône + libellé ». Renvoie aussi le libellé, modifiable.
@@ -95,13 +91,7 @@ struct HeaderParts {
     bar: adw::HeaderBar,
     /// Recherche globale Bandcamp : sa saisie affiche l'onglet Explorer (voir `wire_explorer_search`).
     search: gtk::SearchEntry,
-    account_btn: gtk::MenuButton,
-    account_item: gtk::Button,
-    account_item_label: gtk::Label,
-    dir_item: gtk::Button,
-    account_status: gtk::Label,
-    shortcuts_item: gtk::Button,
-    about_item: gtk::Button,
+    menu: HeaderMenu,
 }
 
 fn build_header() -> HeaderParts {
@@ -138,7 +128,11 @@ fn build_header() -> HeaderParts {
     account_btn.set_tooltip_text(Some("Menu"));
     account_btn.set_popover(Some(&menu_popover));
     bar.pack_start(&account_btn);
-    HeaderParts { bar, search, account_btn, account_item, account_item_label, dir_item, account_status, shortcuts_item, about_item }
+    HeaderParts {
+        bar,
+        search,
+        menu: HeaderMenu { account_btn, account_item, account_item_label, dir_item, account_status, shortcuts_item, about_item },
+    }
 }
 
 /// Onglet « Lecteur » : en-tête de l'album, recherche dans la file (avec ses deux boutons) et liste des pistes.
@@ -203,26 +197,33 @@ fn login_requester(ev_tx: &async_channel::Sender<Event>) -> impl Fn() + 'static 
     }
 }
 
-/// Barre du bas : progression, morceau en cours (un clic ouvre l'onglet « Lecteur ») et contrôles de lecture.
-struct PlayerBar {
-    root: gtk::Box,
-    elapsed: gtk::Label,
-    total: gtk::Label,
-    progress: gtk::Scale,
-    now_title: gtk::Label,
-    now_sub: gtk::Label,
-    now_cover: gtk::Image,
-    prev_btn: gtk::Button,
-    play_btn: gtk::Button,
-    next_btn: gtk::Button,
-    shuffle_btn: gtk::ToggleButton,
-    repeat_btn: gtk::ToggleButton,
-    add_now_btn: gtk::Button,
-    mute_btn: gtk::Button,
-    volume: gtk::Scale,
+/// Widgets de la barre du bas : progression, morceau en cours (un clic ouvre l'onglet « Lecteur »), contrôles de lecture et volume.
+/// Un seul champ dans `Ui` (`ui.bar`).
+#[derive(Clone)]
+pub(crate) struct PlayerBar {
+    pub(crate) elapsed: gtk::Label,
+    pub(crate) total: gtk::Label,
+    pub(crate) progress: gtk::Scale,
+    pub(crate) now_title: gtk::Label,
+    pub(crate) now_sub: gtk::Label,
+    pub(crate) now_cover: gtk::Image,
+    pub(crate) prev_btn: gtk::Button,
+    pub(crate) play_btn: gtk::Button,
+    pub(crate) next_btn: gtk::Button,
+    pub(crate) shuffle_btn: gtk::ToggleButton,
+    pub(crate) repeat_btn: gtk::ToggleButton,
+    pub(crate) add_now_btn: gtk::Button,
+    pub(crate) mute_btn: gtk::Button,
+    pub(crate) volume: gtk::Scale,
 }
 
-fn build_player_bar(view_stack: &adw::ViewStack) -> PlayerBar {
+/// Barre du bas telle que la construit `build_player_bar` : son conteneur et ses widgets.
+struct PlayerBarParts {
+    root: gtk::Box,
+    bar: PlayerBar,
+}
+
+fn build_player_bar(view_stack: &adw::ViewStack) -> PlayerBarParts {
     let elapsed = time_label("0:00");
     let total = time_label("0:00");
     let progress = gtk::Scale::with_range(gtk::Orientation::Horizontal, 0.0, 1.0, 1.0);
@@ -303,22 +304,24 @@ fn build_player_bar(view_stack: &adw::ViewStack) -> PlayerBar {
     root.set_margin_end(12);
     root.append(&progress_row);
     root.append(&controls_row);
-    PlayerBar {
+    PlayerBarParts {
         root,
-        elapsed,
-        total,
-        progress,
-        now_title,
-        now_sub,
-        now_cover,
-        prev_btn,
-        play_btn,
-        next_btn,
-        shuffle_btn,
-        repeat_btn,
-        add_now_btn,
-        mute_btn,
-        volume,
+        bar: PlayerBar {
+            elapsed,
+            total,
+            progress,
+            now_title,
+            now_sub,
+            now_cover,
+            prev_btn,
+            play_btn,
+            next_btn,
+            shuffle_btn,
+            repeat_btn,
+            add_now_btn,
+            mute_btn,
+            volume,
+        },
     }
 }
 
@@ -346,7 +349,7 @@ struct Pages {
     wish_view: Rc<ListView>,
     pl_view: Rc<PlaylistView>,
     offline_view: Rc<OfflineView>,
-    xv: Rc<ExplorerView>,
+    explorer_view: Rc<ExplorerView>,
     view_stack: adw::ViewStack,
     switcher_box: gtk::Box,
     /// Libellés du sélecteur : masqués par le point de rupture de la fenêtre (voir `build_window`).
@@ -365,20 +368,20 @@ fn build_pages(
     let wish_view = build_list_page(ListKind::Wishlist, covers.clone(), locs.clone(), login_requester(ev_tx));
     let pl_view = build_playlist_page(covers.clone(), login_requester(ev_tx));
     let offline_view = build_offline_page(ev_tx, covers);
-    let xv = build_explorer_page(covers.clone(), search);
+    let explorer_view = build_explorer_page(covers.clone(), search);
     let view_stack = adw::ViewStack::new();
     view_stack.add_titled_with_icon(player_page, Some("player"), "Lecteur", "media-playback-start-symbolic");
     view_stack.add_titled_with_icon(&col_view.root, Some("collection"), "Collection", collection_tab_icon());
     view_stack.add_titled_with_icon(&wish_view.root, Some("wishlist"), "Souhaits", wish_icon(true));
     view_stack.add_titled_with_icon(&pl_view.root, Some("playlists"), "Playlists", playlists_tab_icon());
     view_stack.add_titled_with_icon(&offline_view.page, Some("offline"), "Téléchargés", "folder-download-symbolic");
-    view_stack.add_titled_with_icon(&xv.page, Some("explorer"), "Explorer", "system-search-symbolic");
+    view_stack.add_titled_with_icon(&explorer_view.page, Some("explorer"), "Explorer", "system-search-symbolic");
     let TabSwitcher { root: switcher, labels: tab_labels } = build_tab_switcher(&view_stack);
     let switcher_box = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     switcher_box.set_halign(gtk::Align::Center);
     switcher_box.set_margin_bottom(6);
     switcher_box.append(&switcher);
-    Pages { col_view, wish_view, pl_view, offline_view, xv, view_stack, switcher_box, tab_labels }
+    Pages { col_view, wish_view, pl_view, offline_view, explorer_view, view_stack, switcher_box, tab_labels }
 }
 
 /// Largeur minimale de la fenêtre. Avec un point de rupture, libadwaita ignore le minimum du contenu : sans `width-request`, la fenêtre
@@ -439,20 +442,10 @@ impl Ui {
     /// les états partagés sont initialisés en place dans le littéral : n'ajoute pas de logique ici, ajoute une fonction.
     pub(crate) fn build(app: &adw::Application, cmd_tx: &Sender<Cmd>, ev_tx: &async_channel::Sender<Event>, covers: Rc<CoverCache>) -> Ui {
         let (cmd_tx, ev_tx) = (cmd_tx.clone(), ev_tx.clone());
-        let HeaderParts {
-            bar: header,
-            search,
-            account_btn,
-            account_item,
-            account_item_label,
-            dir_item,
-            account_status,
-            shortcuts_item,
-            about_item,
-        } = build_header();
+        let HeaderParts { bar: header, search, menu } = build_header();
         let QueuePage { page: player_page, list, album_header, queue_search, save_btn: queue_save_btn, clear_btn: queue_clear_btn } =
             build_queue_page();
-        let Pages { col_view, wish_view, pl_view, offline_view, xv, view_stack, switcher_box, tab_labels } =
+        let Pages { col_view, wish_view, pl_view, offline_view, explorer_view, view_stack, switcher_box, tab_labels } =
             build_pages(&player_page, search, &ev_tx, &covers);
         let toasts = adw::ToastOverlay::new();
         let loading_bar = build_loading_bar();
@@ -460,16 +453,10 @@ impl Ui {
         content.set_child(Some(&view_stack));
         content.add_overlay(&loading_bar);
         toasts.set_child(Some(&content));
-        let bar = build_player_bar(&view_stack);
-        let (window, batch_banner) = build_window(app, &header, &switcher_box, &tab_labels, &toasts, &bar.root);
+        let PlayerBarParts { root: player_root, bar } = build_player_bar(&view_stack);
+        let (window, batch_banner) = build_window(app, &header, &switcher_box, &tab_labels, &toasts, &player_root);
         Ui {
-            account_btn,
-            account_item,
-            account_item_label,
-            dir_item,
-            account_status,
-            shortcuts_item,
-            about_item,
+            menu: Rc::new(menu),
             list,
             album_header: Rc::new(album_header),
             queue_search,
@@ -483,22 +470,9 @@ impl Ui {
             wish_view,
             pl_view,
             offline_view,
-            xv,
+            explorer_view,
             view_stack,
-            elapsed: bar.elapsed,
-            total: bar.total,
-            progress: bar.progress,
-            now_title: bar.now_title,
-            now_sub: bar.now_sub,
-            now_cover: bar.now_cover,
-            prev_btn: bar.prev_btn,
-            play_btn: bar.play_btn,
-            next_btn: bar.next_btn,
-            shuffle_btn: bar.shuffle_btn,
-            repeat_btn: bar.repeat_btn,
-            add_now_btn: bar.add_now_btn,
-            mute_btn: bar.mute_btn,
-            volume: bar.volume,
+            bar: Rc::new(bar),
             window,
             tracks: Rc::new(RefCell::new(vec![])),
             rows: Rc::new(RefCell::new(vec![])),
@@ -515,14 +489,13 @@ impl Ui {
             artist_guard: Rc::new(RefCell::new(String::new())),
             // Pré-téléchargement hors ligne déjà lancé cette session ?
             offline_prefetched: Rc::new(Cell::new(false)),
-            x_state: Rc::new(RefCell::new((0, 0))), // (page discover courante, total serveur)
+            discover_next_page: Rc::new(Cell::new(0)),
             search_gen: Rc::new(Cell::new(0)),
             downloading: Rc::new(Cell::new(false)),
             batch_banner,
             batch_stop: Arc::new(AtomicBool::new(false)),
             seeking: Rc::new(Cell::new(false)),
-            tx: cmd_tx.clone(),
-            cmd_tx,
+            tx: cmd_tx,
             ev_tx,
         }
     }

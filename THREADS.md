@@ -10,7 +10,7 @@ Page de référence : qui possède quoi, qui parle à qui, et quels verrous ne j
 | **Fil GTK** (boucle principale) | Tous les widgets, l'état `Rc<RefCell<…>>` / `Rc<Cell<…>>` de l'interface (dont les verrous logiques `downloading`, `syncing`, `busy`), MPRIS (`glib::spawn_future_local`) | Bloquer : réseau, disque, trousseau D-Bus. Tout passe par un thread de fond |
 | **Thread audio** (`audio.rs`) | Le `Player` (rodio n'est pas `Send`), la file, l'ordre de lecture (`Sequencer`), le moteur des demandes de lecture (`requests.rs`) | Faire du réseau ou lire un fichier : `Player::request_*` lance le chargement dans un fil et rend la main |
 | **Fils de chargement de piste** (un par demande, `Player::spawn_load`) | Rien : ils renvoient leurs octets au `Player` par un canal (`loaded_tx` → `poll_load`) | Toucher au `Player` |
-| **Fils d'action** (`spawn_event`, `spawn_then`, `spawn_save` de `common.rs` ; `thread::spawn` des modules `actions`, `downloads`…) | Un travail ponctuel (requête, lecture ou écriture de fichiers) | Toucher aux widgets : le résultat revient par `Event` |
+| **Fils d'action** (`spawn_event`, `spawn_then`, `spawn_save` de `background.rs` ; `thread::spawn` des modules `actions`, `downloads`…) | Un travail ponctuel (requête, lecture ou écriture de fichiers) | Toucher aux widgets : le résultat revient par `Event` |
 | **Fils de pochettes** (`cover_cache.rs`, `COVER_WORKERS`) | Le récepteur partagé des URLs (`Arc<Mutex<Receiver>>`) | Tenir ce verrou pendant `covers::fetch` : un seul fil téléchargerait à la fois |
 | **Fils de lecture de fond** (`collection/workers.rs`, téléchargements `run_batch` : album seul ou lot) | Un travail long, entrecoupé de `bandcamp::bulk_pause()` | Enchaîner des requêtes sans pause |
 

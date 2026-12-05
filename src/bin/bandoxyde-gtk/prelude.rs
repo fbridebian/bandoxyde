@@ -22,13 +22,14 @@ pub(crate) use std::time::Duration;
 
 pub(crate) use crate::actions::*; // Actions (chargements en arrière-plan, `make_*`)
 pub(crate) use crate::audio::*; // audio_thread
+pub(crate) use crate::background::*; // spawn_event, spawn_then, spawn_save
 pub(crate) use crate::collection::*; // ListView, ListEntry, LocFilter, Debounce, build_list_page… (détail : `collection/mod.rs`)
-pub(crate) use crate::common::*; // State, identity, err_text, spawn_event, spawn_then, spawn_save, toast, icon_button, fmt_duration…
+pub(crate) use crate::common::*; // State, identity, err_text, fmt_duration, fmt_size, APP_ID…
 pub(crate) use crate::cover_cache::*; // CoverCache
 pub(crate) use crate::dialogs::*; // show_login
 pub(crate) use crate::downloads::*; // download_page, confirm_artist_download, download_displayed, download_explorer_results, download_playlist_albums…
 pub(crate) use crate::events::*; // Cmd, Event
-pub(crate) use crate::explorer::*; // ExplorerView, XRow, XMode, build_explorer_page
+pub(crate) use crate::explorer::*; // ExplorerView, ExplorerRow, ExplorerMode, build_explorer_page
 pub(crate) use crate::guard::*; // DoneGuard
 pub(crate) use crate::info_header::*; // AlbumHeader, sync_header_buttons, set_album, build_album_header
 pub(crate) use crate::list_menu::*; // RowMenu, make_row_menu, OfflineMenu, make_offline_menu, toggle_wishlist
@@ -37,4 +38,5 @@ pub(crate) use crate::offline_page::*; // OfflineView, build_offline_page (ongle
 pub(crate) use crate::playlists_page::*; // PlaylistView, PlNode, PlayTarget, build_playlist_page (playlists locales et du compte)
 pub(crate) use crate::queue::*; // scroll_to_current, sync_queue_buttons (file de lecture)
 pub(crate) use crate::tabs::*; // TabSwitcher, build_tab_switcher (sélecteur d'onglets, libellés masqués si la fenêtre est étroite)
-pub(crate) use crate::ui::*; // Ui
+pub(crate) use crate::ui::*; // Ui, PlayerBar, HeaderMenu
+pub(crate) use crate::widgets::*; // toast, icon_button, time_label, load_css, icônes du thème (playlists_tab_icon, volume_icon…)

@@ -53,18 +53,20 @@ Lance seulement `cargo fmt --check` et `bash scripts/check-docs.sh` : ni l'un ni
   (noyau, `fsutil.rs`), pas de `SystemTime::now().duration_since(UNIX_EPOCH)` écrit à la main (seule exception : la graine aléatoire de
   `Player::new`, qui veut des nanosecondes).
 - Erreurs : `anyhow`, affichées à l'utilisateur avec `err_text` (`common.rs`, = `format!("{e:#}")`) : `.map_err(err_text)`.
-- Travail de fond qui n'envoie qu'un événement à la fin : `spawn_event(&ev_tx, move || -> Event { … })` (`common.rs`), pas de
+- Travail de fond qui n'envoie qu'un événement à la fin : `spawn_event(&ev_tx, move || -> Event { … })` (`background.rs`), pas de
   `thread::spawn` + `send_blocking` écrits à la main. Si le thread doit relâcher un verrou même en cas de panique : `DoneGuard`.
 - Résultat qui ne peut pas voyager dans un `Event` (il est traité par une fermeture qui capture des widgets ou des `Rc`) :
-  `spawn_then(work, then)` (`common.rs`), pas de `thread::spawn` + `async_channel::bounded(1)` + `glib::spawn_future_local` écrits à la main.
-  Écriture d'un réglage sans rien à rapporter : `spawn_save(move || config::set_…(…))` (`common.rs`), pas de `thread::spawn` nu.
+  `spawn_then(work, then)` (`background.rs`), pas de `thread::spawn` + `async_channel::bounded(1)` + `glib::spawn_future_local` écrits à la main.
+  Écriture d'un réglage sans rien à rapporter : `spawn_save(move || config::set_…(…))` (`background.rs`), pas de `thread::spawn` nu.
   Une lecture dont une réponse périmée doit être écartée : un numéro de génération dans l'`Event`, comparé dans le gestionnaire
   (`Event::LocalPlaylists`, `PlaylistView::next_local_generation`).
 - Fermetures GTK : capture par `glib::clone!(#[strong] a, #[strong] b, move |…| …)` (syntaxe de glib ≥ 0.20 ; l'ancienne forme
   `@strong a => …` n'existe plus), jamais par un `let (a, b) = (a.clone(), b.clone());` avant la fermeture. `#[strong]` seulement : c'est un
   clone ordinaire, alors que `#[weak]` ignorerait la fermeture une fois le widget détruit. Dans une fonction qui reçoit `ui: &Ui`, on prend
   ce qu'il faut par `let Ui { a, b, .. } = ui.clone();`, puis `clone!` ou `move`. On ne capture que des variables possédées : pas de champ
-  (`xv.loc` : lie-le d'abord à une variable) ni de référence (`ui: &Ui` : fais d'abord `let ui = ui.clone();`).
+  (`explorer_view.loc` : lie-le d'abord à une variable) ni de référence (`ui: &Ui` : fais d'abord `let ui = ui.clone();`).
+  Les widgets de la barre du bas et du menu d'en-tête sont regroupés dans `ui.bar` (`PlayerBar`) et `ui.menu` (`HeaderMenu`) : on les prend
+  de la même façon, `let PlayerBar { play_btn, .. } = ui.bar.as_ref().clone();` (variables possédées).
 - `BANDOXYDE_DEBUG=1` active des traces de diagnostic (lecteur) : on les garde derrière `diag::debug_enabled()`. Tout message de diagnostic
   commence par son domaine entre crochets (`[audio]`, `[http]`, `[données]`…), voir `diag.rs`.
 - Valeurs réglables (délais, plafonds, nombres de tentatives, tailles de cache) : une constante nommée dans le code, **jamais** recopiée en

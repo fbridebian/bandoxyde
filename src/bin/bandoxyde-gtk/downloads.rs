@@ -282,11 +282,11 @@ pub(crate) fn download_displayed(ui: &Ui, lv: &ListView) {
 /// Télécharge, après confirmation, les albums et morceaux affichés dans l'Explorer (résultats de la recherche ou du discover, filtre
 /// Albums / Morceaux compris). Les artistes sont exclus : leurs albums se téléchargent par le menu de leur ligne. Même chemin que
 /// la liste de la Collection (`download_displayed`) : confirmation, refus si un téléchargement est en cours, bandeau, bilan.
-pub(crate) fn download_explorer_results(ui: &Ui, xv: &ExplorerView) {
-    let urls: Vec<String> = (0..xv.shown.n_items())
-        .filter_map(|i| xv.shown.item(i).and_downcast::<glib::BoxedAnyObject>())
+pub(crate) fn download_explorer_results(ui: &Ui, explorer_view: &ExplorerView) {
+    let urls: Vec<String> = (0..explorer_view.shown.n_items())
+        .filter_map(|i| explorer_view.shown.item(i).and_downcast::<glib::BoxedAnyObject>())
         .filter_map(|o| {
-            let r = o.borrow::<XRow>();
+            let r = o.borrow::<ExplorerRow>();
             if r.kind != ItemKind::Artist && r.url.starts_with("https://") {
                 Some(r.url.clone())
             } else {

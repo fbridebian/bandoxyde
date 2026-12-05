@@ -9,7 +9,7 @@ recettes pas à pas : `docs/RECETTES.md`).
 - Fonctions de construction ou de câblage : une par groupe de widgets, petites (`build_header`, `build_player_bar`, `wire_explorer_filters`…).
   Ne regrossis pas `Ui::build` ni les `wire_*` : ajoute une fonction.
 - Logique pure de l'interface (filtres, regroupement) : fonctions sans GTK (`entry_matches`, `group_by_artist`), testées dans le même fichier.
-- **Ne jamais bloquer le fil GTK** (réseau, disque, trousseau D-Bus) : `spawn_event` (`common.rs`) renvoie un `Event`, qui se traite dans
+- **Ne jamais bloquer le fil GTK** (réseau, disque, trousseau D-Bus) : `spawn_event` (`background.rs`) renvoie un `Event`, qui se traite dans
   `handlers/` ; `spawn_then` remet le résultat à une fermeture du fil GTK quand il ne peut pas voyager dans un `Event` ; `spawn_save`
   écrit un réglage sans rien rapporter. Depuis le fil GTK, un `Event` s'envoie par `try_send`, jamais `send_blocking`.
 - **Thread de fond qui relâche un verrou** (`downloading`, `syncing`, `busy`) : l'événement de fin doit partir même en cas de panique, sinon

@@ -4,7 +4,8 @@ use crate::prelude::*;
 
 /// Lecture : piste en cours, pause, position, volume, modes, fin de lecture (met aussi MPRIS à jour).
 pub(super) async fn on_playback(ui: &Ui, mpris: &Option<MprisPlayer>, ev: Event) {
-    let Ui { elapsed, progress, now_sub, play_btn, shuffle_btn, repeat_btn, cur_pos, playing, seeking, .. } = ui;
+    let Ui { cur_pos, playing, seeking, .. } = ui;
+    let PlayerBar { elapsed, progress, now_sub, play_btn, shuffle_btn, repeat_btn, .. } = ui.bar.as_ref();
     match ev {
         Event::Now(idx) => on_now(ui, mpris, idx).await,
         Event::Paused(p) => {
@@ -73,26 +74,8 @@ pub(super) async fn on_playback(ui: &Ui, mpris: &Option<MprisPlayer>, ev: Event)
 
 /// Une nouvelle piste devient la piste en cours : lignes de la file, titre, pochette, en-tête de l'album, durée, MPRIS.
 async fn on_now(ui: &Ui, mpris: &Option<MprisPlayer>, idx: usize) {
-    let Ui {
-        covers,
-        state,
-        elapsed,
-        total,
-        progress,
-        now_title,
-        now_sub,
-        now_cover,
-        play_btn,
-        tracks,
-        rows,
-        cur_pos,
-        now_idx,
-        album_art,
-        header_url,
-        playing,
-        ev_tx,
-        ..
-    } = ui;
+    let Ui { covers, state, tracks, rows, cur_pos, now_idx, album_art, header_url, playing, ev_tx, .. } = ui;
+    let PlayerBar { elapsed, total, progress, now_title, now_sub, now_cover, play_btn, .. } = ui.bar.as_ref();
     now_idx.set(idx);
     // Clone : aucun borrow de `tracks` ne doit rester actif pendant les await MPRIS
     // ci-dessous (un borrow_mut d'un callback du main context paniquerait sinon).

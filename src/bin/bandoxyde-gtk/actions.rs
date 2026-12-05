@@ -242,34 +242,34 @@ fn make_request_playlists(ui: &Ui) -> Rc<dyn Fn(bool)> {
 }
 
 fn make_request_discover(ui: &Ui) -> Rc<dyn Fn(u32, bool)> {
-    let Ui { ev_tx, xv, .. } = ui.clone();
+    let Ui { ev_tx, explorer_view, .. } = ui.clone();
     Rc::new(move |page: u32, append: bool| {
-        let si = xv.sort.selected() as usize;
-        let ti = xv.time.selected() as usize;
+        let si = explorer_view.sort.selected() as usize;
+        let ti = explorer_view.time.selected() as usize;
         // Lieu choisi dans les suggestions : filtré par le serveur (geoname_id). Sinon, le texte filtre côté client.
-        let place = xv.loc_id.get();
+        let place = explorer_view.loc_id.get();
         let params = DiscoverParams {
             sort: SORTS.get(si).map(|(s, _)| s.to_string()).unwrap_or_else(|| "top".into()),
             page,
-            tag: xv.tag.text().trim().to_string(),
+            tag: explorer_view.tag.text().trim().to_string(),
             window_days: TIME_WINDOWS.get(ti).map(|(d, _)| *d).unwrap_or(0),
             geoname_id: place,
             ..DiscoverParams::default() // pas de genre : le champ Tag s'en charge
         };
-        let loc = if place != 0 { String::new() } else { xv.loc.text().trim().to_string() };
+        let loc = if place != 0 { String::new() } else { explorer_view.loc.text().trim().to_string() };
         spawn_event(&ev_tx, move || fetch_discover(params, &loc, append));
     })
 }
 
 fn make_request_search(ui: &Ui) -> Rc<dyn Fn(String)> {
-    let Ui { ev_tx, xv, .. } = ui.clone();
+    let Ui { ev_tx, explorer_view, .. } = ui.clone();
     Rc::new(move |q: String| {
         // Filtre Tout / Artistes / Albums / Morceaux : demandé au serveur (plus de résultats du genre voulu
         // qu'en filtrant localement une recherche « tout »).
-        let filter = xv.kind_mode.get().map_or("", ItemKind::search_filter);
+        let filter = explorer_view.kind_mode.get().map_or("", ItemKind::search_filter);
         spawn_event(&ev_tx, move || {
             let r = discover::search(&q, filter).map(rows_from_hits);
-            Event::Explorer { mode: XMode::Search, page: 0, result: r.map_err(err_text), append: false, artist: false }
+            Event::Explorer { mode: ExplorerMode::Search, page: 0, result: r.map_err(err_text), append: false, artist: false }
         });
     })
 }
@@ -279,16 +279,16 @@ fn make_request_artist(ui: &Ui) -> Rc<dyn Fn(String, String)> {
     Rc::new(move |url: String, name: String| {
         spawn_event(&ev_tx, move || {
             let r = discover::artist_albums(&url, &name).map(rows_from_hits);
-            Event::Explorer { mode: XMode::Search, page: 0, result: r.map_err(err_text), append: false, artist: true }
+            Event::Explorer { mode: ExplorerMode::Search, page: 0, result: r.map_err(err_text), append: false, artist: true }
         });
     })
 }
 
 /// Lignes de l'explorateur (et leur nombre) pour des résultats de recherche.
-fn rows_from_hits(hits: Vec<discover::SearchHit>) -> (Vec<XRow>, u64) {
-    let rows: Vec<XRow> = hits
+fn rows_from_hits(hits: Vec<discover::SearchHit>) -> (Vec<ExplorerRow>, u64) {
+    let rows: Vec<ExplorerRow> = hits
         .into_iter()
-        .map(|h| XRow {
+        .map(|h| ExplorerRow {
             title: h.name,
             sub: format!("{} · {}", h.band, h.kind.label()),
             url: h.url,
@@ -306,7 +306,7 @@ fn fetch_discover(params: DiscoverParams, loc: &str, append: bool) -> Event {
     let (page, days) = (params.page, params.window_days);
     let filtering = !loc.trim().is_empty() || days > 0;
     let now = now_secs() as i64;
-    let mut rows: Vec<XRow> = vec![];
+    let mut rows: Vec<ExplorerRow> = vec![];
     let mut total = 0u64;
     let mut fetched = 0u32;
     let mut err = None;
@@ -333,7 +333,7 @@ fn fetch_discover(params: DiscoverParams, loc: &str, append: bool) -> Event {
         Some(e) => Err(err_text(e)),
         None => Ok((rows, total)),
     };
-    Event::Explorer { mode: XMode::Discover, page: next, result, append, artist: false }
+    Event::Explorer { mode: ExplorerMode::Discover, page: next, result, append, artist: false }
 }
 
 /// Charge les albums `urls` (depuis le disque s'ils sont téléchargés, sinon depuis Bandcamp : une requête par album,

@@ -15,7 +15,8 @@ fn send_on_click(btn: &impl IsA<gtk::Button>, tx: &Sender<Cmd>, cmd: Cmd) {
 
 /// Boutons de lecture, lecture aléatoire, répétition et raccourcis clavier.
 pub(crate) fn wire_playback(ui: &Ui) {
-    let Ui { prev_btn, play_btn, next_btn, shuffle_btn, repeat_btn, window, tx, cmd_tx, .. } = ui.clone();
+    let Ui { window, tx, .. } = ui.clone();
+    let PlayerBar { prev_btn, play_btn, next_btn, shuffle_btn, repeat_btn, .. } = ui.bar.as_ref().clone();
     // --- Contrôles de lecture
     send_on_click(&play_btn, &tx, Cmd::Toggle);
     send_on_click(&next_btn, &tx, Cmd::Next);
@@ -30,9 +31,9 @@ pub(crate) fn wire_playback(ui: &Ui) {
         let mk = |key: gtk::gdk::Key, cmd: Cmd| {
             let action = gtk::CallbackAction::new(glib::clone!(
                 #[strong]
-                cmd_tx,
+                tx,
                 move |_, _| {
-                    let _ = cmd_tx.send(cmd.clone());
+                    let _ = tx.send(cmd.clone());
                     glib::Propagation::Proceed
                 }
             ));
@@ -46,7 +47,8 @@ pub(crate) fn wire_playback(ui: &Ui) {
 
 /// Volume : curseur et bouton muet (un seul point d'entrée, `value_changed`).
 pub(crate) fn wire_volume(ui: &Ui) {
-    let Ui { mute_btn, volume, tx, ev_tx, .. } = ui.clone();
+    let Ui { tx, ev_tx, .. } = ui.clone();
+    let PlayerBar { mute_btn, volume, .. } = ui.bar.as_ref().clone();
     // --- Volume (curseur + mute) : un seul point d'entrée, `value_changed`
     let pre_mute = Rc::new(Cell::new(1.0_f64));
     volume.connect_value_changed(glib::clone!(
@@ -85,7 +87,8 @@ pub(crate) fn wire_volume(ui: &Ui) {
 
 /// Barre de progression : déplacement dans le morceau, temporisé.
 pub(crate) fn wire_progress(ui: &Ui) {
-    let Ui { elapsed, progress, seeking, tx, .. } = ui.clone();
+    let Ui { seeking, tx, .. } = ui.clone();
+    let PlayerBar { elapsed, progress, .. } = ui.bar.as_ref().clone();
     // --- Barre de progression : `change_value` ne se déclenche que sur action de
     // l'utilisateur. On temporise pour ne chercher qu'une fois quand on glisse.
     let seek_gen = Rc::new(Cell::new(0_u32));
@@ -129,7 +132,8 @@ pub(crate) fn wire_progress(ui: &Ui) {
 /// Boutons « + » : ajout à une playlist locale (barre du bas et en-tête).
 pub(crate) fn wire_add_buttons(ui: &Ui) {
     let ui = ui.clone(); // valeur possédée : `glib::clone!` ne s'applique pas à une référence
-    let Ui { album_header, state, add_now_btn, tracks, now_idx, current_page_url, ev_tx, .. } = ui.clone();
+    let Ui { album_header, state, tracks, now_idx, current_page_url, ev_tx, .. } = ui.clone();
+    let add_now_btn = ui.bar.add_now_btn.clone();
     // --- « + » barre du bas : ajoute le morceau en cours (sa page /track/… si connue,
     // sinon l'album du morceau) à une playlist locale.
     add_now_btn.connect_clicked(glib::clone!(

@@ -4,7 +4,8 @@ use crate::prelude::*;
 
 /// Entrée de compte du menu (connexion / déconnexion) et vérification de la session au démarrage.
 pub(crate) fn wire_account(ui: &Ui) {
-    let Ui { account_btn, account_item, state, window, ev_tx, .. } = ui.clone();
+    let Ui { state, window, ev_tx, .. } = ui.clone();
+    let HeaderMenu { account_btn, account_item, .. } = ui.menu.as_ref().clone();
     // --- Compte : entrée du menu d'en-tête (connexion / déconnexion) et vérification au démarrage
     account_item.connect_clicked(glib::clone!(
         #[strong]
@@ -69,7 +70,8 @@ pub(crate) fn wire_start_tab(ui: &Ui) {
 
 /// Entrées « Raccourcis clavier » et « À propos » du menu d'en-tête.
 pub(crate) fn wire_menu(ui: &Ui) {
-    let Ui { account_btn, shortcuts_item, about_item, window, .. } = ui.clone();
+    let Ui { window, .. } = ui.clone();
+    let HeaderMenu { account_btn, shortcuts_item, about_item, .. } = ui.menu.as_ref().clone();
     shortcuts_item.connect_clicked(glib::clone!(
         #[strong]
         account_btn,
@@ -95,7 +97,8 @@ pub(crate) fn wire_menu(ui: &Ui) {
 /// Téléchargement mp3 de l'album affiché et dossier de téléchargement (entrée du menu d'en-tête).
 pub(crate) fn wire_downloads(ui: &Ui) {
     let ui = ui.clone(); // valeur possédée : `glib::clone!` ne s'applique pas à une référence
-    let Ui { account_btn, dir_item, album_header, current_page_url, batch_banner, batch_stop, .. } = ui.clone();
+    let Ui { album_header, current_page_url, batch_banner, batch_stop, .. } = ui.clone();
+    let HeaderMenu { account_btn, dir_item, .. } = ui.menu.as_ref().clone();
     // --- Téléchargement (album seul ou lot) : le bouton du bandeau demande l'arrêt (effectif après la piste en cours).
     batch_banner.connect_button_clicked(glib::clone!(
         #[strong]
@@ -108,11 +111,11 @@ pub(crate) fn wire_downloads(ui: &Ui) {
     ));
     // --- Explorer : le bouton ⤓ télécharge les résultats affichés (même confirmation et même bandeau que les autres lots).
     // Deux boutons, une action : celui du discover (ligne des filtres) et celui de la recherche (ligne Tout / Albums / Morceaux).
-    for btn in [&ui.xv.dl_btn, &ui.xv.kind_dl_btn] {
+    for btn in [&ui.explorer_view.dl_btn, &ui.explorer_view.kind_dl_btn] {
         btn.connect_clicked(glib::clone!(
             #[strong]
             ui,
-            move |_| download_explorer_results(&ui, &ui.xv)
+            move |_| download_explorer_results(&ui, &ui.explorer_view)
         ));
     }
     // --- Téléchargement de l'album affiché en mp3 (hors ligne), dans le dossier de téléchargement

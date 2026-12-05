@@ -4,7 +4,7 @@ use crate::prelude::*;
 
 /// Erreurs, notifications, Explorer, playlists locales et pochettes.
 pub(super) fn on_misc(ui: &Ui, act: &Actions, ev: Event) {
-    let Ui { toasts, covers, xv, downloading, batch_banner, .. } = ui;
+    let Ui { toasts, covers, explorer_view, downloading, batch_banner, .. } = ui;
     let Actions { rebuild_albums, rebuild_playlists, request, load_artist, .. } = act;
     match ev {
         Event::Error(msg) | Event::Info(msg) => {
@@ -58,11 +58,11 @@ pub(super) fn on_misc(ui: &Ui, act: &Actions, ev: Event) {
         Event::Explorer { mode, page, result, append, artist } => on_explorer(ui, mode, page, result, append, artist),
         Event::Places { query, result } => {
             // Réponse périmée (le texte a changé depuis la requête) : ignorée.
-            if xv.loc.text().trim() != query {
+            if explorer_view.loc.text().trim() != query {
                 return;
             }
             match result {
-                Ok(places) => fill_places(xv, places),
+                Ok(places) => fill_places(explorer_view, places),
                 Err(msg) => toasts.add_toast(toast(&msg)),
             }
         }
@@ -107,48 +107,48 @@ pub(super) fn on_misc(ui: &Ui, act: &Actions, ev: Event) {
 }
 
 /// Résultats de l'Explorer (recherche, discover, vue d'un artiste) : filtres visibles, lignes du store, statut.
-fn on_explorer(ui: &Ui, mode: XMode, page: u32, result: Result<(Vec<XRow>, u64), String>, append: bool, artist: bool) {
+fn on_explorer(ui: &Ui, mode: ExplorerMode, page: u32, result: Result<(Vec<ExplorerRow>, u64), String>, append: bool, artist: bool) {
     // Mise à jour différée à l'idle : évite de modifier la vue pendant la
     // présentation d'une frame (warning Gdk « discarded frame » au changement d'onglet).
-    let Ui { toasts, xv, x_state, .. } = ui.clone();
+    let Ui { toasts, explorer_view, discover_next_page, .. } = ui.clone();
     glib::idle_add_local_once(move || {
-        xv.filters.set_visible(mode == XMode::Discover);
+        explorer_view.filters.set_visible(mode == ExplorerMode::Discover);
         // Filtre Tout / Artistes / Albums / Morceaux : pour toute recherche. La vue d'un artiste n'a pas de
         // bouton « Artistes » (elle ne liste que des albums et morceaux) : s'il était actif, retour à « Tout ».
-        xv.artist_view.set(artist && mode == XMode::Search);
-        xv.kind_bar.set_visible(mode == XMode::Search);
-        xv.kind_row.set_visible(mode == XMode::Search);
-        for (k, b) in &xv.kind_btns {
+        explorer_view.artist_view.set(artist && mode == ExplorerMode::Search);
+        explorer_view.kind_bar.set_visible(mode == ExplorerMode::Search);
+        explorer_view.kind_row.set_visible(mode == ExplorerMode::Search);
+        for (k, b) in &explorer_view.kind_btns {
             if *k == Some(ItemKind::Artist) {
-                b.set_visible(!xv.artist_view.get());
+                b.set_visible(!explorer_view.artist_view.get());
             }
         }
-        if xv.artist_view.get() && xv.kind_mode.get() == Some(ItemKind::Artist) {
-            xv.kind_btns[0].1.set_active(true);
+        if explorer_view.artist_view.get() && explorer_view.kind_mode.get() == Some(ItemKind::Artist) {
+            explorer_view.kind_btns[0].1.set_active(true);
         }
-        xv.kind_filter.changed(gtk::FilterChange::Different);
+        explorer_view.kind_filter.changed(gtk::FilterChange::Different);
         match result {
             Ok((rows, total)) => {
-                let wrap = |items: Vec<XRow>| items.into_iter().map(glib::BoxedAnyObject::new).collect::<Vec<_>>();
+                let wrap = |items: Vec<ExplorerRow>| items.into_iter().map(glib::BoxedAnyObject::new).collect::<Vec<_>>();
                 if append {
-                    let at = xv.store.n_items();
-                    xv.store.splice(at, 0, &wrap(rows));
+                    let at = explorer_view.store.n_items();
+                    explorer_view.store.splice(at, 0, &wrap(rows));
                 } else {
-                    xv.store.splice(0, xv.store.n_items(), &wrap(rows));
+                    explorer_view.store.splice(0, explorer_view.store.n_items(), &wrap(rows));
                 }
-                *x_state.borrow_mut() = (page, total);
-                let n = xv.store.n_items();
+                discover_next_page.set(page);
+                let n = explorer_view.store.n_items();
                 // discover_web ne donne pas de total : « inconnu » (reste des pages) ou 0 (terminé).
                 let total_unknown = total == discover::TOTAL_UNKNOWN || (total == 0 && n > 0);
-                xv.status.set_label(&match mode {
-                    XMode::Search => search_status(&xv.store, &xv.shown),
-                    XMode::Discover if total_unknown => format!("{n} affiché(s)"),
-                    XMode::Discover => format!("{n} affiché(s) sur {total}"),
+                explorer_view.status.set_label(&match mode {
+                    ExplorerMode::Search => search_status(&explorer_view.store, &explorer_view.shown),
+                    ExplorerMode::Discover if total_unknown => format!("{n} affiché(s)"),
+                    ExplorerMode::Discover => format!("{n} affiché(s) sur {total}"),
                 });
-                xv.more_btn.set_visible(mode == XMode::Discover && (n as u64) < total);
+                explorer_view.more_btn.set_visible(mode == ExplorerMode::Discover && (n as u64) < total);
             }
             Err(msg) => {
-                xv.status.set_label(&format!("Erreur : {msg}"));
+                explorer_view.status.set_label(&format!("Erreur : {msg}"));
                 toasts.add_toast(toast(&msg));
             }
         }
