@@ -62,6 +62,24 @@ pub(crate) fn time_label(text: &str) -> gtk::Label {
     l
 }
 
+/// Pochette et textes d'une ligne de liste, vides : la pochette (48 px, icône d'attente) et `txt`, la boîte verticale qui contient le titre
+/// et le sous-titre (petit et grisé). Base commune des lignes de Collection, d'Explorer et de Playlists : l'appelant les place dans sa ligne,
+/// puis les remplit en parcourant `txt`.
+pub(crate) fn row_text() -> (gtk::Image, gtk::Box) {
+    let img = gtk::Image::from_icon_name(PLACEHOLDER_ICON);
+    img.set_pixel_size(48);
+    let title = gtk::Label::builder().xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).build();
+    let sub = gtk::Label::builder().xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).build();
+    sub.add_css_class("dim-label");
+    sub.add_css_class("caption");
+    let txt = gtk::Box::new(gtk::Orientation::Vertical, 2);
+    txt.set_hexpand(true);
+    txt.set_valign(gtk::Align::Center);
+    txt.append(&title);
+    txt.append(&sub);
+    (img, txt)
+}
+
 pub(crate) const PLACEHOLDER_ICON: &str = "audio-x-generic-symbolic";
 
 /// Charge la feuille de style de l'appli (`style.css`, compilée dans le binaire) pour toutes les fenêtres.

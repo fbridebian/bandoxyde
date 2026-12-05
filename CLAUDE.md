@@ -88,7 +88,7 @@ Lance seulement `cargo fmt --check` et `bash scripts/check-docs.sh` : ni l'un ni
 | Chargement en arrière-plan déclenché par l'interface | `actions.rs` (`make_*`, `Actions::new`) |
 | Messages du thread audio ou des tâches de fond | `events.rs` (`Cmd` / `Event`) ; `handlers/` (`handle_event` aiguille) |
 | Téléchargements mp3 (album, lot, liste de la Collection ou de l'Explorer, playlist, dossier) | `downloads.rs` ; liste d'albums d'une playlist : `offline_playlists::album_urls`, `Playlist::album_urls` |
-| Menu contextuel des lignes (clic droit, ⋮), ♥ ; menu des lignes de l'onglet Téléchargés (`make_offline_menu`) | `list_menu/` (`mod.rs` : `make_row_menu`, `make_offline_menu`, `toggle_wishlist` ; `remote.rs` et `downloaded.rs` : entrées des menus) |
+| Menu contextuel des lignes (clic droit, ⋮), ♥ ; menu des lignes de l'onglet Téléchargés (`make_offline_menu`) | `list_menu/` (`mod.rs` : `make_row_menu`, `make_offline_menu`, `toggle_wishlist`, `Menu` ; `remote.rs` et `downloaded.rs` : entrées des menus, avec `menu.item(…)`) |
 | Onglet Playlists (playlists locales + du compte, sélecteur de sources) ; actions des playlists locales (renommer, supprimer, déplacer, retirer, ajouter à une playlist : `run_local`, `add_local_popover`) | `playlists_page/` (`mod.rs` : `PlaylistView::replace_local` / `replace_online` ; `page.rs` : construction, filtre ; `rows.rs` : lignes et actions de leurs boutons) ; `local_playlists.rs` (`handle_local_action`) ; lecture du fichier : `actions.rs` (`make_rebuild_playlists`), résultat : `Event::LocalPlaylists` |
 | Filtres texte / lieu / tag ; lecture des lieux et tags en fond | `collection/filters.rs` ; `collection/workers.rs` |
 | Regroupement par artiste | `collection/tree.rs` |

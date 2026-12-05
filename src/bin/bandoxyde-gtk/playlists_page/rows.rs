@@ -208,17 +208,7 @@ fn row_button(icon: &str) -> gtk::Button {
 
 /// Widget vide d'une ligne : pochette, titre + sous-titre, icône de lecture, boutons ⤓ 🗑 ✏ ↑ ↓, dans un `TreeExpander`.
 fn build_row_widget() -> gtk::TreeExpander {
-    let img = gtk::Image::from_icon_name(PLACEHOLDER_ICON);
-    img.set_pixel_size(48);
-    let title = gtk::Label::builder().xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).build();
-    let sub = gtk::Label::builder().xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).build();
-    sub.add_css_class("dim-label");
-    sub.add_css_class("caption");
-    let txt = gtk::Box::new(gtk::Orientation::Vertical, 2);
-    txt.set_hexpand(true);
-    txt.set_valign(gtk::Align::Center);
-    txt.append(&title);
-    txt.append(&sub);
+    let (img, txt) = row_text();
     let play = gtk::Image::from_icon_name("media-playback-start-symbolic");
     play.add_css_class("dim-label");
     let row = gtk::Box::new(gtk::Orientation::Horizontal, 12);

@@ -6,7 +6,8 @@
 //! Le menu des lignes de l'onglet Téléchargés (`make_offline_menu`) est ici aussi : mêmes actions sur des albums déjà sur le disque
 //! (lecture sans réseau), plus ouvrir le dossier, retélécharger un album incomplet et supprimer du disque.
 //!
-//! Ce fichier porte les types (cibles et fermetures de menu), le ♥ (`toggle_wishlist`), le popover et les aides communes, puis
+//! Ce fichier porte les types (cibles et fermetures de menu), le ♥ (`toggle_wishlist`), le popover, `Menu` (le constructeur d'entrées :
+//! `item`, `separator` et les entrées communes `add_to_local_playlist` / `open_on_bandcamp`) et les aides communes, puis
 //! `make_row_menu` et `make_offline_menu`. Le contenu des menus est dans deux sous-modules :
 //! - `remote.rs` : albums et artistes de Collection, Souhaits et Explorer (`fill_album_menu`, `fill_artist_menu`,
 //!   `fill_remote_artist_menu`) ;
@@ -67,20 +68,49 @@ pub(crate) fn unparent_when_closed(pop: &gtk::Popover) {
     });
 }
 
-/// Ajoute une entrée au menu : un clic referme le popover puis lance `f`.
-fn menu_item(pop: &gtk::Popover, col: &gtk::Box, label: &str, f: impl Fn() + 'static) -> gtk::Button {
-    let lbl = gtk::Label::builder().label(label).xalign(0.0).build();
-    let b = gtk::Button::builder().child(&lbl).build();
-    b.add_css_class("flat");
-    b.connect_clicked({
-        let pop = pop.clone();
-        move |_| {
-            pop.popdown();
-            f();
-        }
-    });
-    col.append(&b);
-    b
+/// Le popover d'un menu de ligne et sa colonne d'entrées, avec ce que les entrées partagent : le bouton ⋮ de la ligne (ancre du popover
+/// « ajouter à une playlist locale ») et l'interface. `menu.item(label, f)` ajoute une entrée ; les entrées communes à plusieurs menus
+/// sont des méthodes (`add_to_local_playlist`, `open_on_bandcamp`).
+struct Menu<'a> {
+    pop: &'a gtk::Popover,
+    col: &'a gtk::Box,
+    more: &'a gtk::Button,
+    ui: &'a Ui,
+}
+
+impl Menu<'_> {
+    /// Ajoute une entrée au menu : un clic referme le popover puis lance `f`.
+    fn item(&self, label: &str, f: impl Fn() + 'static) -> gtk::Button {
+        let lbl = gtk::Label::builder().label(label).xalign(0.0).build();
+        let b = gtk::Button::builder().child(&lbl).build();
+        b.add_css_class("flat");
+        b.connect_clicked({
+            let pop = self.pop.clone();
+            move |_| {
+                pop.popdown();
+                f();
+            }
+        });
+        self.col.append(&b);
+        b
+    }
+
+    /// Ligne de séparation avant les entrées destructrices.
+    fn separator(&self) {
+        self.col.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+    }
+
+    /// « Ajouter à une playlist locale… » : `urls` sont les pages à ajouter, `label` le texte du popover qui s'ouvre.
+    fn add_to_local_playlist(&self, urls: Vec<String>, label: &str) {
+        let (more, ev_tx, state, label) = (self.more.clone(), self.ui.ev_tx.clone(), self.ui.state.clone(), label.to_string());
+        self.item("Ajouter à une playlist locale…", move || show_add_popover(&more, urls.clone(), &label, &ev_tx, &state));
+    }
+
+    /// « Ouvrir sur Bandcamp » : ouvre `uri` dans le navigateur par défaut.
+    fn open_on_bandcamp(&self, uri: String) {
+        let (window, ev_tx) = (self.ui.window.clone(), self.ui.ev_tx.clone());
+        self.item("Ouvrir sur Bandcamp", move || open_in_browser(&window, &uri, &ev_tx));
+    }
 }
 
 /// Ajoute `url` aux souhaits Bandcamp, ou l'en retire s'il y est déjà (même logique pour le ♥ de l'en-tête du lecteur
@@ -172,16 +202,19 @@ pub(crate) fn make_row_menu(ui: &Ui, act: &Actions) -> MenuFn {
     let Actions { load_url, load_artist, enqueue, .. } = act.clone();
     let ctx = MenuCtx { ui: ui.clone(), load_url, load_artist, enqueue };
     Rc::new(move |parent: &gtk::Widget, point: Option<(i32, i32)>, more: &gtk::Button, target: RowTarget| {
-        popup_menu(parent, point, |pop, col| match target {
-            RowTarget::Album { url, title } => fill_album_menu(&ctx, pop, col, more, url, title),
-            RowTarget::Artist { name, urls } => fill_artist_menu(&ctx, pop, col, more, name, urls),
-            RowTarget::RemoteArtist { name, url } => fill_remote_artist_menu(&ctx, pop, col, more, name, url),
+        popup_menu(parent, point, |pop, col| {
+            let menu = Menu { pop, col, more, ui: &ctx.ui };
+            match target {
+                RowTarget::Album { url, title } => fill_album_menu(&ctx, &menu, url, title),
+                RowTarget::Artist { name, urls } => fill_artist_menu(&ctx, &menu, name, urls),
+                RowTarget::RemoteArtist { name, url } => fill_remote_artist_menu(&ctx, &menu, name, url),
+            }
         });
     })
 }
 
 /// Popover d'un menu de ligne : accroché à `parent`, au point cliqué s'il y en a un (sinon sous le widget) ; `fill` y ajoute les
-/// entrées (`menu_item`). Il est détaché de son parent à sa fermeture.
+/// entrées (`Menu::item`). Il est détaché de son parent à sa fermeture.
 fn popup_menu(parent: &gtk::Widget, point: Option<(i32, i32)>, fill: impl FnOnce(&gtk::Popover, &gtk::Box)) {
     let pop = gtk::Popover::new();
     pop.set_parent(parent);
@@ -204,9 +237,12 @@ fn popup_menu(parent: &gtk::Widget, point: Option<(i32, i32)>, fill: impl FnOnce
 pub(crate) fn make_offline_menu(ui: &Ui) -> OfflineMenuFn {
     let ui = ui.clone();
     Rc::new(move |parent: &gtk::Widget, point: Option<(i32, i32)>, more: &gtk::Button, target: OfflineTarget| {
-        popup_menu(parent, point, |pop, col| match target {
-            OfflineTarget::Album(album) => fill_offline_album_menu(&ui, pop, col, more, album),
-            OfflineTarget::Artist { name, albums } => fill_offline_artist_menu(&ui, pop, col, more, name, albums),
+        popup_menu(parent, point, |pop, col| {
+            let menu = Menu { pop, col, more, ui: &ui };
+            match target {
+                OfflineTarget::Album(album) => fill_offline_album_menu(&menu, album),
+                OfflineTarget::Artist { name, albums } => fill_offline_artist_menu(&menu, name, albums),
+            }
         });
     })
 }

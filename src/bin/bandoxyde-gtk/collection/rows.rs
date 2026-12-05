@@ -81,17 +81,7 @@ fn add_right_click_menu(expander: &gtk::TreeExpander, item: &gtk::ListItem, row_
 
 /// Construit les widgets d'une ligne : [flèche] pochette | titre + sous-titre | icône lecture | ▶ | ⋮. Leur contenu vient de `bind_row`.
 fn setup_row(item: &gtk::ListItem, play_artist: &PlayArtist, row_menu: &RowMenu) {
-    let img = gtk::Image::from_icon_name(PLACEHOLDER_ICON);
-    img.set_pixel_size(48);
-    let title = gtk::Label::builder().xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).build();
-    let sub = gtk::Label::builder().xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).build();
-    sub.add_css_class("dim-label");
-    sub.add_css_class("caption");
-    let txt = gtk::Box::new(gtk::Orientation::Vertical, 2);
-    txt.set_hexpand(true);
-    txt.set_valign(gtk::Align::Center);
-    txt.append(&title);
-    txt.append(&sub);
+    let (img, txt) = row_text();
     let play = gtk::Image::from_icon_name("media-playback-start-symbolic");
     play.add_css_class("dim-label");
     let play_btn = artist_play_button(item, play_artist);

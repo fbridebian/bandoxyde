@@ -39,4 +39,4 @@ pub(crate) use crate::playlists_page::*; // PlaylistView, PlNode, PlayTarget, bu
 pub(crate) use crate::queue::*; // scroll_to_current, sync_queue_buttons (file de lecture)
 pub(crate) use crate::tabs::*; // TabSwitcher, build_tab_switcher (sélecteur d'onglets, libellés masqués si la fenêtre est étroite)
 pub(crate) use crate::ui::*; // Ui, PlayerBar, HeaderMenu
-pub(crate) use crate::widgets::*; // toast, icon_button, time_label, load_css, icônes du thème (playlists_tab_icon, volume_icon…)
+pub(crate) use crate::widgets::*; // toast, icon_button, time_label, row_text, load_css, icônes du thème (playlists_tab_icon, volume_icon…)

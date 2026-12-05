@@ -1,15 +1,12 @@
 //! Menus des lignes de Collection, Souhaits et Explorer : albums, artistes dont les albums sont connus, artistes de l'Explorer.
 
-use super::{menu_item, open_in_browser, show_add_popover, with_artist_urls, MenuCtx};
+use super::{show_add_popover, with_artist_urls, Menu, MenuCtx};
 use crate::prelude::*;
 
 /// Entrées du menu d'un album ou d'un morceau.
-pub(super) fn fill_album_menu(ctx: &MenuCtx, pop: &gtk::Popover, col: &gtk::Box, more: &gtk::Button, url: String, title: String) {
+pub(super) fn fill_album_menu(ctx: &MenuCtx, menu: &Menu<'_>, url: String, title: String) {
     let MenuCtx { ui, load_url, enqueue, .. } = ctx.clone();
-    let Ui { state, ev_tx, window, .. } = ui.clone();
-    menu_item(
-        pop,
-        col,
+    menu.item(
         "Lire",
         glib::clone!(
             #[strong]
@@ -19,9 +16,7 @@ pub(super) fn fill_album_menu(ctx: &MenuCtx, pop: &gtk::Popover, col: &gtk::Box,
             move || load_url(url.clone())
         ),
     );
-    menu_item(
-        pop,
-        col,
+    menu.item(
         "Ajouter à la file",
         glib::clone!(
             #[strong]
@@ -33,30 +28,13 @@ pub(super) fn fill_album_menu(ctx: &MenuCtx, pop: &gtk::Popover, col: &gtk::Box,
             move || enqueue(title.clone(), vec![url.clone()])
         ),
     );
-    menu_item(
-        pop,
-        col,
-        "Ajouter à une playlist locale…",
-        glib::clone!(
-            #[strong]
-            more,
-            #[strong]
-            ev_tx,
-            #[strong]
-            state,
-            #[strong]
-            url,
-            move || show_add_popover(&more, vec![url.clone()], &url, &ev_tx, &state)
-        ),
-    );
+    menu.add_to_local_playlist(vec![url.clone()], &url);
     if bandcamp::page_kind(&url).is_some() {
         // ♥ : ajoute aux souhaits Bandcamp, ou retire s'il y est déjà. Grisé pour un album déjà possédé.
         let wished = ui.wish_view.has_url(&url);
         let owned = !wished && ui.col_view.has_url(&url);
         let label = if wished { "Retirer des souhaits" } else { "Ajouter aux souhaits" };
-        let b = menu_item(
-            pop,
-            col,
+        let b = menu.item(
             label,
             glib::clone!(
                 #[strong]
@@ -75,9 +53,7 @@ pub(super) fn fill_album_menu(ctx: &MenuCtx, pop: &gtk::Popover, col: &gtk::Box,
             b.set_tooltip_text(Some("Déjà dans ta collection"));
         }
     }
-    menu_item(
-        pop,
-        col,
+    menu.item(
         "Télécharger (mp3)",
         glib::clone!(
             #[strong]
@@ -87,27 +63,13 @@ pub(super) fn fill_album_menu(ctx: &MenuCtx, pop: &gtk::Popover, col: &gtk::Box,
             move || download_page(&ui, url.clone())
         ),
     );
-    menu_item(
-        pop,
-        col,
-        "Ouvrir sur Bandcamp",
-        glib::clone!(
-            #[strong]
-            window,
-            #[strong]
-            ev_tx,
-            move || open_in_browser(&window, &url, &ev_tx)
-        ),
-    );
+    menu.open_on_bandcamp(url);
 }
 
 /// Entrées du menu d'un artiste de Collection / Souhaits (albums déjà connus).
-pub(super) fn fill_artist_menu(ctx: &MenuCtx, pop: &gtk::Popover, col: &gtk::Box, more: &gtk::Button, name: String, urls: Vec<String>) {
+pub(super) fn fill_artist_menu(ctx: &MenuCtx, menu: &Menu<'_>, name: String, urls: Vec<String>) {
     let MenuCtx { ui, load_artist, enqueue, .. } = ctx.clone();
-    let Ui { state, ev_tx, window, .. } = ui.clone();
-    menu_item(
-        pop,
-        col,
+    menu.item(
         "Lire tous les albums",
         glib::clone!(
             #[strong]
@@ -119,9 +81,7 @@ pub(super) fn fill_artist_menu(ctx: &MenuCtx, pop: &gtk::Popover, col: &gtk::Box
             move || load_artist(name.clone(), urls.clone())
         ),
     );
-    menu_item(
-        pop,
-        col,
+    menu.item(
         "Ajouter à la file",
         glib::clone!(
             #[strong]
@@ -134,25 +94,8 @@ pub(super) fn fill_artist_menu(ctx: &MenuCtx, pop: &gtk::Popover, col: &gtk::Box
         ),
     );
     let label = format!("{} album(s) de {name}", urls.len());
-    menu_item(
-        pop,
-        col,
-        "Ajouter à une playlist locale…",
-        glib::clone!(
-            #[strong]
-            more,
-            #[strong]
-            ev_tx,
-            #[strong]
-            state,
-            #[strong]
-            urls,
-            move || show_add_popover(&more, urls.clone(), &label, &ev_tx, &state)
-        ),
-    );
-    menu_item(
-        pop,
-        col,
+    menu.add_to_local_playlist(urls.clone(), &label);
+    menu.item(
         "Télécharger tous les albums (mp3)",
         glib::clone!(
             #[strong]
@@ -165,27 +108,15 @@ pub(super) fn fill_artist_menu(ctx: &MenuCtx, pop: &gtk::Popover, col: &gtk::Box
         ),
     );
     let page = urls.first().map(|u| bandcamp::origin_of(u)).unwrap_or_default();
-    menu_item(
-        pop,
-        col,
-        "Ouvrir sur Bandcamp",
-        glib::clone!(
-            #[strong]
-            window,
-            #[strong]
-            ev_tx,
-            move || open_in_browser(&window, &page, &ev_tx)
-        ),
-    );
+    menu.open_on_bandcamp(page);
 }
 
 /// Entrées du menu d'un artiste de l'Explorer : ses albums sont cherchés sur Bandcamp au moment de l'action (`with_artist_urls`).
-pub(super) fn fill_remote_artist_menu(ctx: &MenuCtx, pop: &gtk::Popover, col: &gtk::Box, more: &gtk::Button, name: String, url: String) {
+pub(super) fn fill_remote_artist_menu(ctx: &MenuCtx, menu: &Menu<'_>, name: String, url: String) {
     let MenuCtx { ui, load_artist, enqueue, .. } = ctx.clone();
-    let Ui { state, ev_tx, window, .. } = ui.clone();
-    menu_item(
-        pop,
-        col,
+    let Ui { state, ev_tx, .. } = ui.clone();
+    let more = menu.more.clone();
+    menu.item(
         "Lire tous les albums",
         glib::clone!(
             #[strong]
@@ -212,9 +143,7 @@ pub(super) fn fill_remote_artist_menu(ctx: &MenuCtx, pop: &gtk::Popover, col: &g
             }
         ),
     );
-    menu_item(
-        pop,
-        col,
+    menu.item(
         "Ajouter à la file",
         glib::clone!(
             #[strong]
@@ -241,9 +170,7 @@ pub(super) fn fill_remote_artist_menu(ctx: &MenuCtx, pop: &gtk::Popover, col: &g
             }
         ),
     );
-    menu_item(
-        pop,
-        col,
+    menu.item(
         "Ajouter à une playlist locale…",
         glib::clone!(
             #[strong]
@@ -275,9 +202,7 @@ pub(super) fn fill_remote_artist_menu(ctx: &MenuCtx, pop: &gtk::Popover, col: &g
             }
         ),
     );
-    menu_item(
-        pop,
-        col,
+    menu.item(
         "Télécharger tous les albums (mp3)",
         glib::clone!(
             #[strong]
@@ -295,16 +220,5 @@ pub(super) fn fill_remote_artist_menu(ctx: &MenuCtx, pop: &gtk::Popover, col: &g
         ),
     );
     let page = bandcamp::origin_of(&url);
-    menu_item(
-        pop,
-        col,
-        "Ouvrir sur Bandcamp",
-        glib::clone!(
-            #[strong]
-            window,
-            #[strong]
-            ev_tx,
-            move || open_in_browser(&window, &page, &ev_tx)
-        ),
-    );
+    menu.open_on_bandcamp(page);
 }

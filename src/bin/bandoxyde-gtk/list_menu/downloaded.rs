@@ -1,19 +1,17 @@
 //! Menus des lignes de l'onglet Téléchargés : albums et artistes déjà sur le disque (lecture sans réseau, dossier, suppression).
 
-use super::{menu_item, open_in_browser, show_add_popover};
+use super::Menu;
 use crate::prelude::*;
 use std::path::PathBuf;
 
 /// Entrées du menu d'un album téléchargé : lire et ajouter à la file (depuis le disque), playlist locale, retélécharger (si des pistes
 /// manquent), ouvrir le dossier, ouvrir sur Bandcamp (adresse de la page, d'après l'index) et supprimer du disque.
-pub(super) fn fill_offline_album_menu(ui: &Ui, pop: &gtk::Popover, col: &gtk::Box, more: &gtk::Button, album: offline::OfflineAlbum) {
-    let ui = ui.clone(); // valeur possédée : `glib::clone!` ne s'applique pas à une référence
-    let Ui { state, ev_tx, window, .. } = ui.clone();
+pub(super) fn fill_offline_album_menu(menu: &Menu<'_>, album: offline::OfflineAlbum) {
+    let ui = menu.ui.clone(); // valeur possédée : `glib::clone!` ne s'applique pas à une référence
+    let Ui { ev_tx, window, .. } = ui.clone();
     let partial = album.is_partial();
     let offline::OfflineAlbum { page_url, dir, title, artist, .. } = album;
-    menu_item(
-        pop,
-        col,
+    menu.item(
         "Lire",
         glib::clone!(
             #[strong]
@@ -25,9 +23,7 @@ pub(super) fn fill_offline_album_menu(ui: &Ui, pop: &gtk::Popover, col: &gtk::Bo
             move || play_dirs(&ev_tx, title.clone(), vec![dir.clone()])
         ),
     );
-    menu_item(
-        pop,
-        col,
+    menu.item(
         "Ajouter à la file",
         glib::clone!(
             #[strong]
@@ -41,27 +37,10 @@ pub(super) fn fill_offline_album_menu(ui: &Ui, pop: &gtk::Popover, col: &gtk::Bo
     );
     if bandcamp::page_kind(&page_url).is_some() {
         let label = format!("{artist} – {title}");
-        menu_item(
-            pop,
-            col,
-            "Ajouter à une playlist locale…",
-            glib::clone!(
-                #[strong]
-                more,
-                #[strong]
-                ev_tx,
-                #[strong]
-                state,
-                #[strong]
-                page_url,
-                move || show_add_popover(&more, vec![page_url.clone()], &label, &ev_tx, &state)
-            ),
-        );
+        menu.add_to_local_playlist(vec![page_url.clone()], &label);
     }
     if partial {
-        menu_item(
-            pop,
-            col,
+        menu.item(
             "Retélécharger",
             glib::clone!(
                 #[strong]
@@ -72,9 +51,7 @@ pub(super) fn fill_offline_album_menu(ui: &Ui, pop: &gtk::Popover, col: &gtk::Bo
             ),
         );
     }
-    menu_item(
-        pop,
-        col,
+    menu.item(
         "Ouvrir le dossier",
         glib::clone!(
             #[strong]
@@ -87,25 +64,10 @@ pub(super) fn fill_offline_album_menu(ui: &Ui, pop: &gtk::Popover, col: &gtk::Bo
         ),
     );
     if page_url.starts_with("https://") {
-        menu_item(
-            pop,
-            col,
-            "Ouvrir sur Bandcamp",
-            glib::clone!(
-                #[strong]
-                window,
-                #[strong]
-                ev_tx,
-                #[strong]
-                page_url,
-                move || open_in_browser(&window, &page_url, &ev_tx)
-            ),
-        );
+        menu.open_on_bandcamp(page_url);
     }
-    col.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
-    menu_item(
-        pop,
-        col,
+    menu.separator();
+    menu.item(
         "Supprimer du disque…",
         glib::clone!(
             #[strong]
@@ -119,20 +81,11 @@ pub(super) fn fill_offline_album_menu(ui: &Ui, pop: &gtk::Popover, col: &gtk::Bo
 
 /// Entrées du menu d'un artiste de l'onglet Téléchargés (tous ses albums téléchargés) : lire, ajouter à la file, playlist locale,
 /// ouvrir son dossier, ouvrir sur Bandcamp et tout supprimer du disque.
-pub(super) fn fill_offline_artist_menu(
-    ui: &Ui,
-    pop: &gtk::Popover,
-    col: &gtk::Box,
-    more: &gtk::Button,
-    name: String,
-    albums: Vec<offline::OfflineAlbum>,
-) {
-    let Ui { state, ev_tx, window, .. } = ui.clone();
+pub(super) fn fill_offline_artist_menu(menu: &Menu<'_>, name: String, albums: Vec<offline::OfflineAlbum>) {
+    let Ui { ev_tx, window, .. } = menu.ui.clone();
     let dirs: Vec<PathBuf> = albums.iter().map(|a| a.dir.clone()).collect();
     let urls: Vec<String> = albums.iter().map(|a| a.page_url.clone()).filter(|u| bandcamp::page_kind(u).is_some()).collect();
-    menu_item(
-        pop,
-        col,
+    menu.item(
         "Lire tous les albums",
         glib::clone!(
             #[strong]
@@ -144,9 +97,7 @@ pub(super) fn fill_offline_artist_menu(
             move || play_dirs(&ev_tx, name.clone(), dirs.clone())
         ),
     );
-    menu_item(
-        pop,
-        col,
+    menu.item(
         "Ajouter à la file",
         glib::clone!(
             #[strong]
@@ -160,28 +111,11 @@ pub(super) fn fill_offline_artist_menu(
     );
     if !urls.is_empty() {
         let label = format!("{} album(s) de {name}", urls.len());
-        menu_item(
-            pop,
-            col,
-            "Ajouter à une playlist locale…",
-            glib::clone!(
-                #[strong]
-                more,
-                #[strong]
-                ev_tx,
-                #[strong]
-                state,
-                #[strong]
-                urls,
-                move || show_add_popover(&more, urls.clone(), &label, &ev_tx, &state)
-            ),
-        );
+        menu.add_to_local_playlist(urls, &label);
     }
     // Dossier de l'artiste : le parent de ses albums (le premier si les albums sont répartis dans plusieurs dossiers).
     if let Some(parent) = dirs.first().and_then(|d| d.parent()).map(PathBuf::from) {
-        menu_item(
-            pop,
-            col,
+        menu.item(
             "Ouvrir le dossier de l'artiste",
             glib::clone!(
                 #[strong]
@@ -194,23 +128,10 @@ pub(super) fn fill_offline_artist_menu(
     }
     if let Some(first) = albums.iter().map(|a| a.page_url.as_str()).find(|u| u.starts_with("https://")) {
         let page = bandcamp::origin_of(first);
-        menu_item(
-            pop,
-            col,
-            "Ouvrir sur Bandcamp",
-            glib::clone!(
-                #[strong]
-                window,
-                #[strong]
-                ev_tx,
-                move || open_in_browser(&window, &page, &ev_tx)
-            ),
-        );
+        menu.open_on_bandcamp(page);
     }
-    col.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
-    menu_item(
-        pop,
-        col,
+    menu.separator();
+    menu.item(
         "Supprimer tous les albums…",
         glib::clone!(
             #[strong]

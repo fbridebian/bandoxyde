@@ -294,17 +294,7 @@ fn build_result_factory(covers: &Rc<CoverCache>, row_menu: &RowMenu, play_row: &
 /// Ligne vide d'un résultat : pochette, titre et sous-titre, ▶, ⋮ et clic droit. `item` sert à relire la ligne au clic
 /// (la ligne GTK est recyclée) ; `bind_result_row` la remplit.
 fn build_result_row(item: &gtk::ListItem, row_menu: &RowMenu, play_row: &PlayRow) -> gtk::Box {
-    let img = gtk::Image::from_icon_name(PLACEHOLDER_ICON);
-    img.set_pixel_size(48);
-    let title = gtk::Label::builder().xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).build();
-    let sub = gtk::Label::builder().xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).build();
-    sub.add_css_class("dim-label");
-    sub.add_css_class("caption");
-    let txt = gtk::Box::new(gtk::Orientation::Vertical, 2);
-    txt.set_hexpand(true);
-    txt.set_valign(gtk::Align::Center);
-    txt.append(&title);
-    txt.append(&sub);
+    let (img, txt) = row_text();
     let row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
     row.set_margin_top(6);
     row.set_margin_bottom(6);
