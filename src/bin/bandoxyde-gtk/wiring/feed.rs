@@ -1,6 +1,7 @@
-//! Câblage de l'onglet Flux : menu et ▶ des lignes, clic sur une ligne, filtre, actualisation, « Charger plus » et lecture à la première
-//! ouverture de l'onglet.
+//! Câblage de l'onglet Flux : menu et ▶ des lignes, clic sur une ligne, filtre, lecture en fond des lieux et des tags, actualisation,
+//! « Charger plus » et lecture à la première ouverture de l'onglet.
 
+use super::lists::connect_debounced_sync;
 use crate::prelude::*;
 
 /// Onglet Flux : tout est en lecture seule (rien n'est écrit sur le compte par le flux lui-même ; le menu des lignes garde ses actions
@@ -28,6 +29,10 @@ pub(crate) fn wire_feed(ui: &Ui, act: &Actions) {
             }
         }
     ));
+    // Champs « Lieu » et « Tag » : les valeurs manquantes sont lues en arrière-plan (voir `sync_locations` et `sync_tags`, lecteurs communs à
+    // Collection, Souhaits et Flux). Ces gestionnaires sont connectés après ceux de `build_feed_page`, qui ont déjà mis la requête à jour.
+    connect_debounced_sync(&feed_view.loc, ui, sync_locations);
+    connect_debounced_sync(&feed_view.tag, ui, sync_tags);
     for (filter, btn) in &feed_view.filter_btns {
         let filter = *filter;
         btn.connect_toggled(glib::clone!(

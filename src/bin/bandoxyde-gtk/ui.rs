@@ -358,28 +358,28 @@ struct Pages {
     tab_labels: Vec<gtk::Label>,
 }
 
-/// Onglets : Lecteur | Collection | Souhaits | Playlists | Téléchargés | Explorer | Flux (leurs pages, la pile et le sélecteur centré).
+/// Onglets : Lecteur | Flux | Collection | Souhaits | Playlists | Téléchargés | Explorer (leurs pages, la pile et le sélecteur centré).
 fn build_pages(
     player_page: &gtk::ScrolledWindow,
     search: gtk::SearchEntry,
     ev_tx: &async_channel::Sender<Event>,
     covers: &Rc<CoverCache>,
 ) -> Pages {
-    let locs = LocFilter::load(); // lieux d'artistes (cache disque), partagés par Collection et Souhaits
+    let locs = LocFilter::load(); // lieux d'artistes et tags (cache disque), partagés par Collection, Souhaits et Flux
     let col_view = build_list_page(ListKind::Collection, covers.clone(), locs.clone(), login_requester(ev_tx));
     let wish_view = build_list_page(ListKind::Wishlist, covers.clone(), locs.clone(), login_requester(ev_tx));
     let pl_view = build_playlist_page(covers.clone(), login_requester(ev_tx));
     let offline_view = build_offline_page(ev_tx, covers);
     let explorer_view = build_explorer_page(covers.clone(), search);
-    let feed_view = build_feed_page(covers.clone(), login_requester(ev_tx));
+    let feed_view = build_feed_page(covers.clone(), locs.clone(), login_requester(ev_tx));
     let view_stack = adw::ViewStack::new();
     view_stack.add_titled_with_icon(player_page, Some("player"), "Lecteur", "media-playback-start-symbolic");
+    view_stack.add_titled_with_icon(&feed_view.root, Some("feed"), "Flux", feed_tab_icon());
     view_stack.add_titled_with_icon(&col_view.root, Some("collection"), "Collection", collection_tab_icon());
     view_stack.add_titled_with_icon(&wish_view.root, Some("wishlist"), "Souhaits", wish_icon(true));
     view_stack.add_titled_with_icon(&pl_view.root, Some("playlists"), "Playlists", playlists_tab_icon());
     view_stack.add_titled_with_icon(&offline_view.page, Some("offline"), "Téléchargés", "folder-download-symbolic");
     view_stack.add_titled_with_icon(&explorer_view.page, Some("explorer"), "Explorer", "system-search-symbolic");
-    view_stack.add_titled_with_icon(&feed_view.root, Some("feed"), "Flux", feed_tab_icon());
     let TabSwitcher { root: switcher, labels: tab_labels } = build_tab_switcher(&view_stack);
     let switcher_box = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     switcher_box.set_halign(gtk::Align::Center);

@@ -3,15 +3,21 @@
 use crate::prelude::*;
 
 /// Lit en arrière-plan les lieux ou les tags manquants (`sync` : `sync_locations` ou `sync_tags`) quand `entry` change.
-/// Même anti-rebond que le refiltrage : la lecture ne démarre qu'à la fin de la frappe.
-fn connect_debounced_sync(entry: &gtk::Entry, ui: &Ui, sync: fn(&ListView, &ListView, &async_channel::Sender<Event>)) {
-    let Ui { col_view, wish_view, ev_tx, .. } = ui.clone();
+/// Même anti-rebond que le refiltrage : la lecture ne démarre qu'à la fin de la frappe. Partagé avec l'onglet Flux (`wire_feed`).
+pub(super) fn connect_debounced_sync(
+    entry: &gtk::Entry,
+    ui: &Ui,
+    sync: fn(&ListView, &ListView, &FeedView, &async_channel::Sender<Event>),
+) {
+    let Ui { col_view, wish_view, feed_view, ev_tx, .. } = ui.clone();
     let debounce = Debounce::default();
     entry.connect_changed(glib::clone!(
         #[strong]
         col_view,
         #[strong]
         wish_view,
+        #[strong]
+        feed_view,
         #[strong]
         ev_tx,
         move |_| {
@@ -23,9 +29,11 @@ fn connect_debounced_sync(entry: &gtk::Entry, ui: &Ui, sync: fn(&ListView, &List
                     #[strong]
                     wish_view,
                     #[strong]
+                    feed_view,
+                    #[strong]
                     ev_tx,
                     move || {
-                        sync(&col_view, &wish_view, &ev_tx);
+                        sync(&col_view, &wish_view, &feed_view, &ev_tx);
                     }
                 ),
             );

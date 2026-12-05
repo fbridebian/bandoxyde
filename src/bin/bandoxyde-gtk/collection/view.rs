@@ -202,7 +202,7 @@ pub(crate) fn build_list_page(kind: ListKind, covers: Rc<CoverCache>, locs: Rc<L
     ));
     dl_btn.set_visible(kind == ListKind::Collection);
     // Tag, lieu et ordre des artistes vivent dans un popover (bouton entonnoir) : la barre ne garde que recherche + ↻.
-    let filter_box = build_filter_button(&tag, &loc, &sort_dd);
+    let filter_box = build_filter_button(&tag, &loc, Some(&sort_dd));
     let top = gtk::Box::new(gtk::Orientation::Horizontal, 6);
     top.append(&search);
     top.append(&filter_box);

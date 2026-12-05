@@ -4,7 +4,7 @@ use crate::prelude::*;
 
 /// Lecteurs de fond : lieux d'artistes et tags d'albums (résultats, fins de lecture, reprise des clés en attente).
 pub(super) fn on_bg_reads(ui: &Ui, ev: Event) {
-    let Ui { toasts, col_view, wish_view, ev_tx, .. } = ui;
+    let Ui { toasts, col_view, wish_view, feed_view, ev_tx, .. } = ui;
     match ev {
         Event::Location(origin, result) => {
             let locs = &col_view.locs; // même table pour Collection et Souhaits
@@ -26,6 +26,7 @@ pub(super) fn on_bg_reads(ui: &Ui, ev: Event) {
                 }
                 update_status(lv);
             }
+            feed_view.loc_read();
         }
         Event::Tags(url, result) => {
             let locs = &col_view.locs;
@@ -44,6 +45,7 @@ pub(super) fn on_bg_reads(ui: &Ui, ev: Event) {
                 }
                 update_status(lv);
             }
+            feed_view.tag_read();
         }
         Event::TagsDone { aborted, last_error } => {
             col_view.locs.tag_read.busy.set(false);
@@ -53,10 +55,11 @@ pub(super) fn on_bg_reads(ui: &Ui, ev: Event) {
                 toasts.add_toast(toast(&format!("Lecture des tags interrompue (erreurs réseau).{cause} {retry}")));
                 col_view.locs.tag_read.failed.borrow_mut().clear();
             } else {
-                sync_tags(col_view, wish_view, ev_tx);
+                sync_tags(col_view, wish_view, feed_view, ev_tx);
             }
             update_status(col_view);
             update_status(wish_view);
+            feed_view.update_status();
         }
         Event::LocationsDone { aborted } => {
             col_view.locs.loc_read.busy.set(false);
@@ -65,10 +68,11 @@ pub(super) fn on_bg_reads(ui: &Ui, ev: Event) {
                 col_view.locs.loc_read.failed.borrow_mut().clear(); // le prochain essai repart de zéro
             } else {
                 // Un champ « Lieu » modifié pendant la lecture peut avoir laissé des artistes en attente.
-                sync_locations(col_view, wish_view, ev_tx);
+                sync_locations(col_view, wish_view, feed_view, ev_tx);
             }
             update_status(col_view);
             update_status(wish_view);
+            feed_view.update_status();
         }
         _ => {}
     }

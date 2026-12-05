@@ -25,7 +25,7 @@ impl BgRead {
     }
 }
 
-/// Lieux des artistes et tags des éléments, partagés par Collection et Souhaits (une seule table et un seul
+/// Lieux des artistes et tags des éléments, partagés par Collection, Souhaits et Flux (une seule table et un seul
 /// lecteur de fond pour chacun).
 pub(crate) struct LocFilter {
     /// Origine de la page de l'artiste → (lieu affiché, lieu normalisé pour la recherche) ; lieu vide = aucun lieu sur sa page.
@@ -79,19 +79,27 @@ pub(super) fn location_progress(lv: &ListView) -> (usize, usize) {
     (known, seen.len())
 }
 
-/// Lance (ou arrête) un lecteur de fond selon les champs de filtre remplis (`is_active`) : les clés (`key_of`) des
-/// éléments des listes concernées qui ne sont ni connues (`is_known`) ni déjà en échec sont lues par `spawn`,
-/// dans un thread, sans jamais en lancer deux à la fois. Rien n'est demandé à Bandcamp tant qu'aucun champ n'est utilisé.
+/// Clés (`key_of`) des éléments de Collection et Souhaits dont le champ de filtre est rempli (`is_active`), dans l'ordre des listes.
+fn list_keys(lists: [&ListView; 2], is_active: impl Fn(&ListView) -> bool, key_of: impl Fn(&ListEntry) -> Option<String>) -> Vec<String> {
+    let mut keys = Vec::new();
+    for lv in lists.into_iter().filter(|lv| is_active(lv)) {
+        keys.extend(list_entries(&lv.store).filter_map(|obj| key_of(&obj.borrow::<ListEntry>())));
+    }
+    keys
+}
+
+/// Lance (ou arrête) un lecteur de fond selon que un champ de filtre est rempli (`active`, dans Collection, Souhaits ou Flux) : les
+/// clés données par `keys` (appelée seulement si une lecture peut démarrer) qui ne sont ni connues (`is_known`) ni déjà en échec
+/// sont lues par `spawn`, dans un thread, sans jamais en lancer deux à la fois. Rien n'est demandé à Bandcamp tant qu'aucun champ
+/// n'est utilisé.
 fn sync_bg_read(
     read: &BgRead,
-    lists: [&ListView; 2],
-    is_active: impl Fn(&ListView) -> bool,
-    key_of: impl Fn(&ListEntry) -> Option<String>,
+    active: bool,
+    keys: impl FnOnce() -> Vec<String>,
     is_known: impl Fn(&str) -> bool,
     spawn: impl FnOnce(Vec<String>, Arc<AtomicBool>),
 ) {
-    let active: Vec<&ListView> = lists.into_iter().filter(|lv| is_active(lv)).collect();
-    if active.is_empty() {
+    if !active {
         read.stop.store(true, Ordering::Relaxed);
         return;
     }
@@ -99,19 +107,11 @@ fn sync_bg_read(
     if read.busy.get() {
         return; // le lecteur en cours continue ; son événement « terminé » relancera s'il reste des clés
     }
-    let mut todo: Vec<String> = Vec::new();
-    {
+    let todo: Vec<String> = {
         let failed = read.failed.borrow();
         let mut seen: HashSet<String> = HashSet::new();
-        for lv in &active {
-            for obj in list_entries(&lv.store) {
-                let Some(key) = key_of(&obj.borrow::<ListEntry>()) else { continue };
-                if !is_known(&key) && !failed.contains(&key) && seen.insert(key.clone()) {
-                    todo.push(key);
-                }
-            }
-        }
-    }
+        keys().into_iter().filter(|key| !is_known(key) && !failed.contains(key) && seen.insert(key.clone())).collect()
+    };
     if todo.is_empty() {
         return;
     }
@@ -120,15 +120,21 @@ fn sync_bg_read(
 }
 
 /// Lance (ou arrête) la lecture en arrière-plan des lieux d'artistes, selon les champs « Lieu » remplis.
-/// Seuls les artistes des listes filtrées par lieu sont lus (une requête par artiste, espacées de `bandcamp::bulk_pause`,
-/// résultat gardé sur disque).
-pub(crate) fn sync_locations(col: &ListView, wish: &ListView, ev_tx: &async_channel::Sender<Event>) {
-    let locs = &col.locs; // table partagée par les deux listes
+/// Seuls les artistes des listes (Collection, Souhaits, Flux) filtrées par lieu sont lus (une requête par artiste, espacées de
+/// `bandcamp::bulk_pause`, résultat gardé sur disque).
+pub(crate) fn sync_locations(col: &ListView, wish: &ListView, feed: &FeedView, ev_tx: &async_channel::Sender<Event>) {
+    let locs = &col.locs; // table partagée par les trois pages
+    let list_active = |lv: &ListView| !lv.loc_query.borrow().is_empty();
     sync_bg_read(
         &locs.loc_read,
-        [col, wish],
-        |lv| !lv.loc_query.borrow().is_empty(),
-        |e| e.artist_key.clone(),
+        list_active(col) || list_active(wish) || feed.loc_active(),
+        || {
+            let mut keys = list_keys([col, wish], list_active, |e| e.artist_key.clone());
+            if feed.loc_active() {
+                keys.extend(feed.artist_keys());
+            }
+            keys
+        },
         |key| locs.map.borrow().contains_key(key),
         |todo, stop| {
             let ev_tx = ev_tx.clone();
@@ -155,15 +161,21 @@ pub(super) fn tag_progress(lv: &ListView) -> (usize, usize, usize) {
 }
 
 /// Lance (ou arrête) la lecture en arrière-plan des tags, selon les champs « Tag » remplis.
-/// Seuls les éléments des listes filtrées par tag sont lus (une page par élément, espacées de `bandcamp::bulk_pause`,
-/// résultat gardé sur disque).
-pub(crate) fn sync_tags(col: &ListView, wish: &ListView, ev_tx: &async_channel::Sender<Event>) {
+/// Seuls les éléments des listes (Collection, Souhaits, Flux) filtrées par tag sont lus (une page par élément, espacées de
+/// `bandcamp::bulk_pause`, résultat gardé sur disque).
+pub(crate) fn sync_tags(col: &ListView, wish: &ListView, feed: &FeedView, ev_tx: &async_channel::Sender<Event>) {
     let locs = &col.locs;
+    let list_active = |lv: &ListView| !lv.tag_query.borrow().is_empty();
     sync_bg_read(
         &locs.tag_read,
-        [col, wish],
-        |lv| !lv.tag_query.borrow().is_empty(),
-        |e| e.item.url.clone(),
+        list_active(col) || list_active(wish) || feed.tag_active(),
+        || {
+            let mut keys = list_keys([col, wish], list_active, |e| e.item.url.clone());
+            if feed.tag_active() {
+                keys.extend(feed.tag_urls());
+            }
+            keys
+        },
         |key| locs.tags.borrow().contains_key(key),
         |todo, stop| {
             let ev_tx = ev_tx.clone();

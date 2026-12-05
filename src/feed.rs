@@ -26,6 +26,8 @@ const DATE_KEYS: [&str; 3] = ["story_date", "item_date", "date"];
 const CATEGORY_KEYS: [&str; 7] = ["suggested_in", "suggestion_category", "category", "genre_name", "tag_name", "genre", "tag"];
 /// Titre d'une section de suggestions (« dans la catégorie … ») quand les histoires sont regroupées.
 const SECTION_TITLE_KEYS: [&str; 5] = ["title", "name", "category", "tag_name", "genre_name"];
+/// Types bruts (`story_type`) qui désignent une suggestion sans contenir « sugg » ni « recomm » (« df » : suggestion du flux du site).
+const SUGGESTION_TYPES: [&str; 1] = ["df"];
 /// Clés qui contiennent la liste des histoires.
 const ENTRY_KEYS: [&str; 4] = ["entries", "items", "stories", "tralbums"];
 
@@ -115,7 +117,7 @@ fn main_entries(root: &Value) -> &[Value] {
 /// Nature d'une histoire d'après son type brut.
 fn kind_of(story_type: &str) -> StoryKind {
     let t = story_type.to_lowercase();
-    if t.contains("sugg") || t.contains("recomm") {
+    if t.contains("sugg") || t.contains("recomm") || SUGGESTION_TYPES.contains(&t.as_str()) {
         StoryKind::Suggestion
     } else if t == "nr" || t.contains("release") {
         StoryKind::Release
@@ -280,6 +282,16 @@ mod tests {
         assert_eq!(p.stories[1].category.as_deref(), Some("ambient"));
         assert_eq!(p.stories[0].category, None, "seule une suggestion porte une catégorie");
         assert_eq!(p.stories[2].story_type, "np");
+    }
+
+    #[test]
+    fn df_stories_are_suggestions() {
+        let raw = r#"{"stories":{"entries":[
+            {"story_type":"df","item_title":"A","band_name":"X","item_url":"https://x.bandcamp.com/album/a"},
+            {"story_type":"DF","item_title":"B","band_name":"Y","item_url":"https://y.bandcamp.com/album/b"}]}}"#;
+        let p = parse_feed(raw).unwrap();
+        assert!(p.stories.iter().all(|s| s.kind == StoryKind::Suggestion));
+        assert_eq!(kind_of("np"), StoryKind::Other, "les autres types inconnus restent « Autre activité »");
     }
 
     #[test]

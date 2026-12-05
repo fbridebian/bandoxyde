@@ -96,7 +96,7 @@ Commandes du client terminal (tape puis Entrée) : `p` pause · `n` suivant · `
   | **Espace** | lecture / pause (sans effet dans un champ de texte, où il écrit un espace ; sur un bouton, il l'active) |
   | **Ctrl+F** | place le curseur dans la recherche de l'onglet affiché (file, Collection, Souhaits, Playlists, Téléchargés ; Explorer : le champ de l'en-tête) |
   | **Échap** | vide la recherche et les filtres Tag / Lieu de l'onglet affiché ; sans rien à vider, garde son rôle habituel (fermer un popover, une boîte de dialogue) |
-  | **Ctrl+1 … Ctrl+7** | Lecteur, Collection, Souhaits, Playlists, Téléchargés, Explorer, Flux (touches physiques de la rangée des chiffres : fonctionne en AZERTY sans Maj) |
+  | **Ctrl+1 … Ctrl+7** | Lecteur, Flux, Collection, Souhaits, Playlists, Téléchargés, Explorer (touches physiques de la rangée des chiffres : fonctionne en AZERTY sans Maj) |
   | **Ctrl+S** / **Ctrl+R** | aléatoire / répétition |
 - **Onglet de départ** : Collection quand la session Bandcamp est valide, Explorer sinon (le Lecteur est vide au lancement). Le choix se fait
   au résultat de la vérification de session, et seulement si tu n'as pas déjà changé d'onglet (ou lancé un album) entre-temps.
@@ -207,11 +207,17 @@ Test MPRIS : `playerctl -p io.github.bandoxyde status` · `playerctl -p io.githu
   de ses albums. Un clic sur un résultat le charge dans le lecteur (hors ligne s'il a déjà été téléchargé).
 - **Flux** (connexion requise, lecture seule) : l'équivalent de la page « Flux » du site, dans l'ordre où Bandcamp le donne : les **nouvelles sorties**
   des artistes et labels que tu suis et les **suggestions** (« suggéré dans la catégorie … » : la catégorie est indiquée sous le titre quand Bandcamp la donne).
-  Une barre **Tout / Sorties / Suggestions** filtre l'affichage, **↻** relit le flux et **Charger plus** descend vers les histoires plus anciennes.
+  Comme dans Collection et Souhaits, une barre de recherche filtre les histoires lues (titre, artiste, catégorie ; accents et casse ignorés,
+  mots dans n'importe quel ordre) et le bouton de filtres ouvre les champs **Tag** et **Lieu**, combinés avec la recherche. Les tags (une page
+  par album ou morceau) et les lieux (une page par artiste) manquants sont lus en arrière-plan, **seulement quand le champ est utilisé**, avec
+  les lecteurs et le cache de Collection et Souhaits (voir plus bas) ; la barre d'état indique l'avancement, et une histoire dont le tag ou le
+  lieu n'est pas encore lu n'apparaît pas tant que le champ est rempli. Une barre **Tout / Sorties / Suggestions** filtre aussi l'affichage,
+  **↻** relit le flux et **Charger plus** descend vers les histoires plus anciennes (Ctrl+F et Échap valent aussi pour ces champs).
   Les lignes sont celles de l'Explorer : ▶ et clic pour lire, menu contextuel (clic droit ou ⋮) pour ajouter à la file ou à une playlist locale,
   aux souhaits, télécharger, ouvrir sur Bandcamp. Rien n'est écrit sur le compte par le flux lui-même. Il est lu à la première ouverture de l'onglet
   (pas au démarrage), puis à la demande. Les autres activités du flux (par exemple les achats d'autres fans) apparaissent sous « Autre activité »
-  avec leur type brut, seulement dans « Tout ». **Point d'accès non documenté** (`fan_dash_feed_updates`, celui du site) : si Bandcamp en change le
+  avec leur type brut, seulement dans « Tout ». Les types bruts reconnus comme suggestions en plus de ceux qui contiennent « sugg » ou « recomm »
+  sont listés dans `SUGGESTION_TYPES` (`feed.rs`). **Point d'accès non documenté** (`fan_dash_feed_updates`, celui du site) : si Bandcamp en change le
   format, le texte d'état signale les entrées non reconnues ; `bandoxyde feed --raw` affiche la réponse brute (relis-la avant de la partager : elle
   contient des informations de ton compte) pour ajuster l'analyse (`feed.rs`).
 - **Collection** et **Souhaits** : visibles une fois connecté (menu en haut à gauche, entrée « Se connecter », ou bouton « Se connecter » dans l'onglet).

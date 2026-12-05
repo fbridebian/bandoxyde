@@ -2,8 +2,8 @@
 
 use crate::prelude::*;
 
-/// Onglets, dans l'ordre de `Ui::build` : Ctrl+1 … Ctrl+7 (Lecteur, Collection, Souhaits, Playlists, Téléchargés, Explorer, Flux).
-const TABS: [&str; 7] = ["player", "collection", "wishlist", "playlists", "offline", "explorer", "feed"];
+/// Onglets, dans l'ordre de `Ui::build` : Ctrl+1 … Ctrl+7 (Lecteur, Flux, Collection, Souhaits, Playlists, Téléchargés, Explorer).
+const TABS: [&str; 7] = ["player", "feed", "collection", "wishlist", "playlists", "offline", "explorer"];
 
 /// Champs de l'onglet affiché : (champ de recherche, autres champs de filtre).
 fn tab_fields(ui: &Ui, tab: &str) -> Option<(gtk::SearchEntry, Vec<gtk::Entry>)> {
@@ -14,6 +14,7 @@ fn tab_fields(ui: &Ui, tab: &str) -> Option<(gtk::SearchEntry, Vec<gtk::Entry>)>
         "playlists" => Some((ui.pl_view.search.clone(), vec![])),
         "offline" => Some((ui.offline_view.search.clone(), vec![])),
         "explorer" => Some((ui.explorer_view.search.clone(), vec![ui.explorer_view.tag.clone(), ui.explorer_view.loc.clone()])),
+        "feed" => Some((ui.feed_view.search.clone(), vec![ui.feed_view.tag.clone(), ui.feed_view.loc.clone()])),
         _ => None,
     }
 }

@@ -95,10 +95,16 @@ fn entry_matches(e: &ListEntry, query: &str, loc_query: &str, tag_query: &str, l
 /// Vrai si le lieu de l'artiste de `it` contient tous les mots de la requête (déjà passée par `fold`).
 /// Un artiste dont le lieu n'est pas (encore) connu ne correspond pas dès qu'un lieu est demandé.
 fn location_matches(e: &ListEntry, folded_query: &str, locs: &LocFilter) -> bool {
+    artist_location_matches(e.artist_key.as_deref(), folded_query, locs)
+}
+
+/// Vrai si le lieu de l'artiste de clé `artist_key` (`locations::artist_key`) contient tous les mots de la requête (déjà passée par
+/// `fold`). Sans clé, ou si le lieu n'est pas (encore) lu : aucune correspondance dès qu'un lieu est demandé. Partagé avec le Flux.
+pub(crate) fn artist_location_matches(artist_key: Option<&str>, folded_query: &str, locs: &LocFilter) -> bool {
     if folded_query.is_empty() {
         return true;
     }
-    let Some(key) = e.artist_key.as_deref() else { return false };
+    let Some(key) = artist_key else { return false };
     let map = locs.map.borrow();
     let Some((_, folded)) = map.get(key) else { return false };
     folded_query.split_whitespace().all(|w| folded.contains(w))
@@ -112,10 +118,16 @@ pub(crate) fn fold_tags(tags: &[String]) -> String {
 /// Vrai si les tags de `it` contiennent tous les mots de la requête (déjà passée par `fold`).
 /// Un élément dont les tags ne sont pas (encore) lus ne correspond pas dès qu'un tag est demandé.
 fn tag_matches(it: &Item, folded_query: &str, locs: &LocFilter) -> bool {
+    url_tags_match(it.url.as_deref(), folded_query, locs)
+}
+
+/// Vrai si les tags de la page `url` contiennent tous les mots de la requête (déjà passée par `fold`). Sans adresse, ou si les tags
+/// ne sont pas (encore) lus : aucune correspondance dès qu'un tag est demandé. Partagé avec le Flux.
+pub(crate) fn url_tags_match(url: Option<&str>, folded_query: &str, locs: &LocFilter) -> bool {
     if folded_query.is_empty() {
         return true;
     }
-    let Some(url) = it.url.as_deref() else { return false };
+    let Some(url) = url else { return false };
     locs.tags.borrow().get(url).is_some_and(|t| tags::matches(t, folded_query))
 }
 
@@ -140,10 +152,11 @@ fn filter_icon_name() -> &'static str {
     }
 }
 
-/// Bouton entonnoir + popover (Tag, Lieu, ordre des artistes). Un point s'affiche sur le bouton tant qu'un
-/// filtre (tag ou lieu) est actif. Renvoie le conteneur à placer dans la barre (bouton + point).
-/// Les champs restent les mêmes objets qu'avant : leurs gestionnaires (`build_list_page`, `wire_lists`) n'ont pas changé.
-pub(super) fn build_filter_button(tag: &gtk::Entry, loc: &gtk::Entry, sort_dd: &gtk::DropDown) -> gtk::Overlay {
+/// Bouton entonnoir + popover (Tag, Lieu, et l'ordre des artistes si `sort_dd` est donné : le Flux n'en a pas). Un point s'affiche
+/// sur le bouton tant qu'un filtre (tag ou lieu) est actif. Renvoie le conteneur à placer dans la barre (bouton + point).
+/// Les champs restent les mêmes objets qu'avant : leurs gestionnaires (`build_list_page`, `wire_lists`, `build_feed_page`) n'ont pas changé.
+pub(crate) fn build_filter_button(tag: &gtk::Entry, loc: &gtk::Entry, sort_dd: Option<&gtk::DropDown>) -> gtk::Overlay {
+    let idle_tip = if sort_dd.is_some() { "Filtres : tag, lieu, ordre des artistes" } else { "Filtres : tag, lieu" };
     let label = |text: &str| {
         let l = gtk::Label::builder().label(text).xalign(0.0).build();
         l.add_css_class("dim-label");
@@ -165,13 +178,15 @@ pub(super) fn build_filter_button(tag: &gtk::Entry, loc: &gtk::Entry, sort_dd: &
     content.append(tag);
     content.append(&label("Lieu"));
     content.append(loc);
-    content.append(&label("Ordre des artistes"));
-    content.append(sort_dd);
+    if let Some(sort_dd) = sort_dd {
+        content.append(&label("Ordre des artistes"));
+        content.append(sort_dd);
+    }
     content.append(&clear_btn);
     let pop = gtk::Popover::builder().child(&content).build();
     let btn = gtk::MenuButton::builder().icon_name(filter_icon_name()).popover(&pop).build();
     btn.add_css_class("flat");
-    btn.set_tooltip_text(Some("Filtres : tag, lieu, ordre des artistes"));
+    btn.set_tooltip_text(Some(idle_tip));
 
     // Point « filtre actif » posé en haut à droite du bouton (ne capte pas les clics).
     let dot = gtk::Image::from_icon_name("media-record-symbolic");
@@ -202,7 +217,7 @@ pub(super) fn build_filter_button(tag: &gtk::Entry, loc: &gtk::Entry, sort_dd: &
             let active = !tag.text().trim().is_empty() || !loc.text().trim().is_empty();
             dot.set_visible(active);
             clear_btn.set_sensitive(active);
-            btn.set_tooltip_text(Some(if active { "Filtres actifs (tag ou lieu)" } else { "Filtres : tag, lieu, ordre des artistes" }));
+            btn.set_tooltip_text(Some(if active { "Filtres actifs (tag ou lieu)" } else { idle_tip }));
         }
     ));
     for e in [tag, loc] {
