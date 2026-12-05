@@ -4,6 +4,7 @@ pub(crate) use adw::prelude::*;
 pub(crate) use bandoxyde::account::{Account, Fan, Item, ListKind};
 pub(crate) use bandoxyde::bandcamp::{self, Album, AlbumInfo, ItemKind, Track};
 pub(crate) use bandoxyde::discover::{self, DiscoverParams, SORTS, TIME_WINDOWS};
+pub(crate) use bandoxyde::feed::{FeedPage, Story, StoryKind};
 pub(crate) use bandoxyde::library::{self, Msg};
 pub(crate) use bandoxyde::offline;
 pub(crate) use bandoxyde::offline_playlists;
@@ -29,7 +30,8 @@ pub(crate) use crate::cover_cache::*; // CoverCache
 pub(crate) use crate::dialogs::*; // show_login
 pub(crate) use crate::downloads::*; // download_page, confirm_artist_download, download_displayed, download_explorer_results, download_playlist_albums…
 pub(crate) use crate::events::*; // Cmd, Event
-pub(crate) use crate::explorer::*; // ExplorerView, ExplorerRow, ExplorerMode, build_explorer_page
+pub(crate) use crate::explorer::*; // ExplorerView, ExplorerRow, ExplorerMode, build_explorer_page, build_result_factory (lignes partagées avec le Flux)
+pub(crate) use crate::feed_page::*; // FeedView, FeedFilter, build_feed_page (onglet Flux)
 pub(crate) use crate::guard::*; // DoneGuard
 pub(crate) use crate::info_header::*; // AlbumHeader, sync_header_buttons, set_album, build_album_header
 pub(crate) use crate::list_menu::*; // RowMenu, make_row_menu, OfflineMenu, make_offline_menu, toggle_wishlist

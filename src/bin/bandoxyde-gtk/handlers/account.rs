@@ -13,9 +13,9 @@ fn pick_start_tab(ui: &Ui, connected: bool) {
 
 /// Connexion, déconnexion et vérification de la session.
 pub(super) fn on_account(ui: &Ui, act: &Actions, ev: Event) {
-    let Ui { toasts, state, col_view, wish_view, pl_view, window, tx, ev_tx, .. } = ui;
+    let Ui { toasts, state, col_view, wish_view, pl_view, feed_view, view_stack, window, tx, ev_tx, .. } = ui;
     let HeaderMenu { account_btn, account_item_label, account_status, .. } = ui.menu.as_ref();
-    let Actions { request, request_playlists, .. } = act;
+    let Actions { request, request_playlists, request_feed, .. } = act;
     match ev {
         Event::ShowLogin => show_login(window, ev_tx.clone()),
         Event::NoAccount => {
@@ -36,6 +36,8 @@ pub(super) fn on_account(ui: &Ui, act: &Actions, ev: Event) {
                 lv.root.set_visible_child_name("login");
                 update_status(lv);
             }
+            feed_view.clear();
+            feed_view.root.set_visible_child_name("login");
             pl_view.clear_online(); // les playlists locales restent affichées
             pl_view.syncing.set(false);
             *pl_view.next_cursor.borrow_mut() = None;
@@ -63,6 +65,12 @@ pub(super) fn on_account(ui: &Ui, act: &Actions, ev: Event) {
             pl_view.clear_online();
             pl_view.set_session(true);
             request_playlists(false);
+            // Le flux n'est lu qu'à l'ouverture de l'onglet (voir `wire_feed`), sauf s'il est déjà affiché (connexion depuis cet onglet).
+            feed_view.clear();
+            feed_view.root.set_visible_child_name("content");
+            if view_stack.visible_child_name().is_some_and(|n| n.as_str() == "feed") {
+                request_feed(false);
+            }
         }
         Event::Account(Err(msg)) => {
             pick_start_tab(ui, false);

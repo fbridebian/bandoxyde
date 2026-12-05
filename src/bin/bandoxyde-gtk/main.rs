@@ -15,6 +15,7 @@ mod dialogs;
 mod downloads;
 mod events;
 mod explorer;
+mod feed_page;
 mod guard;
 mod handlers;
 mod info_header;
@@ -75,6 +76,7 @@ fn build_ui(app: &adw::Application) {
     queue::wire_queue_scroll(&ui);
     queue::wire_queue_tools(&ui);
     wiring::wire_explorer(&ui, &act);
+    wiring::wire_feed(&ui, &act);
     (act.request_discover)(0, false);
     wiring::wire_downloads(&ui);
 

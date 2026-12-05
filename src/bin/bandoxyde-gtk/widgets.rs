@@ -39,6 +39,11 @@ pub(crate) fn collection_tab_icon() -> &'static str {
     first_available_icon(&["folder-music-symbolic", "emblem-music-symbolic", "audio-x-generic-symbolic"], "folder-symbolic")
 }
 
+/// Icône de l'onglet « Flux » (voir `first_available_icon`).
+pub(crate) fn feed_tab_icon() -> &'static str {
+    first_available_icon(&["application-rss+xml-symbolic", "rss-symbolic", "view-list-bullet-symbolic"], "view-list-symbolic")
+}
+
 /// Nom de l'icône de volume (muet, bas, moyen, haut) pour un volume `v` compris entre 0 et 1.
 pub(crate) fn volume_icon(v: f64) -> &'static str {
     if v <= 0.001 {

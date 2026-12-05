@@ -25,6 +25,7 @@ pub(crate) struct Ui {
     pub(crate) pl_view: Rc<PlaylistView>,
     pub(crate) offline_view: Rc<OfflineView>,
     pub(crate) explorer_view: Rc<ExplorerView>,
+    pub(crate) feed_view: Rc<FeedView>,
     pub(crate) view_stack: adw::ViewStack,
     /// Barre du bas : morceau en cours, progression, contrôles de lecture et volume : voir `PlayerBar`.
     pub(crate) bar: Rc<PlayerBar>,
@@ -188,7 +189,7 @@ fn build_queue_page() -> QueuePage {
     QueuePage { page, list, album_header, queue_search, save_btn, clear_btn }
 }
 
-/// Fonction « Se connecter » passée aux pages qui exigent un compte (Collection, Souhaits) ou le proposent (Playlists : bouton visible
+/// Fonction « Se connecter » passée aux pages qui exigent un compte (Collection, Souhaits, Flux) ou le proposent (Playlists : bouton visible
 /// tant qu'aucun compte n'est connecté, les playlists locales restant affichées).
 fn login_requester(ev_tx: &async_channel::Sender<Event>) -> impl Fn() + 'static {
     let ev_tx = ev_tx.clone();
@@ -343,20 +344,21 @@ fn build_loading_bar() -> gtk::ProgressBar {
     bar
 }
 
-/// Les six onglets (page « Lecteur » comprise), la pile qui les contient et son sélecteur.
+/// Les sept onglets (page « Lecteur » comprise), la pile qui les contient et son sélecteur.
 struct Pages {
     col_view: Rc<ListView>,
     wish_view: Rc<ListView>,
     pl_view: Rc<PlaylistView>,
     offline_view: Rc<OfflineView>,
     explorer_view: Rc<ExplorerView>,
+    feed_view: Rc<FeedView>,
     view_stack: adw::ViewStack,
     switcher_box: gtk::Box,
     /// Libellés du sélecteur : masqués par le point de rupture de la fenêtre (voir `build_window`).
     tab_labels: Vec<gtk::Label>,
 }
 
-/// Onglets : Lecteur | Collection | Souhaits | Playlists | Téléchargés | Explorer (leurs pages, la pile et le sélecteur centré).
+/// Onglets : Lecteur | Collection | Souhaits | Playlists | Téléchargés | Explorer | Flux (leurs pages, la pile et le sélecteur centré).
 fn build_pages(
     player_page: &gtk::ScrolledWindow,
     search: gtk::SearchEntry,
@@ -369,6 +371,7 @@ fn build_pages(
     let pl_view = build_playlist_page(covers.clone(), login_requester(ev_tx));
     let offline_view = build_offline_page(ev_tx, covers);
     let explorer_view = build_explorer_page(covers.clone(), search);
+    let feed_view = build_feed_page(covers.clone(), login_requester(ev_tx));
     let view_stack = adw::ViewStack::new();
     view_stack.add_titled_with_icon(player_page, Some("player"), "Lecteur", "media-playback-start-symbolic");
     view_stack.add_titled_with_icon(&col_view.root, Some("collection"), "Collection", collection_tab_icon());
@@ -376,12 +379,13 @@ fn build_pages(
     view_stack.add_titled_with_icon(&pl_view.root, Some("playlists"), "Playlists", playlists_tab_icon());
     view_stack.add_titled_with_icon(&offline_view.page, Some("offline"), "Téléchargés", "folder-download-symbolic");
     view_stack.add_titled_with_icon(&explorer_view.page, Some("explorer"), "Explorer", "system-search-symbolic");
+    view_stack.add_titled_with_icon(&feed_view.root, Some("feed"), "Flux", feed_tab_icon());
     let TabSwitcher { root: switcher, labels: tab_labels } = build_tab_switcher(&view_stack);
     let switcher_box = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     switcher_box.set_halign(gtk::Align::Center);
     switcher_box.set_margin_bottom(6);
     switcher_box.append(&switcher);
-    Pages { col_view, wish_view, pl_view, offline_view, explorer_view, view_stack, switcher_box, tab_labels }
+    Pages { col_view, wish_view, pl_view, offline_view, explorer_view, feed_view, view_stack, switcher_box, tab_labels }
 }
 
 /// Largeur minimale de la fenêtre. Avec un point de rupture, libadwaita ignore le minimum du contenu : sans `width-request`, la fenêtre
@@ -413,7 +417,7 @@ fn build_window(
     let window = adw::ApplicationWindow::builder()
         .application(app)
         .title(APP_NAME)
-        .default_width(680)
+        .default_width(820)
         .default_height(700)
         .width_request(MIN_WINDOW_WIDTH)
         .height_request(MIN_WINDOW_HEIGHT)
@@ -445,7 +449,7 @@ impl Ui {
         let HeaderParts { bar: header, search, menu } = build_header();
         let QueuePage { page: player_page, list, album_header, queue_search, save_btn: queue_save_btn, clear_btn: queue_clear_btn } =
             build_queue_page();
-        let Pages { col_view, wish_view, pl_view, offline_view, explorer_view, view_stack, switcher_box, tab_labels } =
+        let Pages { col_view, wish_view, pl_view, offline_view, explorer_view, feed_view, view_stack, switcher_box, tab_labels } =
             build_pages(&player_page, search, &ev_tx, &covers);
         let toasts = adw::ToastOverlay::new();
         let loading_bar = build_loading_bar();
@@ -471,6 +475,7 @@ impl Ui {
             pl_view,
             offline_view,
             explorer_view,
+            feed_view,
             view_stack,
             bar: Rc::new(bar),
             window,

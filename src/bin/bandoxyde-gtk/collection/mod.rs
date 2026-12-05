@@ -1,7 +1,7 @@
 //! Onglets Collection et Souhaits : liste virtualisée avec filtre, synchronisation et pochettes,
 //! rangée par artiste (ligne dépliable par artiste, ses albums dessous).
 //!
-//! - `view.rs` : `ListView` (état et modèle de la liste), statut, construction de la page (`update_status`, `build_list_page`) ;
+//! - `view.rs` : `ListView` (état et modèle de la liste), statut, construction de la page (`update_status`, `build_list_page`, `build_login_page`) ;
 //! - `filters.rs` : entrées du store, filtre texte / lieu / tag, bouton entonnoir (`ListEntry`, `list_entries`, `fold_tags`, `Debounce`,
 //!   `FILTER_DEBOUNCE`) ;
 //! - `tree.rs` : regroupement par artiste et arbre artistes → éléments (`Group`, `Node`, `PlayArtist`) ;

@@ -33,6 +33,7 @@ pub(crate) async fn handle_event(ui: &Ui, act: &Actions, mpris: &Option<MprisPla
         | Event::Wishlisted { .. }
         | Event::BatchProgress { .. }
         | Event::BatchDone(_)
+        | Event::Feed { .. }
         | Event::Explorer { .. }
         | Event::Places { .. }
         | Event::ArtistUrls { .. }

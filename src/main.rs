@@ -8,8 +8,8 @@ mod cli;
 use anyhow::{bail, Result};
 use bandoxyde::{library, secrets};
 use cli::{
-    account_cmd, artist_cmd, discover_cmd, download_cmd, download_dir_cmd, flag_number, has_flag, info_cmd, local_cmd, location_cmd, login,
-    offline_cmd, play, play_playlist, playlists_cmd, search_cmd,
+    account_cmd, artist_cmd, discover_cmd, download_cmd, download_dir_cmd, feed_cmd, flag_number, has_flag, info_cmd, local_cmd,
+    location_cmd, login, offline_cmd, play, play_playlist, playlists_cmd, search_cmd,
 };
 
 /// Éléments par liste affichés par `bandoxyde account` sans `--count`.
@@ -18,11 +18,15 @@ const DEFAULT_ACCOUNT_COUNT: u32 = 10;
 /// Playlists listées par `bandoxyde playlists` sans `--count`.
 const DEFAULT_PLAYLISTS_COUNT: u32 = 50;
 
+/// Pages du flux lues par `bandoxyde feed` sans `--pages`.
+const DEFAULT_FEED_PAGES: u32 = 1;
+
 const USAGE: &str = "usage :
   bandoxyde <url d'album ou de morceau>   lire un album
   bandoxyde login [--force]               enregistrer le cookie « identity » copié du navigateur (trousseau)
   bandoxyde account [--debug] [--count N] afficher le compte, la collection et les souhaits
   bandoxyde playlists [--count N]          lister les playlists (privées + publiques) du compte connecté
+  bandoxyde feed [--pages N] [--raw]       afficher le flux du compte (sorties des artistes suivis, suggestions) ; --raw : réponse brute
   bandoxyde playlist <url>                 lire une playlist
   bandoxyde local                          lister les playlists locales
   bandoxyde local new <nom>                créer une playlist locale
@@ -66,6 +70,7 @@ fn main() -> Result<()> {
         }
         Some("account") => account_cmd(has_flag(&args, &["--debug"]), flag_number(&args, &["--count"]).unwrap_or(DEFAULT_ACCOUNT_COUNT)),
         Some("playlists") => playlists_cmd(flag_number(&args, &["--count"]).unwrap_or(DEFAULT_PLAYLISTS_COUNT)),
+        Some("feed") => feed_cmd(flag_number(&args, &["--pages"]).unwrap_or(DEFAULT_FEED_PAGES), has_flag(&args, &["--raw"])),
         Some("playlist") => {
             let Some(url) = args.get(1) else { bail!("usage : bandoxyde playlist <url>") };
             play_playlist(url.to_string())

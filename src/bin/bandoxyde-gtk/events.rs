@@ -97,6 +97,13 @@ pub(crate) enum Event {
     },
     /// Résultat de l'enregistrement du dossier de téléchargement (`choose_download_dir`) : affiché en toast ; un succès relit l'onglet Téléchargés.
     DownloadDirChanged(Result<String, String>),
+    /// Page du flux du compte (onglet Flux) : `append` = « Charger plus ». `generation` (voir `FeedView::generation`) permet d'écarter la
+    /// réponse d'une lecture lancée avant une déconnexion.
+    Feed {
+        generation: u32,
+        page: Result<FeedPage, String>,
+        append: bool,
+    },
     /// Résultats de l'onglet Explorer (recherche globale ou discover) : lignes + total serveur.
     Explorer {
         mode: ExplorerMode,

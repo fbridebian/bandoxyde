@@ -15,7 +15,8 @@ Marches à suivre pour les ajouts fréquents (événement, sous-commande, télé
   le bouton, et le bouton « Annuler » du bandeau doit rester valable pour tous.
 - **Nouvel onglet** : module de page (`build_xxx_page`) avec `mod x;` dans `main.rs` et sa ligne dans `prelude.rs` ; champ dans `Ui` et
   `view_stack.add_titled_with_icon` dans `Ui::build` ; entrée dans `TABS` et `tab_fields` (`wiring/shortcuts.rs`) ; fonction `wire_xxx` appelée depuis `main.rs`.
-  Les raccourcis Ctrl+1…6 de `wire_shortcuts` ont leurs bornes écrites en dur (codes de touches 10 à 15, chiffres 1 à 6) : à étendre, et le
-  tableau des raccourcis du README aussi.
+  Les raccourcis Ctrl+1…7 de `wire_shortcuts` ont leurs bornes écrites en dur (codes de touches 10 à 16, chiffres 1 à 7) : à étendre, ainsi que
+  la fenêtre des raccourcis (`dialogs.rs`) et le tableau des raccourcis du README. Un huitième onglet élargit aussi le sélecteur : revois
+  `ICONS_ONLY_BELOW` (`tabs.rs`) et la largeur par défaut de la fenêtre (`build_window`).
 - **Nouvelle fonction ou type public du noyau** : un `///` (une phrase sur le contrat) ; dans `bandcamp/` ou `offline/`, ajoute-le aussi à la liste
   `pub use` du `mod.rs`.

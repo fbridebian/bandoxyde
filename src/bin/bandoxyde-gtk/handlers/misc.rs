@@ -1,4 +1,4 @@
-//! Erreurs, notifications, téléchargements, Explorer, playlists locales et pochettes.
+//! Erreurs, notifications, téléchargements, Explorer, Flux, playlists locales et pochettes.
 
 use crate::prelude::*;
 
@@ -55,6 +55,17 @@ pub(super) fn on_misc(ui: &Ui, act: &Actions, ev: Event) {
             Ok(_) => toasts.add_toast(toast(&format!("Aucun album trouvé pour « {name} »."))),
             Err(msg) => toasts.add_toast(toast(&format!("Erreur : {msg}"))),
         },
+        Event::Feed { generation, page, append } => {
+            // Réponse d'une lecture lancée avant une déconnexion : écartée.
+            if generation != ui.feed_view.generation.get() {
+                return;
+            }
+            ui.feed_view.set_loading(false);
+            match page {
+                Ok(page) => ui.feed_view.show_page(page, append),
+                Err(msg) => toasts.add_toast(toast(&format!("Flux : {msg}"))),
+            }
+        }
         Event::Explorer { mode, page, result, append, artist } => on_explorer(ui, mode, page, result, append, artist),
         Event::Places { query, result } => {
             // Réponse périmée (le texte a changé depuis la requête) : ignorée.

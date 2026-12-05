@@ -25,6 +25,8 @@ pub(crate) struct Actions {
     pub(crate) rebuild_playlists: Rc<dyn Fn()>,
     pub(crate) request: Rc<dyn Fn(ListKind, bool)>,
     pub(crate) request_playlists: Rc<dyn Fn(bool)>,
+    /// Lit une page du flux (onglet Flux) : `true` = la suivante (« Charger plus »), `false` = les plus récentes.
+    pub(crate) request_feed: Rc<dyn Fn(bool)>,
     pub(crate) request_discover: Rc<dyn Fn(u32, bool)>,
     pub(crate) request_search: Rc<dyn Fn(String)>,
     pub(crate) request_artist: Rc<dyn Fn(String, String)>,
@@ -46,6 +48,7 @@ impl Actions {
             rebuild_playlists: make_rebuild_playlists(ui),
             request: make_request(ui),
             request_playlists: make_request_playlists(ui),
+            request_feed: make_request_feed(ui),
             request_discover: make_request_discover(ui),
             request_search: make_request_search(ui),
             request_artist: make_request_artist(ui),
@@ -237,6 +240,29 @@ fn make_request_playlists(ui: &Ui) -> Rc<dyn Fn(bool)> {
             let mut done = DoneGuard::new(&ev_tx, Err(INTERNAL_ERROR.to_string()), move |page| Event::Playlists { page, append });
             let acc = Account::new(&id);
             *done = acc.playlists(fan.id, cursor.as_deref(), 50).map(|(p, _)| p).map_err(err_text);
+        });
+    })
+}
+
+/// Lit une page du flux du compte dans un thread (`DoneGuard` : `loading` est relâché même si le thread panique). Sans effet si une lecture
+/// est en cours, hors connexion, ou sans page suivante pour `append`.
+fn make_request_feed(ui: &Ui) -> Rc<dyn Fn(bool)> {
+    let Ui { state, ev_tx, feed_view, .. } = ui.clone();
+    Rc::new(move |append: bool| {
+        if feed_view.loading.get() {
+            return;
+        }
+        let (Some(id), Some(fan)) = (identity(&state), state.fan.borrow().clone()) else { return };
+        let older_than = feed_view.next_token().filter(|_| append);
+        if append && older_than.is_none() {
+            return; // pas de page suivante
+        }
+        let generation = feed_view.generation.get();
+        feed_view.set_loading(true);
+        let ev_tx = ev_tx.clone();
+        thread::spawn(move || {
+            let mut done = DoneGuard::new(&ev_tx, Err(INTERNAL_ERROR.to_string()), move |page| Event::Feed { generation, page, append });
+            *done = Account::new(&id).feed(fan.id, older_than).map(|(page, _)| page).map_err(err_text);
         });
     })
 }

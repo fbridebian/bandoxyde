@@ -138,8 +138,9 @@ pub(crate) fn update_status(lv: &ListView) {
     lv.status.set_label(&if lv.syncing.get() { format!("{base} · synchronisation…") } else { base });
 }
 
-/// Page « connexion requise » (affichée tant que le compte n'est pas connecté).
-fn build_login_page(on_login: impl Fn() + 'static) -> adw::StatusPage {
+/// Page « connexion requise » (affichée tant que le compte n'est pas connecté) ; `description` dit ce que la connexion donne.
+/// Partagée avec l'onglet Flux (`feed_page.rs`).
+pub(crate) fn build_login_page(description: &str, on_login: impl Fn() + 'static) -> adw::StatusPage {
     let login_btn = gtk::Button::with_label("Se connecter");
     login_btn.add_css_class("suggested-action");
     login_btn.add_css_class("pill");
@@ -148,7 +149,7 @@ fn build_login_page(on_login: impl Fn() + 'static) -> adw::StatusPage {
     adw::StatusPage::builder()
         .icon_name("avatar-default-symbolic")
         .title("Connexion requise")
-        .description("Connecte-toi à Bandcamp pour afficher ta collection et ta liste de souhaits.")
+        .description(description)
         .child(&login_btn)
         .build()
 }
@@ -156,7 +157,7 @@ fn build_login_page(on_login: impl Fn() + 'static) -> adw::StatusPage {
 /// Construit la page d'une liste (Collection ou Souhaits selon `kind`) : barre, filtres, liste virtualisée et page de connexion
 /// (`on_login` est appelé par son bouton).
 pub(crate) fn build_list_page(kind: ListKind, covers: Rc<CoverCache>, locs: Rc<LocFilter>, on_login: impl Fn() + 'static) -> Rc<ListView> {
-    let login_page = build_login_page(on_login);
+    let login_page = build_login_page("Connecte-toi à Bandcamp pour afficher ta collection et ta liste de souhaits.", on_login);
 
     // Modèle : store → filtre (recherche sur TOUS les éléments) → sélection → vue
     let query = Rc::new(RefCell::new(String::new()));

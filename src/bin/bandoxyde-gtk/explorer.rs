@@ -259,8 +259,9 @@ fn build_kind_bar() -> (gtk::Box, Vec<(Option<ItemKind>, gtk::ToggleButton)>) {
     (kind_bar, kind_btns)
 }
 
-/// Fabrique des lignes de résultats : pochette | titre + sous-titre | ▶ | ⋮, clic droit sur la ligne.
-fn build_result_factory(covers: &Rc<CoverCache>, row_menu: &RowMenu, play_row: &PlayRow) -> gtk::SignalListItemFactory {
+/// Fabrique des lignes de résultats : pochette | titre + sous-titre | ▶ | ⋮, clic droit sur la ligne. Partagée avec l'onglet Flux
+/// (`feed_page.rs`), dont les lignes sont des `ExplorerRow`.
+pub(crate) fn build_result_factory(covers: &Rc<CoverCache>, row_menu: &RowMenu, play_row: &PlayRow) -> gtk::SignalListItemFactory {
     let factory = gtk::SignalListItemFactory::new();
     factory.connect_setup(glib::clone!(
         #[strong]

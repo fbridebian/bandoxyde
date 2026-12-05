@@ -96,7 +96,7 @@ Commandes du client terminal (tape puis Entrée) : `p` pause · `n` suivant · `
   | **Espace** | lecture / pause (sans effet dans un champ de texte, où il écrit un espace ; sur un bouton, il l'active) |
   | **Ctrl+F** | place le curseur dans la recherche de l'onglet affiché (file, Collection, Souhaits, Playlists, Téléchargés ; Explorer : le champ de l'en-tête) |
   | **Échap** | vide la recherche et les filtres Tag / Lieu de l'onglet affiché ; sans rien à vider, garde son rôle habituel (fermer un popover, une boîte de dialogue) |
-  | **Ctrl+1 … Ctrl+6** | Lecteur, Collection, Souhaits, Playlists, Téléchargés, Explorer (touches physiques de la rangée des chiffres : fonctionne en AZERTY sans Maj) |
+  | **Ctrl+1 … Ctrl+7** | Lecteur, Collection, Souhaits, Playlists, Téléchargés, Explorer, Flux (touches physiques de la rangée des chiffres : fonctionne en AZERTY sans Maj) |
   | **Ctrl+S** / **Ctrl+R** | aléatoire / répétition |
 - **Onglet de départ** : Collection quand la session Bandcamp est valide, Explorer sinon (le Lecteur est vide au lancement). Le choix se fait
   au résultat de la vérification de session, et seulement si tu n'as pas déjà changé d'onglet (ou lancé un album) entre-temps.
@@ -205,6 +205,15 @@ Test MPRIS : `playerctl -p io.github.bandoxyde status` · `playerctl -p io.githu
   actif, l'appli balaie automatiquement jusqu'à `MAX_AUTO_PAGES` pages (`explorer.rs`) pour afficher des résultats significatifs.
   Le **nom de l'artiste est cliquable dans l'en-tête du lecteur** : cela ouvre l'onglet Explorer avec la liste
   de ses albums. Un clic sur un résultat le charge dans le lecteur (hors ligne s'il a déjà été téléchargé).
+- **Flux** (connexion requise, lecture seule) : l'équivalent de la page « Flux » du site, dans l'ordre où Bandcamp le donne : les **nouvelles sorties**
+  des artistes et labels que tu suis et les **suggestions** (« suggéré dans la catégorie … » : la catégorie est indiquée sous le titre quand Bandcamp la donne).
+  Une barre **Tout / Sorties / Suggestions** filtre l'affichage, **↻** relit le flux et **Charger plus** descend vers les histoires plus anciennes.
+  Les lignes sont celles de l'Explorer : ▶ et clic pour lire, menu contextuel (clic droit ou ⋮) pour ajouter à la file ou à une playlist locale,
+  aux souhaits, télécharger, ouvrir sur Bandcamp. Rien n'est écrit sur le compte par le flux lui-même. Il est lu à la première ouverture de l'onglet
+  (pas au démarrage), puis à la demande. Les autres activités du flux (par exemple les achats d'autres fans) apparaissent sous « Autre activité »
+  avec leur type brut, seulement dans « Tout ». **Point d'accès non documenté** (`fan_dash_feed_updates`, celui du site) : si Bandcamp en change le
+  format, le texte d'état signale les entrées non reconnues ; `bandoxyde feed --raw` affiche la réponse brute (relis-la avant de la partager : elle
+  contient des informations de ton compte) pour ajuster l'analyse (`feed.rs`).
 - **Collection** et **Souhaits** : visibles une fois connecté (menu en haut à gauche, entrée « Se connecter », ou bouton « Se connecter » dans l'onglet).
   - Les listes sont gardées sur disque (`~/.cache/bandoxyde/library/`, droits 0600) : affichage instantané au lancement,
     puis seules les nouveautés sont récupérées (pages de `PAGE_SIZE`, repli automatique sur `FALLBACK_PAGE_SIZE` si Bandcamp refuse, voir `library.rs`).
@@ -312,6 +321,7 @@ Test MPRIS : `playerctl -p io.github.bandoxyde status` · `playerctl -p io.githu
     bandoxyde --help           # rappel de toutes les commandes
     bandoxyde info <url>       # infos détectées sur une page (diagnostic : affiche les noms de champs, jamais les valeurs privées)
     bandoxyde playlists [--count N]   # playlists du compte connecté (privées + publiques), `DEFAULT_PLAYLISTS_COUNT` par défaut (`main.rs`)
+    bandoxyde feed [--pages N] [--raw]   # flux du compte : nouvelles sorties et suggestions, `DEFAULT_FEED_PAGES` page par défaut (`main.rs`) ; --raw : réponse brute (diagnostic)
     bandoxyde playlist <url>   # lire une playlist (cookie requis si privée ; publique = jouable sans connexion)
     bandoxyde local            # lister les playlists locales
     bandoxyde local new <nom>  # créer une playlist locale

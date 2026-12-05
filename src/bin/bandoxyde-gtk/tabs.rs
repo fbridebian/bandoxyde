@@ -4,7 +4,7 @@
 use crate::prelude::*;
 
 /// Largeur de fenêtre (en `sp`) sous laquelle les libellés des onglets sont masqués.
-pub(crate) const ICONS_ONLY_BELOW: f64 = 640.0;
+pub(crate) const ICONS_ONLY_BELOW: f64 = 780.0;
 
 /// Le sélecteur et les libellés que le point de rupture doit pouvoir masquer.
 pub(crate) struct TabSwitcher {

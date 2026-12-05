@@ -7,18 +7,21 @@
 //! - `lists.rs` : Collection et Souhaits (`wire_lists`), Téléchargés (`wire_offline`), Playlists (`wire_playlists`) ;
 //! - `controls.rs` : barre du lecteur (`wire_playback`, `wire_volume`, `wire_progress`, `wire_add_buttons`, `wire_queue_search`) ;
 //! - `explorer.rs` : onglet Explorer (`wire_explorer`, qui appelle les `wire_explorer_*` du même fichier) ;
+//! - `feed.rs` : onglet Flux (`wire_feed`) ;
 //! - `window.rs` : compte, onglet de départ, menu d'en-tête, téléchargement de l'album affiché (`wire_account`, `wire_start_tab`,
 //!   `wire_menu`, `wire_downloads`) ;
-//! - `shortcuts.rs` : raccourcis clavier et onglets Ctrl+1…6 (`wire_shortcuts`, `TABS`, `tab_fields`).
+//! - `shortcuts.rs` : raccourcis clavier et onglets Ctrl+1…7 (`wire_shortcuts`, `TABS`, `tab_fields`).
 
 mod controls;
 mod explorer;
+mod feed;
 mod lists;
 mod shortcuts;
 mod window;
 
 pub(crate) use controls::{wire_add_buttons, wire_playback, wire_progress, wire_queue_search, wire_volume};
 pub(crate) use explorer::wire_explorer;
+pub(crate) use feed::wire_feed;
 pub(crate) use lists::{wire_lists, wire_offline, wire_playlists};
 pub(crate) use shortcuts::wire_shortcuts;
 pub(crate) use window::{wire_account, wire_downloads, wire_menu, wire_start_tab};

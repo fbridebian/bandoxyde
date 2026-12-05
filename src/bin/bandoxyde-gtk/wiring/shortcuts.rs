@@ -2,8 +2,8 @@
 
 use crate::prelude::*;
 
-/// Onglets, dans l'ordre de `Ui::build` : Ctrl+1 … Ctrl+6 (Lecteur, Collection, Souhaits, Playlists, Téléchargés, Explorer).
-const TABS: [&str; 6] = ["player", "collection", "wishlist", "playlists", "offline", "explorer"];
+/// Onglets, dans l'ordre de `Ui::build` : Ctrl+1 … Ctrl+7 (Lecteur, Collection, Souhaits, Playlists, Téléchargés, Explorer, Flux).
+const TABS: [&str; 7] = ["player", "collection", "wishlist", "playlists", "offline", "explorer", "feed"];
 
 /// Champs de l'onglet affiché : (champ de recherche, autres champs de filtre).
 fn tab_fields(ui: &Ui, tab: &str) -> Option<(gtk::SearchEntry, Vec<gtk::Entry>)> {
@@ -29,7 +29,7 @@ fn clear_text(e: &impl IsA<gtk::Editable>) -> bool {
 
 /// Raccourcis de navigation (Ctrl+S / Ctrl+R sont dans `wire_playback`) :
 /// Espace = lecture/pause (hors champ de texte), Ctrl+F = recherche de l'onglet, Échap = vider les filtres de l'onglet,
-/// Ctrl+1…6 = onglets.
+/// Ctrl+1…7 = onglets.
 pub(crate) fn wire_shortcuts(ui: &Ui) {
     use gtk::gdk::{Key, ModifierType as M};
 
@@ -46,10 +46,10 @@ pub(crate) fn wire_shortcuts(ui: &Ui) {
             let ctrl_only = state.contains(M::CONTROL_MASK) && !state.intersects(M::ALT_MASK | M::SUPER_MASK | M::SHIFT_MASK);
             let no_mod = !state.intersects(M::CONTROL_MASK | M::ALT_MASK | M::SUPER_MASK | M::SHIFT_MASK);
             if ctrl_only {
-                // Touche physique « 1 » … « 6 » (codes 10 à 15) : marche aussi en AZERTY, où Ctrl+& n'est pas Ctrl+1 ;
+                // Touche physique « 1 » … « 7 » (codes 10 à 16) : marche aussi en AZERTY, où Ctrl+& n'est pas Ctrl+1 ;
                 // repli sur le caractère (pavé numérique).
-                let by_code = if (10..=15).contains(&keycode) { Some((keycode - 10) as usize) } else { None };
-                let by_char = keyval.to_unicode().and_then(|c| c.to_digit(10)).filter(|d| (1..=6).contains(d)).map(|d| d as usize - 1);
+                let by_code = if (10..=16).contains(&keycode) { Some((keycode - 10) as usize) } else { None };
+                let by_char = keyval.to_unicode().and_then(|c| c.to_digit(10)).filter(|d| (1..=7).contains(d)).map(|d| d as usize - 1);
                 if let Some(i) = by_code.or(by_char) {
                     ui.view_stack.set_visible_child_name(TABS[i]);
                     return glib::Propagation::Stop;
