@@ -1,12 +1,14 @@
 //! Chemins des téléchargements : répertoires de lecture hors ligne, noms de fichiers sûrs, dossier d'un album.
 
 use crate::bandcamp::{Album, AlbumInfo};
+use anyhow::{Context, Result};
 use std::fs;
 use std::path::{Path, PathBuf};
 
 /// Racines consultées pour la lecture hors ligne : le répertoire de téléchargement
 /// configuré d'abord, puis le répertoire par défaut de l'appli s'il est différent
-/// (les albums téléchargés avant un changement de réglage restent trouvés).
+/// (les albums téléchargés avant un changement de réglage restent trouvés). Appelée très souvent (chaque pochette locale, chaque piste
+/// préchargée) : le réglage vient de la copie en mémoire de `config::load`, relue seulement quand `config.json` change.
 pub fn offline_roots() -> Vec<PathBuf> {
     let mut roots = vec![crate::config::download_dir()];
     if let Ok(def) = crate::fsutil::data_root() {
@@ -15,6 +17,22 @@ pub fn offline_roots() -> Vec<PathBuf> {
         }
     }
     roots
+}
+
+/// Dossier de téléchargement utilisable pour `raw`, à enregistrer dans `config.json` ou à passer à `download_album` : chemin rendu
+/// absolu (par `std::path::absolute`, par rapport au dossier courant : un chemin relatif donnerait un autre résultat quand l'appli est
+/// lancée depuis le `.desktop`), dossier créé s'il manque, puis essai d'écriture (un fichier témoin créé et aussitôt supprimé).
+pub fn prepare_download_dir(raw: &Path) -> Result<PathBuf> {
+    let dir = std::path::absolute(raw).with_context(|| format!("chemin invalide : {}", raw.display()))?;
+    fs::create_dir_all(&dir).with_context(|| format!("impossible de créer le dossier {}", dir.display()))?;
+    let probe = dir.join(format!(".bandoxyde-ecriture-{}", std::process::id()));
+    fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&probe)
+        .with_context(|| format!("le dossier {} n'est pas accessible en écriture", dir.display()))?;
+    let _ = fs::remove_file(&probe); // le fichier témoin ne sert qu'à l'essai : un échec de suppression n'empêche rien
+    Ok(dir)
 }
 
 /// Nom de fichier/dossier sûr (pas de séparateurs, ni de points finales, longueur bornée).

@@ -272,7 +272,7 @@ mod tests {
     }
 
     #[test]
-    fn extend_adds_tracks_to_the_queue() {
+    fn extend_ajoute_des_pistes_en_fin_de_file() {
         // Sans aléatoire : la file continue avec les nouvelles pistes, y compris après la dernière.
         let mut s = seq(3, false, RepeatMode::Off);
         assert_eq!(walk(&mut s, 5), vec![0, 1, 2]);
@@ -301,7 +301,7 @@ mod tests {
     }
 
     #[test]
-    fn sequential_order_and_end() {
+    fn ordre_sequentiel_et_fin() {
         let mut s = seq(3, false, RepeatMode::Off);
         assert_eq!(s.peek(), Some(0)); // rien de joué : on commence au début
         s.play(0);
@@ -313,7 +313,7 @@ mod tests {
     }
 
     #[test]
-    fn sequential_repeat_all_wraps() {
+    fn sequentiel_repeter_tout_reboucle() {
         let mut s = seq(3, false, RepeatMode::All);
         s.play(2);
         assert_eq!(s.peek(), Some(0));
@@ -323,7 +323,7 @@ mod tests {
     }
 
     #[test]
-    fn candidates_sequential_skip_order() {
+    fn candidats_sequentiels_ordre_apres_saut() {
         let mut s = seq(5, false, RepeatMode::Off);
         s.play(2);
         assert_eq!(s.candidates(), vec![3, 4]);
@@ -334,7 +334,7 @@ mod tests {
     }
 
     #[test]
-    fn shuffle_plays_each_track_once_per_cycle() {
+    fn aleatoire_joue_chaque_piste_une_fois_par_cycle() {
         for seed in 1..40u64 {
             let mut s = Sequencer::new(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15));
             s.set_shuffle(true);
@@ -349,7 +349,7 @@ mod tests {
     }
 
     #[test]
-    fn shuffle_repeat_all_starts_new_cycle_without_immediate_repeat() {
+    fn aleatoire_repeter_tout_nouveau_cycle_sans_repetition_immediate() {
         let mut s = seq(6, true, RepeatMode::All);
         let first_cycle = walk(&mut s, 6);
         assert_eq!(first_cycle.iter().collect::<HashSet<_>>().len(), 6);
@@ -361,7 +361,7 @@ mod tests {
     }
 
     #[test]
-    fn shuffle_repeat_all_cycles_are_complete_and_never_repeat_immediately() {
+    fn aleatoire_repeter_tout_cycles_complets_sans_repetition_immediate() {
         for n in [2usize, 3, 5, 12] {
             let mut s = seq(n, true, RepeatMode::All);
             let plays = walk(&mut s, n * 6);
@@ -374,7 +374,7 @@ mod tests {
     }
 
     #[test]
-    fn shuffle_repeat_all_single_track_replays() {
+    fn aleatoire_repeter_tout_piste_unique_rejouee() {
         let mut s = seq(1, true, RepeatMode::All);
         s.play(0);
         assert_eq!(s.peek(), Some(0));
@@ -384,7 +384,7 @@ mod tests {
     }
 
     #[test]
-    fn jump_removes_track_from_bag() {
+    fn saut_retire_la_piste_du_sac() {
         let mut s = seq(10, true, RepeatMode::Off);
         s.play(3);
         let next = s.peek().unwrap();
@@ -397,7 +397,7 @@ mod tests {
     }
 
     #[test]
-    fn back_uses_history_and_next_returns() {
+    fn retour_utilise_l_historique_et_suivant_revient() {
         let mut s = seq(8, true, RepeatMode::Off);
         s.play(1);
         let b = s.peek().unwrap();
@@ -421,7 +421,7 @@ mod tests {
     }
 
     #[test]
-    fn back_sequential() {
+    fn retour_sequentiel() {
         let mut s = seq(4, false, RepeatMode::Off);
         s.play(2);
         assert_eq!(s.back(), Some(1));
@@ -432,7 +432,7 @@ mod tests {
     }
 
     #[test]
-    fn toggling_shuffle_midway() {
+    fn bascule_de_l_aleatoire_en_cours_de_route() {
         let mut s = seq(6, false, RepeatMode::Off);
         s.play(2);
         s.set_shuffle(true);
@@ -445,7 +445,7 @@ mod tests {
     }
 
     #[test]
-    fn reset_for_a_new_queue() {
+    fn reinitialisation_pour_une_nouvelle_file() {
         let mut s = seq(5, true, RepeatMode::Off);
         walk(&mut s, 3);
         s.reset(3);
@@ -457,7 +457,7 @@ mod tests {
     }
 
     #[test]
-    fn after_matches_peek_and_second_in_line() {
+    fn after_concorde_avec_peek_et_le_deuxieme_en_file() {
         let mut s = seq(9, true, RepeatMode::Off);
         s.play(4);
         let first = s.peek().unwrap();
@@ -470,7 +470,7 @@ mod tests {
     }
 
     #[test]
-    fn candidates_shuffle_list_is_complete_and_unique() {
+    fn candidats_aleatoires_liste_complete_et_sans_doublon() {
         let mut s = seq(7, true, RepeatMode::All);
         s.play(3);
         s.play(s.peek().unwrap());
@@ -487,7 +487,7 @@ mod tests {
 
     /// Marche aléatoire d'opérations : les invariants doivent toujours tenir.
     #[test]
-    fn random_operations_keep_invariants() {
+    fn operations_aleatoires_gardent_les_invariants() {
         for seed in 1..60u64 {
             let mut rng = Sequencer::new(seed.wrapping_mul(0xD134_2543_DE82_EF95));
             let mut s = Sequencer::new(seed ^ 0xABCD);

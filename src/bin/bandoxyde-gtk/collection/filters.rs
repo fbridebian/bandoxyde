@@ -284,18 +284,18 @@ mod tests {
     }
 
     #[test]
-    fn fold_tags_removes_accents_and_joins_with_spaces() {
+    fn fold_tags_retire_les_accents_et_joint_par_des_espaces() {
         assert_eq!(fold_tags(&["Électro".to_string(), "Ambient".to_string()]), "electro ambient");
     }
 
     #[test]
-    fn empty_queries_match_everything() {
+    fn requetes_vides_acceptent_tout() {
         let e = entry("Étoile", "Zoé", None);
         assert!(entry_matches(&e, "", "", "", &locs(None, None)));
     }
 
     #[test]
-    fn text_query_needs_every_word_in_title_or_artist_ignoring_accents() {
+    fn requete_texte_exige_chaque_mot_dans_titre_ou_artiste_sans_accents() {
         let e = entry("Étoile", "Zoé", Some(URL));
         let l = locs(None, None);
         assert!(entry_matches(&e, "zoe etoile", "", "", &l));
@@ -304,7 +304,7 @@ mod tests {
     }
 
     #[test]
-    fn location_query_needs_a_known_matching_place() {
+    fn requete_de_lieu_exige_un_lieu_connu_correspondant() {
         let e = entry("Étoile", "Zoé", Some(URL));
         assert!(entry_matches(&e, "", "paris", "", &locs(Some("Paris, France"), None)));
         assert!(entry_matches(&e, "", "paris france", "", &locs(Some("Paris, France"), None)));
@@ -315,7 +315,7 @@ mod tests {
     }
 
     #[test]
-    fn tag_query_needs_read_matching_tags() {
+    fn requete_de_tag_exige_des_tags_lus_correspondants() {
         let e = entry("Étoile", "Zoé", Some(URL));
         assert!(entry_matches(&e, "", "", "drone", &locs(None, Some("Ambient Drone"))));
         assert!(!entry_matches(&e, "", "", "jazz", &locs(None, Some("Ambient Drone"))));
@@ -324,7 +324,7 @@ mod tests {
     }
 
     #[test]
-    fn all_three_filters_must_hold_together() {
+    fn les_trois_filtres_doivent_tenir_ensemble() {
         let e = entry("Étoile", "Zoé", Some(URL));
         let l = locs(Some("Paris"), Some("ambient"));
         assert!(entry_matches(&e, "zoe", "paris", "ambient", &l));

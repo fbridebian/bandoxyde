@@ -61,6 +61,40 @@ pub(super) fn swap_into_place(staging: &Path, dir: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Dossier temporaire d'écriture d'un album (voir `sibling_for`) : supprimé à la destruction de la garde, que le téléchargement échoue,
+/// soit annulé ou fait paniquer le fil, sauf après `disarm` (le dossier est alors en place). Seul ce dossier part : jamais un album
+/// déjà présent.
+struct Staging {
+    path: PathBuf,
+    armed: bool,
+}
+
+impl Staging {
+    /// Crée le dossier vide `path` ; un reste d'un téléchargement interrompu est supprimé d'abord (on repart de zéro).
+    fn create(path: PathBuf) -> Result<Self> {
+        let _ = fs::remove_dir_all(&path);
+        fs::create_dir_all(&path).with_context(|| format!("création de {} impossible", path.display()))?;
+        Ok(Self { path, armed: true })
+    }
+
+    fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// Le dossier est en place (`swap_into_place` a réussi) : la destruction ne le supprime plus.
+    fn disarm(&mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for Staging {
+    fn drop(&mut self) {
+        if self.armed {
+            let _ = fs::remove_dir_all(&self.path);
+        }
+    }
+}
+
 /// Télécharge un album en mp3 dans `<root>/<Artiste>/<Album>/` et met à jour l'index.
 /// Renvoie le dossier créé. Les pistes en échec sont signalées mais n'empêchent pas
 /// le téléchargement des autres.
@@ -76,26 +110,20 @@ pub fn download_album_with(album: &Album, root: &Path, progress: &mut dyn FnMut(
     // Tout est écrit dans un dossier temporaire voisin, puis mis en place d'un coup : une interruption
     // (disque plein, coupure) ne laisse jamais un album tronqué, et un album déjà téléchargé n'est
     // jamais touché tant que le nouveau n'est pas complet.
-    let staging = sibling_for(&dir, "part");
-    let _ = fs::remove_dir_all(&staging); // reste d'un téléchargement interrompu : on repart de zéro
-    fs::create_dir_all(&staging).with_context(|| format!("création de {} impossible", staging.display()))?;
+    let mut staging = Staging::create(sibling_for(&dir, "part"))?; // supprimé à la sortie, sauf mise en place réussie
 
     let mut ok = 0usize;
     let mut errors: Vec<String> = vec![];
     let mut tracks: Vec<Track> = vec![];
     for (i, t) in album.tracks.iter().enumerate() {
         if !progress(i + 1, album.tracks.len()) {
-            let _ = fs::remove_dir_all(&staging); // seul le dossier temporaire part
             return Err(anyhow::Error::new(DownloadCancelled));
         }
         let fname = format!("{:02} - {}.mp3", t.number, sanitize(&t.title));
-        let dest = staging.join(&fname);
+        let dest = staging.path().join(&fname);
         match bandcamp::download(&t.stream_url) {
             Ok(bytes) if !bytes.is_empty() => {
-                if let Err(e) = fs::write(&dest, &bytes) {
-                    let _ = fs::remove_dir_all(&staging);
-                    return Err(e).with_context(|| format!("écriture de {} impossible", dest.display()));
-                }
+                fs::write(&dest, &bytes).with_context(|| format!("écriture de {} impossible", dest.display()))?;
                 let mut t = t.clone();
                 t.local_file = Some(PathBuf::from(&fname)); // relatif au dossier de l'album
                 t.quality = "local".to_string();
@@ -108,13 +136,11 @@ pub fn download_album_with(album: &Album, root: &Path, progress: &mut dyn FnMut(
     }
     let detail = if errors.is_empty() { String::new() } else { format!(": {}", errors.join(" ; ")) };
     if ok == 0 {
-        let _ = fs::remove_dir_all(&staging); // seul le dossier temporaire part, jamais un album déjà présent
         bail!("aucune piste téléchargée pour « {} »{detail}", album.info.title);
     }
     // Un album déjà présent et plus complet n'est pas remplacé par une version incomplète.
     let existing = album_from_dir(&dir).map(|a| a.tracks.len()).unwrap_or(0);
     if existing > ok {
-        let _ = fs::remove_dir_all(&staging);
         bail!(
             "téléchargement incomplet ({ok}/{} pistes) : l'album déjà présent ({existing} pistes) est conservé{detail}",
             album.tracks.len()
@@ -125,7 +151,7 @@ pub fn download_album_with(album: &Album, root: &Path, progress: &mut dyn FnMut(
     if let Some(art) = &album.info.art_url {
         if art.starts_with("https://") {
             if let Ok(bytes) = bandcamp::download(art) {
-                let _ = fs::write(staging.join("cover.jpg"), bytes);
+                let _ = fs::write(staging.path().join("cover.jpg"), bytes);
             }
         }
     }
@@ -133,11 +159,9 @@ pub fn download_album_with(album: &Album, root: &Path, progress: &mut dyn FnMut(
     // album.json : l'album complet (infos + pistes avec leurs fichiers locaux).
     let mut saved = album.clone();
     saved.tracks = tracks;
-    if let Err(e) = fs::write(staging.join("album.json"), serde_json::to_vec_pretty(&saved)?) {
-        let _ = fs::remove_dir_all(&staging);
-        return Err(e).context("écriture de album.json impossible");
-    }
-    swap_into_place(&staging, &dir)?;
+    fs::write(staging.path().join("album.json"), serde_json::to_vec_pretty(&saved)?).context("écriture de album.json impossible")?;
+    swap_into_place(staging.path(), &dir)?;
+    staging.disarm();
 
     // Index : page de l'album + page de chaque morceau pointent vers ce dossier.
     // (verrou tenu pendant tout le cycle : un autre téléchargement terminé en même temps ne doit pas écraser cette mise à jour)

@@ -68,7 +68,7 @@ pub(crate) fn wire_account(ui: &Ui) {
     spawn_event(&ev_tx, || match secrets::load() {
         None => Event::NoAccount,
         Some(id) => match Account::new(&id).fan() {
-            Ok((fan, _)) => Event::Account(Ok((fan, id, true))),
+            Ok((fan, _)) => Event::Account(Ok(VerifiedAccount { fan, id, stored_in_file: None })),
             Err(e) => Event::Account(Err(format!("Session Bandcamp refusée ({e:#}). Reconnecte-toi."))),
         },
     });

@@ -175,7 +175,7 @@ mod tests {
     }
 
     #[test]
-    fn same_artist_is_merged_ignoring_case_and_accents() {
+    fn meme_artiste_fusionne_sans_casse_ni_accents() {
         let groups = group_by_artist([item("1", "Zoé", None), item("2", "Bob", None), item("3", "zoe", None)], false);
         assert_eq!(groups.len(), 2);
         assert_eq!((groups[0].key.as_str(), groups[0].artist.as_str()), ("zoe", "Zoé"));
@@ -184,21 +184,21 @@ mod tests {
     }
 
     #[test]
-    fn artists_follow_the_order_of_their_first_item() {
+    fn artistes_suivent_l_ordre_de_leur_premier_element() {
         let groups = group_by_artist([item("1", "B", None), item("2", "A", None), item("3", "B", None)], false);
         let names: Vec<&str> = groups.iter().map(|g| g.artist.as_str()).collect();
         assert_eq!(names, ["B", "A"]);
     }
 
     #[test]
-    fn cover_is_the_first_available_one() {
+    fn pochette_est_la_premiere_disponible() {
         let groups = group_by_artist([item("1", "A", None), item("2", "A", Some("b")), item("3", "A", Some("c"))], false);
         assert_eq!(groups[0].cover.as_deref(), Some("b"));
         assert!(group_by_artist([item("1", "A", None)], false)[0].cover.is_none());
     }
 
     #[test]
-    fn blank_artist_is_shown_as_unknown_and_grouped_together() {
+    fn artiste_vide_affiche_inconnu_et_regroupe() {
         let groups = group_by_artist([item("1", "  ", None), item("2", "", None), item("3", " Zoé ", None), item("4", "Zoé", None)], false);
         assert_eq!(groups.len(), 2);
         assert_eq!((groups[0].key.as_str(), groups[0].artist.as_str()), ("", "Artiste inconnu"));
@@ -207,7 +207,7 @@ mod tests {
     }
 
     #[test]
-    fn sort_az_orders_by_name_with_unknown_artist_last() {
+    fn tri_a_z_par_nom_artiste_inconnu_en_dernier() {
         let groups =
             group_by_artist([item("1", "Bravo", None), item("2", "  ", None), item("3", "alpha", None), item("4", "Charlie", None)], true);
         let names: Vec<&str> = groups.iter().map(|g| g.artist.as_str()).collect();

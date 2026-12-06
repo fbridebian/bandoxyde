@@ -2,7 +2,7 @@
 
 use anyhow::Result;
 use bandoxyde::{bandcamp, config, offline, secrets};
-use std::path::PathBuf;
+use std::path::Path;
 
 /// Télécharge un album en mp3 : `bandoxyde download <url> [dossier]`
 /// (dossier par défaut : `config::download_dir()`, que `download-dir` affiche : le répertoire configuré, sinon celui de l'appli).
@@ -10,8 +10,10 @@ pub(crate) fn download_cmd(url: &str, dest: Option<&str>) -> Result<()> {
     let identity = secrets::load();
     println!("Chargement de {url} …");
     let album = bandcamp::fetch_album_auth(url, identity.as_deref())?;
+    // Un dossier donné en argument est rendu absolu et essayé en écriture avant tout téléchargement
+    // (`index.json` enregistre des chemins absolus).
     let root = match dest {
-        Some(d) => PathBuf::from(d),
+        Some(d) => offline::prepare_download_dir(Path::new(d))?,
         None => config::download_dir(),
     };
     println!("Téléchargement de « {} » ({} piste(s)) dans {} …", album.info.title, album.tracks.len(), root.display());
@@ -26,10 +28,12 @@ pub(crate) fn download_cmd(url: &str, dest: Option<&str>) -> Result<()> {
     Ok(())
 }
 
-/// Voit ou définit le dossier de téléchargement mp3 par défaut : `bandoxyde download-dir [dossier]`.
+/// Voit ou définit le dossier de téléchargement mp3 par défaut : `bandoxyde download-dir [dossier]`
+/// (le dossier est créé s'il manque).
 pub(crate) fn download_dir_cmd(dir: Option<&str>) -> Result<()> {
     if let Some(d) = dir {
-        let p = PathBuf::from(d);
+        // Le chemin enregistré est absolu : un chemin relatif dépendrait du dossier courant de l'appli au lancement suivant.
+        let p = offline::prepare_download_dir(Path::new(d))?;
         config::set_download_dir(&p)?;
         println!("Dossier de téléchargement par défaut enregistré : {}", p.display());
     } else {

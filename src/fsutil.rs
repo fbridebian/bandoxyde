@@ -244,6 +244,41 @@ pub(crate) fn save_json_durable<T: Serialize + ?Sized>(p: &Path, value: &T) -> R
     Ok(())
 }
 
+/// Adresse `file://` du chemin absolu `path`, valide comme URI (MPRIS, `Metadata::art_url`) : tout octet hors `A-Za-z0-9-._~/` (espace,
+/// accent, `#`, `?`, `%`…) est codé en `%XX`. `file_url_path` fait l'opération inverse.
+pub(crate) fn file_url(path: &Path) -> String {
+    use std::os::unix::ffi::OsStrExt;
+    let mut out = String::from("file://");
+    for &b in path.as_os_str().as_bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~' | b'/') {
+            out.push(char::from(b));
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+/// Chemin désigné par une adresse `file://` (inverse de `file_url`) ; `None` si l'adresse n'est pas en `file://`. Un `%` qui n'est pas
+/// suivi de deux chiffres hexadécimaux reste tel quel.
+pub(crate) fn file_url_path(url: &str) -> Option<PathBuf> {
+    use std::os::unix::ffi::OsStringExt;
+    let bytes = url.strip_prefix("file://")?.as_bytes();
+    let hex = |b: Option<&u8>| b.and_then(|b| char::from(*b).to_digit(16));
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if let (b'%', Some(hi), Some(lo)) = (bytes[i], hex(bytes.get(i + 1)), hex(bytes.get(i + 2))) {
+            out.push((hi * 16 + lo) as u8);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    Some(PathBuf::from(std::ffi::OsString::from_vec(out)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -358,5 +393,18 @@ mod tests {
         evict_oldest(&d, 100); // sous le plafond : rien à faire
         assert_eq!(fs::read_dir(&d).unwrap().count(), 3);
         let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn adresse_file_encodee_et_decodee() {
+        assert_eq!(file_url(Path::new("/home/a/cover.jpg")), "file:///home/a/cover.jpg");
+        let p = Path::new("/home/a/Un album é #1 100%?/cover.jpg");
+        let url = file_url(p);
+        assert!(url.is_ascii() && !url.contains(' ') && !url.contains('#') && !url.contains('?'), "{url}");
+        assert_eq!(url, "file:///home/a/Un%20album%20%C3%A9%20%231%20100%25%3F/cover.jpg");
+        assert_eq!(file_url_path(&url).as_deref(), Some(p));
+        // Un `%` mal formé reste tel quel ; une autre adresse n'est pas un chemin.
+        assert_eq!(file_url_path("file:///a/100%/b%zz").as_deref(), Some(Path::new("/a/100%/b%zz")));
+        assert_eq!(file_url_path("https://x/y"), None);
     }
 }

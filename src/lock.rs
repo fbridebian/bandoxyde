@@ -24,7 +24,7 @@ mod tests {
     use std::sync::Arc;
 
     #[test]
-    fn recovers_after_poisoning_then_stops_reporting_it() {
+    fn reprise_apres_empoisonnement_puis_ne_le_signale_plus() {
         let m = Arc::new(Mutex::new(1));
         let m2 = m.clone();
         let _ = std::thread::spawn(move || {

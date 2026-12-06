@@ -70,7 +70,7 @@ Remarques :
 - **Pas de son ?** Bandoxyde sort par ALSA ; sur un bureau PipeWire il faut le pont ALSA : `sudo apt install pipewire-audio` (Ubuntu),
   `sudo dnf install pipewire-alsa` (Fedora), `sudo pacman -S pipewire-alsa` (Arch) — déjà présent dans la plupart des installations de bureau.
 - **Cookie Bandcamp** : il est gardé dans le trousseau du système (GNOME Keyring, KWallet, KeePassXC…) ; sans trousseau actif, il retombe sur un fichier 0600
-  (voir « Compte Bandcamp »).
+  (voir « Compte Bandcamp » ; l'interface comme `bandoxyde login` le signalent au moment de la connexion).
 - **Mise à jour** : `git pull` (ou nouvelle archive), `cargo build --release`, puis refaire les `install`. **Désinstallation** : supprimer ces fichiers ;
   les données restent dans `~/.config/bandoxyde`, `~/.cache/bandoxyde` et `~/.local/share/bandoxyde` (musique téléchargée comprise).
 - **Venant de `bcplayer`** (ancien nom du projet) : les dossiers de données ont changé de nom. Pour les garder :
@@ -288,7 +288,7 @@ Test MPRIS : `playerctl -p io.github.bandoxyde status` · `playerctl -p io.githu
   s'affiche dans le même bandeau que les lots (voir ci-dessous). Une piste en échec n'empêche pas les autres : l'album est enregistré
   avec les pistes obtenues, le message dit « téléchargé en partie : <dossier> (7 piste(s) sur 9, détails dans le terminal) ».
   Le **dossier de téléchargement est réglable dans l'appli** (menu en haut à gauche, entrée « Dossier de téléchargement ») et persistant
-  (`~/.config/bandoxyde/config.json`, droits 0600) ; en CLI : `bandoxyde download-dir [dossier]`.
+  (`~/.config/bandoxyde/config.json`, droits 0600) ; en CLI : `bandoxyde download-dir [dossier]` (un chemin relatif est enregistré en chemin absolu ; le dossier est créé s'il manque et doit être accessible en écriture, sans quoi la commande échoue ; même vérification pour l'argument `[dossier]` de `bandoxyde download`).
   La lecture hors ligne consulte ce dossier **et** le dossier par défaut d'usine. L'album est enregistré
   sous `<dossier>/<Artiste>/<Album>/NN - Titre.mp3` + `cover.jpg` + `album.json` (infos complètes : date, tags,
   « À propos », crédits), et un index `<dossier>/index.json` associe les URL de page (album et chaque
@@ -362,7 +362,7 @@ Sans trousseau actif, repli sur `~/.config/bandoxyde/identity` (droits 0600). Il
 Dépendance supplémentaire : libdbus (paquet `dbus` sur Arch, déjà présent).
 
 **Identification par cookie uniquement** (en CLI `bandoxyde login`, ou « Se connecter » dans la boîte de
-dialogue GTK) : copie le cookie « identity » de ta session navigateur. Bandcamp bloque le login par
+dialogue GTK) : copie le cookie « identity » de ta session navigateur (seulement sa valeur : une valeur qui contient une espace, un `;`, une virgule ou un caractère hors ASCII est refusée avant tout envoi, avec un message qui n'en cite rien). Bandcamp bloque le login par
 formulaire hors navigateur (reCAPTCHA Enterprise sur `/login_cb` : le jeton exigé ne peut être produit
 que par un vrai navigateur), donc l'appli ne le propose pas. La boîte de connexion GTK guide en trois étapes (bouton
 « Ouvrir bandcamp.com », où trouver le cookie, champ masqué) et vérifie le cookie **sans se fermer** : indicateur d'attente pendant
@@ -404,6 +404,12 @@ Pendant la lecture, `pw-top` (PipeWire) montre la fréquence réellement utilis�
 - Lecture d'une playlist locale : les pages de ses entrées sont rechargées en parallèle borné (`LOAD_THREADS` threads, `offline_playlists/resolve.rs`).
 - Caches disque plafonnés : pochettes `MAX_COVER_FILES` fichiers dans `covers.rs` (éviction des **moins récemment utilisées** : chaque lecture depuis le cache rafraîchit la date du fichier), infos d'album `MAX_ENTRIES` dans `infocache.rs` (éviction des plus anciennes). Le ménage ne se fait que toutes les `EVICT_EVERY` écritures, valeur de `fsutil.rs` (et à la première de chaque lancement) : le plafond peut être dépassé de `EVICT_EVERY − 1` fichiers au plus entre deux ménages. Textures en mémoire : `MAX_TEXTURES`.
 - Écritures atomiques (tmp unique + rename) en 0600 ; celles des données de la personne (playlists, index des téléchargements, réglages) sont en plus durables (`fsync`), et un `index.json` ou un `config.json` illisible est mis de côté (`<nom>.corrupt-<date>`) avant d'être réécrit, au lieu d'être écrasé (les playlists locales illisibles ne sont jamais réécrites : erreur affichée) ; les pochettes ne sont mises en cache que si les octets ressemblent à une image (magic JPEG/PNG/GIF/WebP), et une pochette en échec peut être réessayée plus tard.
+- **Adresses distantes en https seulement** (`is_https`, `bandcamp/http.rs`) : une page d'artiste ne peut pas imposer un flux `http://`, une adresse
+  du réseau local ou un autre schéma. Un flux qui n'est pas en https est écarté à l'analyse (le morceau est traité comme « sans flux », la
+  meilleure qualité en https est retenue), `download` refuse le reste, et les adresses des listes du compte (`Item.url`) comme l'entrée
+  « Ouvrir sur Bandcamp » des menus n'acceptent que du https. **Pochettes locales** (`file://`, albums téléchargés) : lues seulement dans les
+  dossiers de téléchargement connus (liens symboliques résolus), fichiers ordinaires de moins de `MAX_LOCAL_COVER_BYTES` (`covers.rs`) qui
+  ressemblent à une image : un `album.json` modifié (dossier partagé, NAS) ne peut pas faire lire un autre fichier.
 - Redirections HTTP suivies à la main (le cookie n'est jamais envoyé hors de bandcamp.com) ; une adresse de redirection relative (`/x`, `x`, `//hote/x`) est résolue par rapport à la page d'origine.
 - Un cache disque illisible ou édité à la main ne fait jamais planter l'appli (repli propre).
 - Release : `lto`, `strip`, `opt-level = 3`, `codegen-units = 1`.
@@ -415,7 +421,7 @@ La carte des modules (noyau, client terminal, interface GTK) est dans [`ARCHITEC
     cargo fmt --check                            # style (rustfmt.toml)
     cargo clippy --all-targets -- -D warnings    # aucun avertissement toléré
     cargo test                                   # tests sans réseau
-    cargo test -- --ignored                      # tests `live_*` : ils interrogent vraiment Bandcamp
+    cargo test -- --ignored                      # tests `reseau_*` : ils interrogent vraiment Bandcamp
     xvfb-run -a dbus-run-session -- bash scripts/smoke-gui.sh   # test de fumée de l'interface (écran virtuel)
 
 `CLAUDE.md` : consignes pour les agents de code (commandes de vérification, conventions) ; détail dans `docs/` : `INTERFACE-GTK.md` (pièges de l'interface),

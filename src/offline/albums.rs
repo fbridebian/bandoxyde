@@ -1,8 +1,9 @@
 //! Albums déjà téléchargés : relecture depuis le disque, liste de l'onglet Téléchargés, suppression, file réunie
 //! de plusieurs albums et recherche du fichier local d'une piste.
 
-use super::index::{load_index_for_update, save_index, shared_index, IndexEntry};
+use super::index::{load_index_for_update, save_index, shared_index, title_key, IndexEntry};
 use crate::bandcamp::{Album, Track};
+use crate::fsutil::file_url;
 use anyhow::{bail, Context, Result};
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -39,7 +40,7 @@ pub fn album_from_dir(dir: &Path) -> Result<Album> {
     // Pochette locale prioritaire pour l'affichage hors ligne.
     let cover = dir.join("cover.jpg");
     if cover.exists() {
-        let u = format!("file://{}", cover.display());
+        let u = file_url(&cover);
         album.info.art_url = Some(u.clone());
         for t in &mut album.tracks {
             t.art_url = Some(u.clone());
@@ -140,7 +141,7 @@ pub fn list_albums(roots: &[PathBuf]) -> Vec<OfflineAlbum> {
                 continue;
             }
             let cover = e.dir.join("cover.jpg");
-            let cover_url = cover.is_file().then(|| format!("file://{}", cover.display()));
+            let cover_url = cover.is_file().then(|| file_url(&cover));
             out.push(OfflineAlbum {
                 page_url: url.clone(),
                 dir: e.dir.clone(),
@@ -243,16 +244,6 @@ pub fn combine_albums(title: &str, albums: Vec<Album>) -> Option<Album> {
     Some(Album { info, tracks })
 }
 
-/// Vrai si `title`, une fois rogné et passé en minuscules, vaut `want` (déjà rogné et en minuscules). Sans allocation
-/// pour les titres ASCII, cas de loin le plus courant : `find_local_track` l'appelle pour chaque entrée de l'index.
-fn same_title(title: &str, want: &str) -> bool {
-    if title.is_ascii() {
-        title.trim().eq_ignore_ascii_case(want)
-    } else {
-        title.trim().to_lowercase() == want
-    }
-}
-
 /// Cherche sur disque (index des téléchargements) le fichier mp3 d'une piste chargée depuis le réseau.
 ///
 /// Utilisée à la lecture, avant le réseau : l'album peut avoir été téléchargé
@@ -261,26 +252,30 @@ fn same_title(title: &str, want: &str) -> bool {
 /// ensuite retrouvée par titre (puis par numéro quand l'album a été identifié par son adresse).
 pub fn find_local_track(t: &Track, roots: &[PathBuf]) -> Option<PathBuf> {
     let norm = |s: &str| s.trim().to_lowercase();
-    let pages: Vec<&str> = [t.url.as_deref(), t.album_url.as_deref()].into_iter().flatten().collect();
-    let (want_album, want_title) = (norm(&t.album), norm(&t.title));
+    let (want_album, want_title) = (title_key(&t.album), norm(&t.title));
     for root in roots {
         let idx = shared_index(root);
-        // L'index a une entrée par page (album + chaque morceau) : un même dossier y figure plusieurs fois.
-        // Chaque dossier n'est examiné, et son album.json lu, qu'une seule fois. Il l'est de nouveau seulement si une clé
-        // qui est une page de la piste apporte le repli par numéro que les clés « par titre » n'ont pas.
-        let mut albums: HashMap<&Path, Option<Album>> = HashMap::new();
-        let mut with_number: HashMap<&Path, bool> = HashMap::new();
-        for (key, entry) in &idx.albums {
-            let by_url = pages.contains(&key.as_str());
-            if !by_url && (want_album.is_empty() || !same_title(&entry.title, &want_album)) {
-                continue;
+        // Dossiers candidats, chacun examiné une seule fois (l'index a une entrée par page : un même dossier y figure plusieurs fois).
+        // D'abord ceux des pages de la piste (recherche directe : la piste est alors aussi retrouvée par son numéro), puis ceux dont le
+        // titre d'album est celui de la piste (table inverse `Index::by_title` : par titre seulement). Pas de parcours de l'index.
+        let mut candidates: Vec<(&Path, bool)> = Vec::new();
+        for page in [t.url.as_deref(), t.album_url.as_deref()].into_iter().flatten() {
+            if let Some(entry) = idx.albums.get(page) {
+                let dir = entry.dir.as_path();
+                if !candidates.iter().any(|(d, _)| *d == dir) {
+                    candidates.push((dir, true));
+                }
             }
-            let dir = entry.dir.as_path();
-            if with_number.get(dir).is_some_and(|&n| n || !by_url) {
-                continue;
+        }
+        if !want_album.is_empty() {
+            for dir in idx.by_title.get(&want_album).into_iter().flatten() {
+                if !candidates.iter().any(|(d, _)| *d == dir.as_path()) {
+                    candidates.push((dir.as_path(), false));
+                }
             }
-            with_number.insert(dir, by_url);
-            let Some(album) = albums.entry(dir).or_insert_with(|| album_from_dir(dir).ok()).as_ref() else { continue };
+        }
+        for (dir, by_url) in candidates {
+            let Ok(album) = album_from_dir(dir) else { continue };
             let found = album.tracks.iter().find(|x| norm(&x.title) == want_title).or_else(|| {
                 if by_url {
                     album.tracks.iter().find(|x| x.number == t.number)

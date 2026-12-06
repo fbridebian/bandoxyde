@@ -62,7 +62,7 @@ pub(super) fn on_account(ui: &Ui, act: &Actions, ev: Event) {
             account_item_label.set_label("Se connecter");
             account_status.set_visible(false);
         }
-        Event::Account(Ok((fan, id, _persist))) => {
+        Event::Account(Ok(VerifiedAccount { fan, id, stored_in_file })) => {
             set_account_tabs(ui, true);
             pick_start_tab(ui, true);
             let _ = tx.send(Cmd::Identity(Some(id.clone())));
@@ -71,6 +71,13 @@ pub(super) fn on_account(ui: &Ui, act: &Actions, ev: Event) {
             account_status.set_label(&format!("Connecté en tant que « {} »", fan.username));
             account_status.set_visible(true);
             toasts.add_toast(toast(&format!("Connecté en tant que « {} »", fan.username)));
+            // Même message que `bandoxyde login` : le cookie est un secret, la personne doit savoir qu'il est dans un fichier.
+            if let Some(path) = stored_in_file {
+                toasts.add_toast(toast(&format!(
+                    "Trousseau indisponible : cookie enregistré dans {} (lecture réservée à ton utilisateur).",
+                    path.display()
+                )));
+            }
             *state.identity.borrow_mut() = Some(id);
             *state.fan.borrow_mut() = Some(fan);
             for lv in [&col_view, &wish_view] {

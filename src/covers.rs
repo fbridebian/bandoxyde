@@ -3,7 +3,7 @@
 //! (chaque lecture depuis le cache met à jour la date de modification : c'est un LRU).
 
 use crate::bandcamp;
-use crate::fsutil::{cache_base, evict_oldest, stable_hash, write_atomic_private, EvictCounter, EVICT_EVERY};
+use crate::fsutil::{cache_base, evict_oldest, file_url_path, stable_hash, write_atomic_private, EvictCounter, EVICT_EVERY};
 use anyhow::{bail, Context, Result};
 use std::fs;
 use std::io::Read;
@@ -12,6 +12,9 @@ use std::time::SystemTime;
 
 /// Nombre maximal de pochettes gardées sur disque (~200 Ko par pochette).
 const MAX_COVER_FILES: usize = 1500;
+
+/// Taille maximale d'une pochette locale (`file://`) lue sur disque : au-delà, le fichier est refusé sans être chargé en entier.
+const MAX_LOCAL_COVER_BYTES: u64 = 16 << 20;
 
 /// Ménage du dossier : une fois toutes les `EVICT_EVERY` écritures seulement (il liste tout le dossier).
 static EVICT: EvictCounter = EvictCounter::new(EVICT_EVERY);
@@ -74,14 +77,38 @@ pub fn is_cached(url: &str) -> bool {
     cache_path(url).is_some_and(|p| p.exists())
 }
 
-/// Octets de la pochette `url` : fichier local (`file://`) ou adresse https (toute autre adresse est refusée), avec cache disque ;
-/// une pochette absente ou corrompue du cache est retéléchargée.
+/// Lit la pochette locale `path` (le chemin d'une adresse `file://`, voir `fsutil::file_url_path`), à trois conditions : le fichier, une fois les liens symboliques
+/// résolus, est dans l'un des dossiers `roots` (l'`album.json` d'un dossier partagé ou d'un NAS peut désigner n'importe quel chemin) ;
+/// c'est un fichier ordinaire (ni `/dev/zero` ni tube) ; il ne dépasse pas `max` octets et ressemble à une image.
+fn read_local_in(path: impl AsRef<Path>, roots: &[PathBuf], max: u64) -> Result<Vec<u8>> {
+    let path = path.as_ref();
+    let real = fs::canonicalize(path).with_context(|| format!("pochette locale {} introuvable", path.display()))?;
+    if !roots.iter().filter_map(|r| fs::canonicalize(r).ok()).any(|r| real.starts_with(r)) {
+        bail!("pochette locale hors des dossiers de téléchargement : refusée");
+    }
+    let file = fs::File::open(&real).with_context(|| format!("lecture de {} impossible", real.display()))?;
+    if !file.metadata()?.is_file() {
+        bail!("pochette locale refusée : ce n'est pas un fichier ordinaire");
+    }
+    let mut bytes = Vec::new();
+    file.take(max + 1).read_to_end(&mut bytes)?; // un octet de plus que le plafond suffit pour savoir qu'il est dépassé
+    if bytes.len() as u64 > max {
+        bail!("pochette locale trop volumineuse (plus de {} Mo) : refusée", max >> 20);
+    }
+    if !looks_like_image(&bytes) {
+        bail!("pochette locale refusée : ce n'est pas une image");
+    }
+    Ok(bytes)
+}
+
+/// Octets de la pochette `url` : fichier local (`file://`, dans les dossiers de téléchargement seulement, voir `read_local_in`) ou
+/// adresse https (toute autre adresse est refusée), avec cache disque ; une pochette absente ou corrompue du cache est retéléchargée.
 pub fn fetch(url: &str) -> Result<Vec<u8>> {
     // Pochette d'un album téléchargé hors ligne : fichier local.
-    if let Some(p) = url.strip_prefix("file://") {
-        return fs::read(p).with_context(|| format!("lecture de {p} impossible"));
+    if let Some(p) = file_url_path(url) {
+        return read_local_in(p, &crate::offline::offline_roots(), MAX_LOCAL_COVER_BYTES);
     }
-    if !url.starts_with("https://") {
+    if !bandcamp::is_https(url) {
         bail!("URL de pochette non sécurisée");
     }
     let path = cache_path(url);
@@ -108,8 +135,79 @@ pub fn fetch(url: &str) -> Result<Vec<u8>> {
 mod tests {
     use super::*;
 
+    /// Dossier temporaire vide propre à un test.
+    fn test_dir(tag: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("bandoxyde-test-covers-local-{tag}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    const JPEG: &[u8] = b"\xFF\xD8\xFF\xE0xxxxxxxxxxxx";
+
     #[test]
-    fn image_magic() {
+    fn pochette_locale_dans_une_racine_est_lue() {
+        let root = test_dir("inside");
+        let album = root.join("Artiste").join("Album");
+        fs::create_dir_all(&album).unwrap();
+        fs::write(album.join("cover.jpg"), JPEG).unwrap();
+        let got = read_local_in(album.join("cover.jpg").to_str().unwrap(), std::slice::from_ref(&root), 1024).unwrap();
+        assert_eq!(got, JPEG);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn adresse_de_pochette_locale_avec_espaces_et_accents_lue() {
+        let root = test_dir("encoded");
+        let album = root.join("Artiste é").join("Un album #1 100%");
+        fs::create_dir_all(&album).unwrap();
+        fs::write(album.join("cover.jpg"), JPEG).unwrap();
+        let url = crate::fsutil::file_url(&album.join("cover.jpg"));
+        assert!(!url.contains(' ') && !url.contains('#'), "{url}");
+        let path = file_url_path(&url).unwrap();
+        assert_eq!(read_local_in(path, std::slice::from_ref(&root), 1024).unwrap(), JPEG);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn pochette_locale_hors_des_racines_ou_par_lien_symbolique_refusee() {
+        let (root, other) = (test_dir("root"), test_dir("other"));
+        fs::write(other.join("secret.jpg"), JPEG).unwrap();
+        let roots = [root.clone()];
+        let outside = other.join("secret.jpg");
+        assert!(read_local_in(outside.to_str().unwrap(), &roots, 1024).is_err(), "fichier hors des dossiers connus");
+        // Un lien symbolique placé dans l'album et pointant dehors ne contourne pas la règle.
+        std::os::unix::fs::symlink(&outside, root.join("cover.jpg")).unwrap();
+        assert!(read_local_in(root.join("cover.jpg").to_str().unwrap(), &roots, 1024).is_err(), "lien symbolique vers l'extérieur");
+        // `..` non plus.
+        let sneaky = root.join("..").join(other.file_name().unwrap()).join("secret.jpg");
+        assert!(read_local_in(sneaky.to_str().unwrap(), &roots, 1024).is_err(), "chemin avec `..`");
+        // Un fichier qui n'existe pas est une erreur, pas une panique.
+        assert!(read_local_in(root.join("absent.jpg").to_str().unwrap(), &roots, 1024).is_err());
+        let _ = fs::remove_dir_all(&root);
+        let _ = fs::remove_dir_all(&other);
+    }
+
+    #[test]
+    fn pochette_locale_doit_etre_une_petite_image_ordinaire() {
+        let root = test_dir("limits");
+        let roots = [root.clone()];
+        let big = root.join("big.jpg");
+        fs::write(&big, [JPEG, &[0u8; 100]].concat()).unwrap();
+        let e = read_local_in(big.to_str().unwrap(), &roots, 64).unwrap_err();
+        assert!(format!("{e:#}").contains("trop volumineuse"), "{e:#}");
+        assert!(read_local_in(big.to_str().unwrap(), &roots, 1024).is_ok(), "sous le plafond, elle passe");
+        let html = root.join("page.jpg");
+        fs::write(&html, b"<html>pas une image</html>").unwrap();
+        assert!(read_local_in(html.to_str().unwrap(), &roots, 1024).is_err(), "contenu qui n'est pas une image");
+        let dir = root.join("dossier.jpg");
+        fs::create_dir_all(&dir).unwrap();
+        assert!(read_local_in(dir.to_str().unwrap(), &roots, 1024).is_err(), "un dossier n'est pas un fichier ordinaire");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn octets_magiques_d_image() {
         assert!(looks_like_image(b"\xFF\xD8\xFF\xE0xxxxxxx"));
         assert!(looks_like_image(b"\x89PNG\r\n\x1a\nxxxxx"));
         assert!(looks_like_image(b"RIFF\x00\x00\x00\x00WEBPxxxx"));
@@ -118,7 +216,7 @@ mod tests {
     }
 
     #[test]
-    fn lecture_du_cache_rafraichit_la_date_et_ecarte_les_corrompues() {
+    fn lecture_du_cache_rafraichit_la_date_et_ecarte_les_fichiers_corrompus() {
         use std::time::Duration;
         let d = std::env::temp_dir().join(format!("bandoxyde-test-covers-{}", std::process::id()));
         let _ = fs::remove_dir_all(&d);

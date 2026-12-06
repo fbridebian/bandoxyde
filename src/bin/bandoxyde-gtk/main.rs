@@ -33,7 +33,7 @@ mod wiring;
 
 use crate::prelude::*;
 
-fn build_ui(app: &adw::Application) {
+fn build_ui(app: &adw::Application, cfg: &bandoxyde::config::Config) {
     let (cmd_tx, cmd_rx) = mpsc::channel::<Cmd>();
     let (ev_tx, ev_rx) = async_channel::unbounded::<Event>();
     {
@@ -55,7 +55,7 @@ fn build_ui(app: &adw::Application) {
     }
 
     let covers = cover_cache::start_workers(&ev_tx);
-    let ui = Ui::build(app, &cmd_tx, &ev_tx, covers);
+    let ui = Ui::build(app, &cmd_tx, &ev_tx, covers, cfg);
     let act = Actions::new(&ui);
 
     // Câblage : chaque fonction relie un groupe de widgets à ses actions.
@@ -104,6 +104,9 @@ fn main() -> glib::ExitCode {
         gtk::Window::set_default_icon_name(APP_ID); // logo : data/io.github.bandoxyde.svg
         load_css(); // style.css
     });
-    app.connect_activate(build_ui);
+    // Seule lecture de `config.json` de l'interface : ici, avant `app.run()` (aucune fenêtre ni boucle GTK n'existe encore). Les pages
+    // reçoivent cette copie en paramètre ; plus aucune lecture de la config sur le fil GTK ensuite (voir `docs/INTERFACE-GTK.md`).
+    let cfg = bandoxyde::config::load();
+    app.connect_activate(move |app| build_ui(app, &cfg));
     app.run()
 }

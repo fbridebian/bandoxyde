@@ -28,7 +28,7 @@ recettes pas à pas : `docs/RECETTES.md`).
   Le dossier est toujours le dossier de téléchargement configuré : l'interface ne propose pas de dossier par téléchargement (la CLI
   accepte un argument `[dossier]`). Sur le fil GTK, on le lit par `OfflineView::download_dir()` et l'état « déjà téléchargé ? » par
   `OfflineView::downloaded_page(url)` / `downloaded_dir(url)` (toutes les racines de `offline_roots`) : ce sont des copies en mémoire, remplies par `Event::OfflineAlbums` (lecture de `config.json` et de
-  l'index dans un thread, `make_rebuild_albums`). N'appelle pas `config::download_dir()` ni `offline::downloaded_dir` depuis le fil GTK.
+  l'index dans un thread, `make_rebuild_albums`). N'appelle pas `config::download_dir()` ni `offline::downloaded_dir` depuis le fil GTK. Même règle pour `config::load()` : `main()` la lit une seule fois avant `app.run()` et la passe aux `build_*` (`cfg: &Config`).
 - État des boutons de l'en-tête du lecteur (♥ ou icône « possédé », « + », téléchargement) : un seul point d'entrée,
   `sync_header_buttons(ui)` dans `info_header.rs`. Rappelle-la après tout changement d'album affiché, de liste (souhaits,
   collection) ou de disque (téléchargement, suppression, autre dossier). Ne règle pas ces boutons à la main (`set_sensitive`,

@@ -20,7 +20,7 @@ Lance seulement `cargo fmt --check` et `bash scripts/check-docs.sh` : ni l'un ni
 
     cargo fmt --check                            # style (rustfmt.toml : 140 colonnes) ; `cargo fmt` pour corriger
     cargo clippy --all-targets -- -D warnings    # aucun avertissement toléré : supprime le code mort, ne le masque pas (voir exceptions)
-    cargo test                                   # sans réseau ; les tests `live_*` (`#[ignore]`) interrogent Bandcamp
+    cargo test                                   # sans réseau ; les tests `reseau_*` (`#[ignore]`) interrogent Bandcamp
     cargo test sequence                          # un seul module : le filtre porte sur le chemin du test (`sequence::tests::…`)
     cargo test --lib offline                     # noyau seul (crate `bandoxyde`) ; interface : `cargo test --bin bandoxyde-gtk filters`
     bash scripts/check-docs.sh                   # doc ↔ code, sans compiler : constantes citées, modules, sous-commandes du CLI, tutoiement, taille des fichiers (avertissement)
@@ -42,6 +42,10 @@ Lance seulement `cargo fmt --check` et `bash scripts/check-docs.sh` : ni l'un ni
 
 ## Conventions
 - Tout est en français : commentaires, doc comments, messages de l'interface (tutoiement), README. Typographie française (« », …).
+- **Langue cible : le français**, pour tout le projet (noms de tests compris). Aucun nouveau commentaire, message ni nom de test en anglais. Noms de tests : en français,
+  en `snake_case` sans accents, qui disent le comportement attendu (`adresse_en_echec_bloquee_jusqu_a_la_fin_du_delai`). Les identifiants du code restent tels quels
+  dans un nom de test (`find_local_track_avec_plusieurs_cles_d_index_par_album`, `https`, `cookie`). Un test qui interroge vraiment Bandcamp commence par `reseau_` et porte
+  `#[ignore = "réseau : cargo test -- --ignored"]`.
 - Ré-exports : `bandcamp/mod.rs` et `offline/mod.rs` listent **explicitement** leurs noms publics (`pub use http::{…};`). Nouvelle fonction ou
   nouveau type public dans `bandcamp/{http,kind,parse}.rs` ou `offline/*.rs` : ajoute-le à cette liste (et au bloc `//!` du `mod.rs`), sinon il reste
   invisible hors du module. Un élément `pub(super)` s'importe par son chemin (`use super::index::save_index;`), sans `use super::*;`.
@@ -53,6 +57,9 @@ Lance seulement `cargo fmt --check` et `bash scripts/check-docs.sh` : ni l'un ni
   ensemble (requête authentifiée) : `session(&state)`, pas un `(identity(&state), state.fan.borrow().clone())` écrit à la main. Heure Unix : `now_secs()`
   (noyau, `fsutil.rs`), pas de `SystemTime::now().duration_since(UNIX_EPOCH)` écrit à la main (seule exception : la graine aléatoire de
   `Player::new`, qui veut des nanosecondes).
+- Configuration dans le binaire GTK : `config::load()` n'est appelé qu'une fois, dans `main()` avant `app.run()` (aucune fenêtre n'existe encore) ; les
+  pages reçoivent cette copie en paramètre (`cfg: &Config`, `Config::effective_download_dir`). Pas de `config::load()` ni de `config::download_dir()` dans un
+  `build_*` ni dans un gestionnaire du fil GTK : un thread de fond les lit (`make_rebuild_albums`), le résultat revient par `Event`.
 - Erreurs : `anyhow`, affichées à l'utilisateur avec `err_text` (`common.rs`, = `format!("{e:#}")`) : `.map_err(err_text)`.
 - Travail de fond qui n'envoie qu'un événement à la fin : `spawn_event(&ev_tx, move || -> Event { … })` (`background.rs`), pas de
   `thread::spawn` + `send_blocking` écrits à la main. Si le thread doit relâcher un verrou même en cas de panique : `spawn_guarded(&ev_tx, end, work)` (`background.rs`), ou `DoneGuard`
@@ -61,6 +68,8 @@ Lance seulement `cargo fmt --check` et `bash scripts/check-docs.sh` : ni l'un ni
   `spawn_then(work, then)` (`background.rs`), pas de `thread::spawn` + `async_channel::bounded(1)` + `glib::spawn_future_local` écrits à la main.
   Travail de fond qui envoie plusieurs événements (progression, puis résultat) sans relâcher de verrou : `spawn_events(&ev_tx, move |ev_tx| …)`
   (`background.rs`). Un `thread::spawn` nu ne reste que pour les workers longs (`collection/workers.rs`, `downloads.rs`, pochettes, audio).
+  Toute cette règle vaut pour le **binaire GTK** (`src/bin/bandoxyde-gtk/`), dont le fil principal ne doit jamais bloquer : le noyau (`src/`) et le client
+  terminal lancent leurs threads directement par `std::thread::spawn` (`infocache.rs`, `player/mod.rs`…), avec les verrous et l'ordre de `THREADS.md`.
   Écriture d'un réglage (ou autre travail facultatif) sans rien à rapporter : `spawn_save(move || config::set_…(…))` (`background.rs`), pas de
   `thread::spawn` nu.
   Une lecture dont une réponse périmée doit être écartée : un numéro de génération dans l'`Event`, comparé dans le gestionnaire
@@ -110,6 +119,7 @@ Lance seulement `cargo fmt --check` et `bash scripts/check-docs.sh` : ni l'un ni
 | Ajout fréquent pas à pas (événement, sous-commande, onglet, téléchargement) | `docs/RECETTES.md` |
 | Compiler sans `rustup`, première compilation, test de fumée | `docs/ENVIRONNEMENT.md` |
 | Vérifier que la doc dit vrai (sans compiler) | `scripts/check-docs.sh` |
+| Points à corriger issus de l'audit (état, dépendances entre eux) | `docs/AUDIT.md` |
 
 ## Interface GTK, recettes, environnement : documents à part
 Ces trois sujets ont leur page, à lire **quand tu touches à ce domaine** (pas besoin de tout lire avant de commencer) :

@@ -100,7 +100,7 @@ fn path(kind: ListKind, fan_id: i64) -> Option<PathBuf> {
 /// des `max` premières entrées de la collection et des souhaits (déjà en cache disque :
 /// rien n'est retéléchargé). Une petite pause entre deux téléchargements réseau
 /// pour rester discret avec Bandcamp. Renvoie le nombre d'éléments parcourus.
-pub fn prefetch_offline(identity: Option<&str>, fan_id: i64, max: usize) -> Result<usize> {
+pub fn prefetch_offline(identity: Option<&str>, fan_id: i64, max: usize) -> usize {
     let mut n = 0;
     for kind in [ListKind::Collection, ListKind::Wishlist] {
         let Some(cached) = load(kind, fan_id) else { continue };
@@ -126,7 +126,7 @@ pub fn prefetch_offline(identity: Option<&str>, fan_id: i64, max: usize) -> Resu
             n += 1;
         }
     }
-    Ok(n)
+    n
 }
 
 /// Lit le cache disque de la liste `kind` du fan `fan_id` ; `None` s'il est absent ou illisible.
@@ -219,6 +219,7 @@ fn keys(items: &[Item]) -> Vec<String> {
 
 /// Synchronise une liste. `emit` reçoit les mises à jour à appliquer à l'affichage, au fil de l'eau.
 /// `now` = secondes Unix. Les pages se suivent à la cadence minimale des requêtes (`bandcamp/http.rs`), sans pause de plus.
+/// Cache récent et pas de demande explicite : `sync_incremental` (les nouveautés seulement) ; sinon `sync_full` (toute la liste).
 pub fn sync(f: &dyn Fetch, kind: ListKind, fan_id: i64, full_refresh: bool, now: u64, emit: &mut dyn FnMut(Msg)) -> Result<()> {
     let generation = generation(); // relevée avant de lire le cache : une déconnexion en cours de synchro empêche l'écriture finale
     let cached = load(kind, fan_id);
@@ -229,70 +230,85 @@ pub fn sync(f: &dyn Fetch, kind: ListKind, fan_id: i64, full_refresh: bool, now:
         ListKind::Collection => COLLECTION_MAX_AGE_SECS,
         ListKind::Wishlist => WISHLIST_MAX_AGE_SECS,
     };
+    match cached {
+        Some(c) if !full_refresh && !c.items.is_empty() && now.saturating_sub(c.full_at) < max_age => {
+            sync_incremental(f, kind, fan_id, generation, c, emit)
+        }
+        other => sync_full(f, kind, fan_id, generation, other, now, emit),
+    }
+}
+
+/// Synchronisation incrémentale : lit les pages depuis le haut jusqu'au premier élément déjà connu, et insère les nouveautés en tête.
+fn sync_incremental(f: &dyn Fetch, kind: ListKind, fan_id: i64, generation: u64, cached: Cached, emit: &mut dyn FnMut(Msg)) -> Result<()> {
     let mut size = PAGE_SIZE;
     let mut token: Option<String> = None;
-
-    match cached {
-        // --- Incrémental : seulement les nouveautés, tout en haut de la liste.
-        Some(c) if !full_refresh && !c.items.is_empty() && now.saturating_sub(c.full_at) < max_age => {
-            let known: HashSet<String> = c.items.iter().map(key).collect();
-            let mut new_items: Vec<Item> = vec![];
-            let mut new_keys: HashSet<String> = HashSet::new();
-            loop {
-                let page = fetch_page(f, kind, fan_id, token.as_deref(), &mut size)?;
-                let mut reached = false;
-                let mut fresh = vec![];
-                for it in page.items {
-                    let k = key(&it);
-                    if known.contains(&k) {
-                        reached = true;
-                        break;
-                    }
-                    if new_keys.insert(k) {
-                        fresh.push(it);
-                    }
-                }
-                if !fresh.is_empty() {
-                    emit(Msg::Insert { at: new_items.len(), items: fresh.clone() });
-                    new_items.extend(fresh);
-                }
-                token = page.last_token;
-                if reached || !page.more_available || token.is_none() {
-                    break;
-                }
+    let known: HashSet<String> = cached.items.iter().map(key).collect();
+    let mut new_items: Vec<Item> = vec![];
+    let mut new_keys: HashSet<String> = HashSet::new();
+    loop {
+        let page = fetch_page(f, kind, fan_id, token.as_deref(), &mut size)?;
+        let mut reached = false;
+        let mut fresh = vec![];
+        for it in page.items {
+            let k = key(&it);
+            if known.contains(&k) {
+                reached = true;
+                break;
             }
-            if !new_items.is_empty() {
-                new_items.extend(c.items);
-                save_if_current(generation, kind, fan_id, &Cached { full_at: c.full_at, items: new_items })?;
+            if new_keys.insert(k) {
+                fresh.push(it);
             }
         }
-        // --- Complète : première fois, cache périodé ou demande explicite.
-        other => {
-            let first_time = other.is_none();
-            let old_keys = other.as_ref().map(|c| keys(&c.items)).unwrap_or_default();
-            let mut all: Vec<Item> = vec![];
-            let mut seen: HashSet<String> = HashSet::new();
-            loop {
-                let page = fetch_page(f, kind, fan_id, token.as_deref(), &mut size)?;
-                let fresh: Vec<Item> = page.items.into_iter().filter(|it| seen.insert(key(it))).collect();
-                if first_time && !fresh.is_empty() {
-                    // Rien d'affiché : on montre les éléments au fur et à mesure.
-                    emit(Msg::Insert { at: all.len(), items: fresh.clone() });
-                }
-                all.extend(fresh);
-                token = page.last_token;
-                if !page.more_available || token.is_none() {
-                    break;
-                }
-            }
-            // Cache déjà affiché : on ne remplace que si quelque chose a changé.
-            if !first_time && keys(&all) != old_keys {
-                emit(Msg::Replace(all.clone()));
-            }
-            save_if_current(generation, kind, fan_id, &Cached { full_at: now, items: all })?;
+        if !fresh.is_empty() {
+            emit(Msg::Insert { at: new_items.len(), items: fresh.clone() });
+            new_items.extend(fresh);
+        }
+        token = page.last_token;
+        if reached || !page.more_available || token.is_none() {
+            break;
         }
     }
+    if !new_items.is_empty() {
+        new_items.extend(cached.items);
+        save_if_current(generation, kind, fan_id, &Cached { full_at: cached.full_at, items: new_items })?;
+    }
     Ok(())
+}
+
+/// Synchronisation complète : première fois, cache périmé ou demande explicite. `cached` : le cache déjà affiché, s'il existe.
+fn sync_full(
+    f: &dyn Fetch,
+    kind: ListKind,
+    fan_id: i64,
+    generation: u64,
+    cached: Option<Cached>,
+    now: u64,
+    emit: &mut dyn FnMut(Msg),
+) -> Result<()> {
+    let mut size = PAGE_SIZE;
+    let mut token: Option<String> = None;
+    let first_time = cached.is_none();
+    let old_keys = cached.as_ref().map(|c| keys(&c.items)).unwrap_or_default();
+    let mut all: Vec<Item> = vec![];
+    let mut seen: HashSet<String> = HashSet::new();
+    loop {
+        let page = fetch_page(f, kind, fan_id, token.as_deref(), &mut size)?;
+        let fresh: Vec<Item> = page.items.into_iter().filter(|it| seen.insert(key(it))).collect();
+        if first_time && !fresh.is_empty() {
+            // Rien d'affiché : on montre les éléments au fur et à mesure.
+            emit(Msg::Insert { at: all.len(), items: fresh.clone() });
+        }
+        all.extend(fresh);
+        token = page.last_token;
+        if !page.more_available || token.is_none() {
+            break;
+        }
+    }
+    // Cache déjà affiché : on ne remplace que si quelque chose a changé.
+    if !first_time && keys(&all) != old_keys {
+        emit(Msg::Replace(all.clone()));
+    }
+    save_if_current(generation, kind, fan_id, &Cached { full_at: now, items: all })
 }
 
 #[cfg(test)]
@@ -355,7 +371,7 @@ mod tests {
     }
 
     #[test]
-    fn write_if_skips_the_write_once_the_generation_has_changed() {
+    fn write_if_n_ecrit_plus_quand_la_generation_a_change() {
         let epoch = AtomicU64::new(0);
         let written = Cell::new(0);
         let current = epoch.load(Ordering::SeqCst);
@@ -376,7 +392,7 @@ mod tests {
     }
 
     #[test]
-    fn clear_removes_everything_the_account_left_in_the_cache_and_stops_a_stale_sync_from_rewriting_it() {
+    fn effacement_retire_tout_le_cache_du_compte_et_empeche_une_synchro_perimee_de_le_reecrire() {
         with_cache_dir("clear", || {
             let base = crate::fsutil::cache_base().unwrap().join("bandoxyde");
             let m = Mock { items: RefCell::new((0..3).map(item).collect()), cap: 10, calls: Cell::new(0), fail_above: None };
@@ -402,7 +418,7 @@ mod tests {
     }
 
     #[test]
-    fn search_text_and_match() {
+    fn texte_de_recherche_et_correspondance() {
         let it = Item { title: "Resurrection Song".into(), artist: "BÄRLIN".into(), url: None, kind: ItemKind::Track, art_url: None };
         assert!(matches(&it, ""));
         assert!(matches(&it, "barlin"));
@@ -418,7 +434,7 @@ mod tests {
     }
 
     #[test]
-    fn sync_scenarios() {
+    fn scenarios_de_synchro() {
         with_cache_dir("sync", || {
             let m = Mock { items: RefCell::new((0..250).map(item).collect()), cap: 100, calls: Cell::new(0), fail_above: None };
 
@@ -492,7 +508,7 @@ mod tests {
     }
 
     #[test]
-    fn remove_cached_drops_only_the_given_url() {
+    fn retrait_du_cache_ne_retire_que_l_adresse_donnee() {
         with_cache_dir("remove-cached", || {
             let m = Mock { items: RefCell::new((0..3).map(item).collect()), cap: 10, calls: Cell::new(0), fail_above: None };
             run(&m, false, 1);

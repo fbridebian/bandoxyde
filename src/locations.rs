@@ -101,7 +101,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn key_is_the_origin_of_the_page() {
+    fn cle_est_l_origine_de_la_page() {
         assert_eq!(artist_key("https://noah390.bandcamp.com/album/lacunae").as_deref(), Some("https://noah390.bandcamp.com/"));
         assert_eq!(artist_key("https://musique.exemple.fr/track/x?a=1").as_deref(), Some("https://musique.exemple.fr/"));
         assert_eq!(artist_key("pas une url"), None);
@@ -109,7 +109,7 @@ mod tests {
     }
 
     #[test]
-    fn location_is_read_from_the_band_header() {
+    fn lieu_lu_dans_l_en_tete_du_groupe() {
         let html = r#"<p id="band-name-location"><span class="title">Noah</span>
             <span class="location secondaryText">
               Roubaix, France </span></p>"#;
@@ -121,7 +121,7 @@ mod tests {
     }
 
     #[test]
-    fn location_ignores_lookalikes_and_empty_values() {
+    fn lieu_ignore_les_sosies_et_les_valeurs_vides() {
         assert_eq!(parse_location("<html></html>"), None);
         assert_eq!(parse_location(r#"<div class="location-picker">Nulle part</div>"#), None);
         // Un élément vide est sauté, le suivant est lu.
@@ -132,7 +132,7 @@ mod tests {
     }
 
     #[test]
-    fn city_and_country_in_separate_elements_are_both_kept() {
+    fn ville_et_pays_en_elements_separes_gardes_tous_deux() {
         // Frères : deux éléments « location » dans le bloc de l'artiste.
         let siblings = r#"<p id="band-name-location"><span class="title">Dudin</span>
             <span class="location secondaryText">Lille</span><span class="location secondaryText">France</span></p>"#;
@@ -148,7 +148,7 @@ mod tests {
     }
 
     #[test]
-    fn only_the_artist_block_is_read_when_it_exists() {
+    fn seul_le_bloc_artiste_est_lu_quand_il_existe() {
         let html = r#"<div class="location">Ailleurs</div>
             <p id="band-name-location"><span class="title">Dudin</span><span class="location secondaryText">Lille, France</span></p>
             <div class="location">Encore ailleurs</div>"#;
@@ -159,7 +159,7 @@ mod tests {
 
     #[test]
     #[ignore = "réseau : cargo test -- --ignored"]
-    fn live_artist_location() {
+    fn reseau_lieu_d_un_artiste() {
         // Vérifie que le balisage attendu existe toujours sur une vraie page d'artiste.
         let loc = fetch("https://noah390.bandcamp.com/").unwrap();
         assert!(loc.is_some_and(|l| !l.is_empty()), "aucun lieu trouvé : le balisage de Bandcamp a peut-être changé");

@@ -8,7 +8,7 @@ Marches à suivre pour les ajouts fréquents (événement, sous-commande, télé
   écartée (deux demandes proches), mets un numéro de génération dans l'événement et compare-le dans le gestionnaire (`Event::LocalPlaylists`).
 - **Nouvelle sous-commande du client terminal** : fonction `xxx_cmd` dans le fichier de `src/cli/` du bon thème (ré-exportée par `cli/mod.rs`), branche dans le `match` de `main()` (`src/main.rs`),
   ligne dans `USAGE`, et la liste de commandes du README (section « Compte Bandcamp en ligne de commande »). Les options se lisent avec `has_flag` /
-  `flag_number` (`cli/args.rs`). La logique réutilisable va dans le noyau, pas dans `cli/`.
+  `flag_number` (`cli/args.rs`) ; un argument obligatoire, par `required_arg(&args, 1, "nom")` (`main.rs`) : son message d'usage est la ligne de `USAGE`, à ne pas récrire. La logique réutilisable va dans le noyau, pas dans `cli/`.
 - **Nouvelle façon de lancer un téléchargement** (bouton, menu…) : appelle `download_page` (un album) ou `confirm_batch_download` (un lot : une
   petite fonction qui rassemble les adresses, comme `download_displayed` ou `download_explorer_results`). Ne réécris ni le verrou, ni la
   confirmation, ni le bandeau, ni le message de fin (`BatchSummary::message`) : un téléchargement doit se comporter pareil quel que soit

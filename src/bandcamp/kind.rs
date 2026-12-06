@@ -137,7 +137,7 @@ mod tests {
     }
 
     #[test]
-    fn page_kind_detection() {
+    fn detection_du_genre_de_page() {
         assert_eq!(page_kind("https://a.bandcamp.com/track/x"), Some(ItemKind::Track));
         assert_eq!(page_kind("https://a.bandcamp.com/album/y?from=search"), Some(ItemKind::Album));
         assert_eq!(page_kind("https://bandcamp.com/dan2bit/playlist/x"), None);

@@ -30,6 +30,31 @@ pub struct IndexEntry {
 pub struct Index {
     #[serde(default)]
     pub albums: HashMap<String, IndexEntry>,
+    /// Table inverse « titre d'album (rogné, en minuscules : `title_key`) → dossiers », pour `find_local_track` (pas de parcours de
+    /// tout l'index à chaque piste). Dérivée de `albums`, jamais écrite dans `index.json` ; remplie seulement par `shared_index` :
+    /// un `Index` lu pour être modifié (`load_index_for_update`) ne la porte pas.
+    #[serde(skip)]
+    pub(super) by_title: HashMap<String, Vec<PathBuf>>,
+}
+
+/// Clé de la table inverse `Index::by_title` : titre rogné et en minuscules.
+pub(super) fn title_key(title: &str) -> String {
+    title.trim().to_lowercase()
+}
+
+/// Table inverse titre d'album → dossiers (triés, sans doublon : l'index a une entrée par page, album et morceaux).
+fn build_by_title(albums: &HashMap<String, IndexEntry>) -> HashMap<String, Vec<PathBuf>> {
+    let mut by_title: HashMap<String, Vec<PathBuf>> = HashMap::new();
+    for entry in albums.values() {
+        let dirs = by_title.entry(title_key(&entry.title)).or_default();
+        if !dirs.contains(&entry.dir) {
+            dirs.push(entry.dir.clone());
+        }
+    }
+    for dirs in by_title.values_mut() {
+        dirs.sort();
+    }
+    by_title
 }
 
 fn index_path(root: &Path) -> PathBuf {
@@ -71,7 +96,7 @@ fn index_stamp(root: &Path) -> Option<IndexStamp> {
     Some((m.modified().ok()?, m.len()))
 }
 
-/// Index en lecture seule, gardé en mémoire et relu seulement si le fichier a changé. La lecture d'une piste, le
+/// Index en lecture seule (avec sa table inverse par titre d'album), gardé en mémoire et relu seulement si le fichier a changé. La lecture d'une piste, le
 /// préchargement et la boucle des téléchargements par lots le consultent très souvent : sans cela, chaque appel
 /// relit et reparse tout `index.json`. Pour modifier l'index, utiliser `load_index` (copie à soi) sous `store_lock`.
 pub fn shared_index(root: &Path) -> Arc<Index> {
@@ -86,7 +111,9 @@ pub fn shared_index(root: &Path) -> Arc<Index> {
     }
     // Lecture hors verrou. L'empreinte a été prise avant : si le fichier change entre-temps, elle sera
     // différente au prochain appel et l'index sera relu (jamais l'inverse).
-    let idx = Arc::new(load_index(root));
+    let mut idx = load_index(root);
+    idx.by_title = build_by_title(&idx.albums);
+    let idx = Arc::new(idx);
     index_cache().insert(root.to_path_buf(), (stamp, idx.clone()));
     idx
 }

@@ -183,7 +183,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn failed_url_is_blocked_until_the_delay_expires() {
+    fn adresse_en_echec_bloquee_jusqu_a_la_fin_du_delai() {
         let (mut c, t0) = (FailedCache::default(), Instant::now());
         assert!(!c.is_blocked("a", t0));
         c.record("a", t0);
@@ -195,7 +195,7 @@ mod tests {
     }
 
     #[test]
-    fn forget_unblocks() {
+    fn oubli_debloque() {
         let (mut c, t0) = (FailedCache::default(), Instant::now());
         c.record("a", t0);
         c.forget("a");
@@ -203,7 +203,7 @@ mod tests {
     }
 
     #[test]
-    fn expired_entries_are_pruned_when_the_table_is_full() {
+    fn entrees_expirees_purgees_quand_la_table_est_pleine() {
         let (mut c, t0) = (FailedCache::default(), Instant::now());
         for i in 0..FAILED_PRUNE_AT {
             c.record(&format!("u{i}"), t0);

@@ -108,7 +108,10 @@ pub(super) fn on_lists(ui: &Ui, ev: Event) {
                     // arrière-plan les infos d'album + pochettes (une fois par session).
                     if !offline_prefetched.replace(true) {
                         if let Some((id, fan)) = session(state) {
-                            spawn_save(move || library::prefetch_offline(Some(&id), fan.id, library::DEFAULT_PREFETCH_MAX).map(|_| ()));
+                            spawn_save(move || {
+                                library::prefetch_offline(Some(&id), fan.id, library::DEFAULT_PREFETCH_MAX);
+                                Ok(())
+                            });
                         }
                     }
                 }

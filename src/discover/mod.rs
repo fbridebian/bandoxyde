@@ -26,7 +26,7 @@
 
 use crate::bandcamp::{self, Release};
 use crate::playlists::art_url_from_id;
-use anyhow::{anyhow, Context, Result};
+use anyhow::{anyhow, Result};
 use serde_json::Value;
 
 mod places;
@@ -154,7 +154,7 @@ pub fn discover(p: &DiscoverParams) -> Result<DiscoverPage> {
 
 /// Analyse la réponse de `discover/2/get` (`items[]`, `total_count`).
 pub fn parse_discover(raw: &str, page: u32) -> Result<DiscoverPage> {
-    let v: Value = serde_json::from_str(raw).context("réponse discover illisible")?;
+    let v: Value = bandcamp::json_of(raw, "discover")?;
     if v.get("error").and_then(Value::as_bool).unwrap_or(false) {
         return Err(anyhow!("API discover en erreur : {}", v.get("error_message").and_then(Value::as_str).unwrap_or("?")));
     }
@@ -207,7 +207,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn civil_dates_connues() {
+    fn dates_civiles_connues() {
         assert_eq!(days_from_civil(1970, 1, 1), 0);
         assert_eq!(days_from_civil(2000, 1, 1), 10957);
         assert_eq!(days_from_civil(2024, 1, 1), 19723);
@@ -225,7 +225,7 @@ mod tests {
     ]}"#;
 
     #[test]
-    fn discover_parsing() {
+    fn analyse_de_discover() {
         let p = parse_discover(DISCOVER, 0).unwrap();
         assert_eq!(p.total, 2412);
         assert_eq!(p.items.len(), 2); // l'item sans titre est sauté
@@ -243,7 +243,7 @@ mod tests {
     }
 
     #[test]
-    fn client_side_filters() {
+    fn filtres_cote_client() {
         let p = parse_discover(DISCOVER, 0).unwrap();
         let now = release_epoch(&Release { day: 13, month: 11, year: 2026 });
         // sans filtre : tout passe
@@ -263,7 +263,7 @@ mod tests {
 
     #[test]
     #[ignore = "réseau : cargo test -- --ignored"]
-    fn live_places_and_geo_filter() {
+    fn reseau_lieux_et_filtre_geographique() {
         let paris = search_places("Paris", 5).unwrap();
         assert_eq!(paris.first().map(|p| p.id), Some(2988507));
         let p = DiscoverParams { genre: "electronic".into(), geoname_id: 2988507, ..Default::default() };
@@ -274,7 +274,7 @@ mod tests {
 
     #[test]
     #[ignore = "réseau : cargo test -- --ignored"]
-    fn live_discover() {
+    fn reseau_discover() {
         let p = DiscoverParams { genre: "electronic".into(), sort: "top".into(), ..Default::default() };
         let page = discover(&p).unwrap();
         assert!(!page.items.is_empty());

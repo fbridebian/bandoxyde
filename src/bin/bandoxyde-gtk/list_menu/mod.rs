@@ -150,9 +150,14 @@ pub(crate) fn toggle_wishlist(ui: &Ui, url: String, title: String) -> bool {
     true
 }
 
-/// Ouvre une adresse dans le navigateur par défaut.
+/// Ouvre une adresse dans le navigateur par défaut. Seules les adresses `https://` partent (`bandcamp::is_https`) : une adresse d'une page
+/// distante ou d'un `album.json` modifié ne doit pas pouvoir lancer un autre schéma (`file://`, `smb://`…).
 fn open_in_browser(window: &adw::ApplicationWindow, uri: &str, ev_tx: &async_channel::Sender<Event>) {
     let ev_tx = ev_tx.clone();
+    if !bandcamp::is_https(uri) {
+        let _ = ev_tx.try_send(Event::Error("Adresse refusée : seules les adresses https sont ouvertes.".into()));
+        return;
+    }
     gtk::UriLauncher::new(uri).launch(Some(window), None::<&gtk::gio::Cancellable>, move |res| {
         if res.is_err() {
             let _ = ev_tx.try_send(Event::Error("Impossible d'ouvrir le lien dans le navigateur.".into()));

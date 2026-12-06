@@ -18,8 +18,8 @@ pub fn entry_from_url(url: &str, identity: Option<&str>) -> Result<LocalEntry> {
     let kind = bandcamp::page_kind(url).context("l'URL doit être une page Bandcamp /album/… ou /track/…")?;
     let html = bandcamp::fetch_page(url, identity)?;
     let info = bandcamp::parse_album_info(&html, url)?;
-    // Sur une page de morceau, la racine de data-tralbum donne l'album d'origine.
-    let album_url = if kind == ItemKind::Track { bandcamp::page_album_url(&html, url) } else { None };
+    // Sur une page de morceau, la racine de data-tralbum donne l'album d'origine (déjà lu, rendu absolu et filtré par `parse_album_info`).
+    let album_url = if kind == ItemKind::Track { info.page_album_url } else { None };
     Ok(LocalEntry {
         kind,
         url: url.to_string(),

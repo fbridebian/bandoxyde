@@ -3,9 +3,13 @@
 //! `fsutil::data_root()` (`~/.local/share/bandoxyde/music`) —, l'ordre des artistes de Collection / Souhaits / Téléchargés et les
 //! sources affichées par l'onglet Playlists (locales, en ligne).
 
+use crate::lock::lock_or_recover;
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard, OnceLock};
+use std::time::SystemTime;
 
 /// Sources affichées par l'onglet Playlists : un seul état à la fois (« tout masqué » n'existe pas).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -65,6 +69,14 @@ pub struct Config {
     pub offline_sort_recent: bool,
 }
 
+impl Config {
+    /// Répertoire de téléchargement effectif de cette configuration : celui enregistré, sinon le défaut de l'appli. Ne touche pas au
+    /// disque : une interface qui a déjà lu sa configuration (`load`) l'utilise à la place de `download_dir`.
+    pub fn effective_download_dir(&self) -> PathBuf {
+        self.download_dir.clone().unwrap_or_else(|| crate::fsutil::data_root().unwrap_or_else(|_| PathBuf::from(".")))
+    }
+}
+
 fn base_dir() -> Option<PathBuf> {
     crate::fsutil::config_base()
 }
@@ -78,8 +90,44 @@ fn path_in(base: &Path) -> PathBuf {
 }
 
 /// Charge la config ; fichier absent ou illisible -> valeurs par défaut (jamais de panic).
+///
+/// Une copie en mémoire est gardée et relue seulement quand le fichier change (même principe que `offline::shared_index`) : les
+/// appelants fréquents (`download_dir`, donc `offline::offline_roots`, appelé à chaque pochette locale et à chaque piste préchargée)
+/// ne coûtent plus qu'un `stat`. Une écriture par ce processus (`save_in`) ou par un autre (CLI) est vue au prochain appel.
 pub fn load() -> Config {
-    base_dir().map(|b| load_in(&b)).unwrap_or_default()
+    base_dir().map(|b| load_cached_in(&b)).unwrap_or_default()
+}
+
+/// Empreinte du fichier de configuration (date de modification + taille) : change dès qu'il est réécrit, par ce processus ou un autre.
+type ConfigStamp = (SystemTime, u64);
+/// Empreinte au moment de la lecture (`None` : fichier absent) et configuration lue.
+type CachedConfig = (Option<ConfigStamp>, Config);
+static CONFIG_CACHE: OnceLock<Mutex<HashMap<PathBuf, CachedConfig>>> = OnceLock::new();
+
+/// Prend `CONFIG_CACHE` (jamais pendant une lecture de fichier ; ordre des verrous : voir `THREADS.md`).
+fn config_cache() -> MutexGuard<'static, HashMap<PathBuf, CachedConfig>> {
+    lock_or_recover(CONFIG_CACHE.get_or_init(Default::default))
+}
+
+fn config_stamp(path: &Path) -> Option<ConfigStamp> {
+    let m = std::fs::metadata(path).ok()?;
+    Some((m.modified().ok()?, m.len()))
+}
+
+/// Comme `load_in`, avec la copie en mémoire de `load` : le fichier n'est relu que si son empreinte a changé.
+pub(crate) fn load_cached_in(base: &Path) -> Config {
+    let path = path_in(base);
+    let stamp = config_stamp(&path);
+    if let Some((cached_stamp, config)) = config_cache().get(&path) {
+        if *cached_stamp == stamp {
+            return config.clone();
+        }
+    }
+    // Lecture hors verrou. L'empreinte a été prise avant : si le fichier change entre-temps, elle sera différente au prochain
+    // appel et le fichier sera relu (jamais l'inverse).
+    let config = load_in(base);
+    config_cache().insert(path, (stamp, config.clone()));
+    config
 }
 
 /// Lit la configuration dans `base` ; fichier absent ou illisible : valeurs par défaut.
@@ -108,21 +156,18 @@ fn update_in(base: &Path, change: impl FnOnce(&mut Config)) -> Result<()> {
     save_in(base, &c)
 }
 
-/// Enregistre la configuration dans le dossier de configuration de l'utilisateur.
-pub fn save(c: &Config) -> Result<()> {
-    let base = base_dir().context("HOME non défini")?;
-    save_in(&base, c)
-}
-
-/// Comme `save`, dans le dossier `base` indiqué.
+/// Enregistre la configuration dans le dossier `base`. Réservé à `update_in` (qui tient `store_lock` pendant tout le cycle lire →
+/// modifier → réécrire, voir `THREADS.md`) et aux tests : pas d'API publique qui réécrive le fichier sans ce verrou.
 pub(crate) fn save_in(base: &Path, c: &Config) -> Result<()> {
-    crate::fsutil::save_json_durable(&path_in(base), c) // dossier 0700, fichier 0600, atomique et durable
+    let path = path_in(base);
+    let saved = crate::fsutil::save_json_durable(&path, c); // dossier 0700, fichier 0600, atomique et durable
+    config_cache().remove(&path); // la copie en mémoire est périmée (même en cas d'échec : le fichier a pu changer)
+    saved
 }
 
 /// Répertoire de téléchargement effectif : celui enregistré, sinon le défaut de l'appli.
 pub fn download_dir() -> PathBuf {
-    let configured = base_dir().and_then(|b| load_in(&b).download_dir);
-    configured.unwrap_or_else(|| crate::fsutil::data_root().unwrap_or_else(|_| PathBuf::from(".")))
+    load().effective_download_dir()
 }
 
 /// Enregistre le répertoire de téléchargement par défaut (utilisé par CLI et GTK).
@@ -157,7 +202,7 @@ mod tests {
     use std::fs;
 
     #[test]
-    fn config_roundtrip() {
+    fn config_aller_retour() {
         let base = std::env::temp_dir().join(format!("bandoxyde-test-config-{}", std::process::id()));
         let _ = fs::remove_dir_all(&base);
         // Absent -> défaut.
@@ -236,6 +281,37 @@ mod tests {
         assert!(c.collection_sort_az && c.wishlist_sort_az && c.offline_sort_recent);
         assert_eq!(c.playlists_sources, PlaylistSources::Online);
         assert_eq!(c.download_dir, Some(PathBuf::from("/tmp/ma-musique")));
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn dossier_de_telechargement_effectif() {
+        let c = Config { download_dir: Some(PathBuf::from("/tmp/ma-musique")), ..Config::default() };
+        assert_eq!(c.effective_download_dir(), PathBuf::from("/tmp/ma-musique"));
+        // Sans réglage : le défaut de l'appli (jamais vide).
+        assert!(!Config::default().effective_download_dir().as_os_str().is_empty());
+    }
+
+    #[test]
+    fn copie_en_memoire_relue_seulement_quand_le_fichier_change() {
+        let base = std::env::temp_dir().join(format!("bandoxyde-test-config-cache-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        // Absent : valeurs par défaut.
+        assert!(load_cached_in(&base).download_dir.is_none());
+        // Une écriture par `save_in` périme la copie : la valeur suivante est relue.
+        let c = Config { download_dir: Some(PathBuf::from("/tmp/a")), ..Config::default() };
+        save_in(&base, &c).unwrap();
+        assert_eq!(load_cached_in(&base).download_dir, Some(PathBuf::from("/tmp/a")));
+        // Fichier réécrit avec la même taille et la même date de modification : la copie en mémoire est servie, sans relire.
+        let path = path_in(&base);
+        let before = fs::metadata(&path).unwrap().modified().unwrap();
+        let text = fs::read_to_string(&path).unwrap().replace("/tmp/a", "/tmp/b");
+        fs::write(&path, text).unwrap();
+        fs::OpenOptions::new().write(true).open(&path).unwrap().set_modified(before).unwrap();
+        assert_eq!(load_cached_in(&base).download_dir, Some(PathBuf::from("/tmp/a")));
+        // Taille différente (écriture par un autre processus, par exemple) : le fichier est relu.
+        fs::write(&path, br#"{"download_dir":"/tmp/plus-long"}"#).unwrap();
+        assert_eq!(load_cached_in(&base).download_dir, Some(PathBuf::from("/tmp/plus-long")));
         let _ = fs::remove_dir_all(&base);
     }
 

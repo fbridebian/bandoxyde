@@ -140,7 +140,13 @@ pub(crate) fn update_status(lv: &ListView) {
 }
 
 /// Construit la page d'une liste (Collection ou Souhaits selon `kind`) : barre, filtres et liste virtualisée.
-pub(crate) fn build_list_page(kind: ListKind, covers: Rc<CoverCache>, locs: Rc<LocFilter>) -> Rc<ListView> {
+/// `cfg` : la configuration lue une seule fois au démarrage (`main`) ; la page ne lit pas `config.json` (fil GTK).
+pub(crate) fn build_list_page(
+    kind: ListKind,
+    covers: Rc<CoverCache>,
+    locs: Rc<LocFilter>,
+    cfg: &bandoxyde::config::Config,
+) -> Rc<ListView> {
     // Modèle : store → filtre (recherche sur TOUS les éléments) → sélection → vue
     let query = Rc::new(RefCell::new(String::new()));
     let loc_query = Rc::new(RefCell::new(String::new()));
@@ -154,7 +160,6 @@ pub(crate) fn build_list_page(kind: ListKind, covers: Rc<CoverCache>, locs: Rc<L
     let selection = gtk::NoSelection::new(Some(tree.clone()));
     let play_artist: PlayArtist = Rc::new(RefCell::new(None));
     let row_menu: RowMenu = Rc::new(RefCell::new(None));
-    let cfg = bandoxyde::config::load();
     let sort_az = match kind {
         ListKind::Collection => cfg.collection_sort_az,
         ListKind::Wishlist => cfg.wishlist_sort_az,

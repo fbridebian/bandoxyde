@@ -7,7 +7,7 @@ Page de référence : qui possède quoi, qui parle à qui, et quels verrous ne j
 
 | Thread | Possède | Ne doit jamais |
 |---|---|---|
-| **Fil GTK** (boucle principale) | Tous les widgets, l'état `Rc<RefCell<…>>` / `Rc<Cell<…>>` de l'interface (dont les verrous logiques `downloading`, `syncing`, `busy`), MPRIS (`glib::spawn_future_local`) | Bloquer : réseau, disque, trousseau D-Bus. Tout passe par un thread de fond |
+| **Fil GTK** (boucle principale) | Tous les widgets, l'état `Rc<RefCell<…>>` / `Rc<Cell<…>>` de l'interface (dont les verrous logiques `downloading`, `syncing`, `busy`), MPRIS (`glib::spawn_future_local`) | Bloquer : réseau, disque, trousseau D-Bus. Tout passe par un thread de fond ; la seule lecture de `config.json` de l'interface est celle de `main()`, avant `app.run()` (aucune fenêtre n'existe encore), dont la copie est passée aux pages |
 | **Thread audio** (`audio.rs`) | Le `Player` (rodio n'est pas `Send`), la file, l'ordre de lecture (`Sequencer`), le moteur des demandes de lecture (`requests.rs`) | Faire du réseau ou lire un fichier : `Player::request_*` lance le chargement dans un fil et rend la main |
 | **Fils de chargement de piste** (un par demande, `Player::spawn_load`) | Rien : ils renvoient leurs octets au `Player` par un canal (`loaded_tx` → `poll_load`) | Toucher au `Player` |
 | **Fils d'action** (`spawn_event`, `spawn_events`, `spawn_guarded`, `spawn_then`, `spawn_save` de `background.rs` ; `thread::spawn` du module `downloads`…) | Un travail ponctuel (requête, lecture ou écriture de fichiers) | Toucher aux widgets : le résultat revient par `Event` |
@@ -35,6 +35,7 @@ données protégées sont des caches, des compteurs ou des fichiers écrits de f
 | `STORE_LOCK` + verrou de fichier `store.lock` (`store_lock()`) | Les cycles lire → modifier → réécrire de `offline_playlists/` (playlists), de `offline` (`index.json`) et de `config.rs` (`config.json`, via `update`), entre threads **et** entre processus ; aussi l'écriture des caches du compte (listes, tags, lieux) par rapport à `library::clear` (voir `GENERATION`) | `fsutil.rs` |
 | `GENERATION` (`AtomicU64`, pas un verrou) | Génération des caches du compte, incrémentée par `library::clear` **sous `store_lock`** ; un thread de fond la relève au départ (`library::generation`) et écrit par `library::write_if_current`, qui la compare sous `store_lock` et n'écrit rien si elle a changé | `library.rs` |
 | `INDEX_CACHE` | Copie en mémoire de `index.json` (`shared_index`) | `offline/index.rs` |
+| `CONFIG_CACHE` | Copie en mémoire de `config.json` (`config::load`), relue seulement quand le fichier change | `config.rs` |
 | `PACING` | Cadence minimale des requêtes et pause après un 429 | `bandcamp/http.rs` |
 | `RATE_LIMIT_HOOK` | Rappel « Bandcamp limite les requêtes » (toast) | `bandcamp/http.rs` |
 | `IN_FLIGHT` | Pages en cours de chargement (pas de doublon) | `infocache.rs` |
@@ -46,8 +47,10 @@ données protégées sont des caches, des compteurs ou des fichiers écrits de f
 1. **`store_lock()` n'est pas réentrant** : ne jamais l'imbriquer (deadlock). Ne jamais le tenir pendant une requête réseau ; le tenir
    pendant tout le cycle lire → modifier → réécrire, pas moins. Les fonctions `offline` qui modifient l'index le font sous ce verrou ;
    les lectures (`shared_index`, `is_downloaded`) ne le prennent pas.
-2. **Ordre des verrous** : `store_lock` puis `INDEX_CACHE`, jamais l'inverse (`save_index` vide la copie en mémoire sous `store_lock` ;
-   `shared_index` ne prend que `INDEX_CACHE`). Ne jamais prendre `store_lock` en tenant `INDEX_CACHE`.
+2. **Ordre des verrous** : `store_lock` puis `INDEX_CACHE` ou `CONFIG_CACHE`, jamais l'inverse (`save_index` et `config::save_in` vident la copie en
+   mémoire sous `store_lock` ; `shared_index` et `config::load` ne prennent que leur propre cache). Ne jamais prendre `store_lock` en tenant
+   `INDEX_CACHE` ou `CONFIG_CACHE`. Les deux caches se prennent le temps de comparer ou de remplacer une entrée, jamais pendant la lecture du fichier
+   (règle 3) : l'empreinte (date de modification + taille) est prise avant la lecture, donc une écriture concurrente est relue au prochain appel.
 3. **Ne jamais dormir ni faire d'entrée-sortie en tenant un `Mutex` du noyau.** `throttle()` relâche `PACING` avant son `sleep` : un
    `while let` ou un `match` sur `pacing().…` le garderait pris pendant tout le corps (voir le commentaire dans `throttle`).
 4. **`RATE_LIMIT_HOOK` reste pris pendant l'appel du rappel** : le rappel ne doit ni bloquer, ni appeler `set_rate_limit_hook`

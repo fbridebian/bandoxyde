@@ -4,7 +4,7 @@
 use super::text;
 use crate::bandcamp::{self, ItemKind};
 use crate::playlists::art_url_from_id;
-use anyhow::{Context, Result};
+use anyhow::Result;
 use serde_json::Value;
 
 /// Un résultat de recherche.
@@ -31,7 +31,7 @@ pub fn search(query: &str, filter: &str) -> Result<Vec<SearchHit>> {
 
 /// Analyse la réponse de `autocomplete_elastic` (`auto.results[]`).
 pub fn parse_search(raw: &str) -> Result<Vec<SearchHit>> {
-    let v: Value = serde_json::from_str(raw).context("réponse search illisible")?;
+    let v: Value = bandcamp::json_of(raw, "search")?;
     let mut out = vec![];
     if let Some(arr) = v.get("auto").and_then(|a| a.get("results")).and_then(Value::as_array) {
         for r in arr {
@@ -117,7 +117,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn artist_albums_parsing() {
+    fn analyse_des_albums_d_un_artiste() {
         let html = r##"<div id="music-grid" class="music-grid">
             <li class="music-grid-item"><a href="/album/lacunae">
                 <div class="art"><img src="https://f4.bcbits.com/img/a4128034778_2.jpg" alt="" /></div>
@@ -146,7 +146,7 @@ mod tests {
 
     #[test]
     #[ignore = "réseau : cargo test -- --ignored"]
-    fn live_artist_albums() {
+    fn reseau_albums_d_un_artiste() {
         // Réseau requis (ignoré par défaut) : .
         // Page /music normale : grille #music-grid (albums + singles).
         let hits = artist_albums("https://noah390.bandcamp.com/", "Noah").unwrap();
@@ -159,7 +159,7 @@ mod tests {
     }
 
     #[test]
-    fn search_parsing() {
+    fn analyse_de_la_recherche() {
         let raw = r#"{"auto":{"results":[
             {"type":"a","name":"Lacunae","band_name":"Noah","art_id":4128034778,
              "item_url_root":"https://noah390.bandcamp.com","item_url_path":"https://noah390.bandcamp.com/album/lacunae"},
@@ -182,7 +182,7 @@ mod tests {
 
     #[test]
     #[ignore = "réseau : cargo test -- --ignored"]
-    fn live_search() {
+    fn reseau_recherche() {
         let hits = search("lacunae", "").unwrap();
         assert!(!hits.is_empty());
         assert!(hits.iter().any(|h| h.kind == ItemKind::Album && h.url.starts_with("https://")));

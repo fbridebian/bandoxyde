@@ -24,6 +24,16 @@ pub(crate) enum Cmd {
     Identity(Option<String>),
 }
 
+/// Compte dont le cookie vient d'être vérifié auprès de Bandcamp (`Event::Account`).
+pub(crate) struct VerifiedAccount {
+    pub(crate) fan: Fan,
+    /// Identité (cookie), gardée en mémoire pour les requêtes authentifiées.
+    pub(crate) id: String,
+    /// `Some(fichier)` quand le cookie a été enregistré dans ce fichier faute de trousseau (le gestionnaire le dit à la personne) ;
+    /// `None` : trousseau, session éphémère ou cookie déjà enregistré (lancement).
+    pub(crate) stored_in_file: Option<std::path::PathBuf>,
+}
+
 pub(crate) enum Event {
     Tracks(Result<Album, String>),
     /// Album(s) à ajouter à la fin de la file (menu contextuel) ; file vide : équivaut à `Tracks`.
@@ -39,8 +49,8 @@ pub(crate) enum Event {
     Error(String),
     /// Message d'information simple (toast), sans autre effet.
     Info(String),
-    /// Compte vérifié : (fan, identité + cookie gardé en mémoire, persisté sur disque ?).
-    Account(Result<(Fan, String, bool), String>),
+    /// Compte vérifié (ou message d'erreur).
+    Account(Result<VerifiedAccount, String>),
     /// Aucun cookie enregistré au démarrage.
     NoAccount,
     /// Mise à jour d'une liste (cache, nouveautés…), voir `library::sync`.

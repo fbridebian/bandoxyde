@@ -114,14 +114,19 @@ fn make_login_busy(dlg: &LoginDialog, busy: &Rc<Cell<bool>>) -> Rc<dyn Fn(bool)>
     })
 }
 
-/// Vérifie le cookie auprès de Bandcamp puis, si `persist`, l'enregistre (trousseau, sinon fichier). Bloquant (réseau, D-Bus) :
-/// à appeler dans un thread de fond.
-fn verify_cookie(id: String, persist: bool) -> Result<(Fan, String, bool), String> {
+/// Vérifie le cookie auprès de Bandcamp puis, si `persist`, l'enregistre (trousseau, sinon fichier : `stored_in_file` le dit).
+/// Bloquant (réseau, D-Bus) : à appeler dans un thread de fond.
+fn verify_cookie(id: String, persist: bool) -> Result<VerifiedAccount, String> {
     let (fan, _) = Account::new(&id).fan().map_err(|e| format!("Cookie refusé : {e:#}"))?;
-    if persist {
-        secrets::save(&id).map_err(err_text)?;
-    }
-    Ok((fan, id, persist))
+    let stored_in_file = if persist {
+        match secrets::save(&id).map_err(err_text)? {
+            secrets::Stored::Keyring => None,
+            secrets::Stored::File(path) => Some(path),
+        }
+    } else {
+        None
+    };
+    Ok(VerifiedAccount { fan, id, stored_in_file })
 }
 
 /// Action « Se connecter » : lit le champ, vérifie le cookie dans un thread et, en cas de succès, envoie `Event::Account` et ferme la boîte.
@@ -138,7 +143,13 @@ fn make_login_submit(
         if busy.get() {
             return;
         }
-        let id = secrets::clean(&cookie_row.text());
+        let id = match secrets::clean(&cookie_row.text()) {
+            Ok(id) => id,
+            Err(e) => {
+                show_login_error(&error, &err_text(e));
+                return;
+            }
+        };
         if id.is_empty() {
             show_login_error(&error, "Colle d'abord la valeur du cookie « identity ».");
             return;
@@ -158,7 +169,7 @@ fn make_login_submit(
                 set_busy,
                 #[strong]
                 ev_tx,
-                move |result: Option<Result<(Fan, String, bool), String>>| match result {
+                move |result: Option<Result<VerifiedAccount, String>>| match result {
                     Some(Ok(account)) => {
                         set_busy(false);
                         let _ = ev_tx.try_send(Event::Account(Ok(account)));

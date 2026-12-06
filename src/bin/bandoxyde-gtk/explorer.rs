@@ -304,8 +304,8 @@ fn build_result_row(item: &gtk::ListItem, row_menu: &RowMenu, play_row: &PlayRow
     row.append(&txt);
     // ▶ : lit l'album / le morceau, ou tous les albums d'un artiste (comme dans Collection et Souhaits).
     // La ligne est relue au clic (la ligne GTK est recyclée).
-    let play_btn = gtk::Button::from_icon_name("media-playback-start-symbolic");
-    play_btn.add_css_class("flat");
+    // L'info-bulle est reposée à chaque liaison (`bind_result_row`) ; celle-ci n'est que la valeur de départ.
+    let play_btn = flat_icon_button("media-playback-start-symbolic", "Lire");
     play_btn.set_valign(gtk::Align::Center);
     let weak = item.downgrade();
     play_btn.connect_clicked(glib::clone!(

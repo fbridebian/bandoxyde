@@ -2,11 +2,16 @@
 //! types `Track` / `Album` / `AlbumInfo`. Aucun accès réseau ici (voir `http.rs`).
 
 use super::html::extract_attr;
-use super::http::join_location;
+use super::http::{absolute_https, is_https};
 use anyhow::{anyhow, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
+
+/// Décode la réponse JSON `raw` d'un point d'accès ; si elle est illisible, l'erreur dit « réponse {what} illisible ».
+pub(crate) fn json_of<T: serde::de::DeserializeOwned>(raw: &str, what: &str) -> Result<T> {
+    serde_json::from_str(raw).with_context(|| format!("réponse {what} illisible"))
+}
 
 /// Piste jouable : titre, artiste, durée, adresse du flux audio (`stream_url`) ou fichier local pour un album téléchargé.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -67,16 +72,13 @@ struct TrackInfo {
     file: Option<HashMap<String, String>>,
 }
 
-/// URL de l'album indiquée à la racine de `data-tralbum` (présente sur les pages
-/// de morceau : `album_url` y pointe vers l'album d'origine, souvent en relatif).
-pub fn page_album_url(html: &str, page_url: &str) -> Option<String> {
-    let raw = extract_attr(html, "data-tralbum")?;
-    let v: serde_json::Value = serde_json::from_str(&raw).ok()?;
-    v.get("album_url")
-        .and_then(|u| u.as_str())
-        .filter(|u| u.starts_with('/') || u.starts_with("http"))
-        .map(|u| join_location(page_url, u))
-        .filter(|u| u.starts_with("https://"))
+/// Décode l'attribut `data-tralbum` de la page, seul point de lecture de cet attribut : soit en un type précis (`TrAlbum`), soit en
+/// `serde_json::Value` (identifiants de `collect.rs`, noms de champs de `describe_keys`). Échoue si l'attribut est absent ou si son
+/// JSON est invalide.
+pub(crate) fn tralbum_json<T: serde::de::DeserializeOwned>(html: &str) -> Result<T> {
+    let raw = extract_attr(html, "data-tralbum")
+        .ok_or_else(|| anyhow!("données data-tralbum introuvables (page non Bandcamp ou format changé ?)"))?;
+    serde_json::from_str(&raw).context("JSON data-tralbum invalide")
 }
 
 /// Identité d'une page Bandcamp : l'adresse sans `?requête`, sans `#fragment` et sans `/` final.
@@ -278,7 +280,7 @@ pub fn describe_keys(html: &str) -> String {
     let names = |v: Option<&serde_json::Value>| -> String {
         v.and_then(|v| v.as_object()).map(|o| o.keys().cloned().collect::<Vec<_>>().join(", ")).unwrap_or_else(|| "(absent)".into())
     };
-    let tralbum: Option<serde_json::Value> = extract_attr(html, "data-tralbum").and_then(|r| serde_json::from_str(&r).ok());
+    let tralbum: Option<serde_json::Value> = tralbum_json(html).ok();
     let ld = parse_ld(html);
     format!(
         "data-tralbum : {}\ndata-tralbum.current : {}\nld+json : {}\nog:image : {}",
@@ -296,10 +298,7 @@ pub fn parse_album_info(html: &str, page_url: &str) -> Result<AlbumInfo> {
 }
 
 fn parse_album_parts(html: &str, page_url: &str) -> Result<(AlbumInfo, Vec<Track>)> {
-    let raw = extract_attr(html, "data-tralbum")
-        .ok_or_else(|| anyhow!("données data-tralbum introuvables (page non Bandcamp ou format changé ?)"))?;
-
-    let data: TrAlbum = serde_json::from_str(&raw).context("JSON data-tralbum invalide")?;
+    let data: TrAlbum = tralbum_json(html)?;
     let cur = data.current.unwrap_or_default();
     let album = cur.title.clone().unwrap_or_default();
     let album_artist = data.artist.unwrap_or_default();
@@ -315,12 +314,7 @@ fn parse_album_parts(html: &str, page_url: &str) -> Result<(AlbumInfo, Vec<Track
         .or_else(|| ld.image.clone())
         .filter(|u| u.starts_with("https://"))
         .or_else(|| art_id_of(&cur.art_id).or_else(|| art_id_of(&data.art_id)).map(|id| format!("https://f4.bcbits.com/img/a{id}_16.jpg")));
-    let page_album_url = data
-        .album_url
-        .as_deref()
-        .filter(|u| u.starts_with('/') || u.starts_with("http"))
-        .map(|u| join_location(page_url, u))
-        .filter(|u| u.starts_with("https://"));
+    let page_album_url = data.album_url.as_deref().and_then(|u| absolute_https(page_url, u));
     let info = AlbumInfo {
         url: page_url.to_string(),
         title: album.clone(),
@@ -342,7 +336,8 @@ fn parse_album_parts(html: &str, page_url: &str) -> Result<(AlbumInfo, Vec<Track
         .filter_map(|(i, t)| {
             // Pas de flux = morceau non écoutable en streaming (achat seul).
             // On prend la meilleure qualité proposée.
-            let files = t.file?;
+            let mut files = t.file?;
+            files.retain(|_, u| is_https(u)); // flux en http:// ou adresse du réseau local : écarté, comme un morceau sans flux
             let quality = ["mp3-v0", "mp3-320", "mp3-128"]
                 .iter()
                 .find(|k| files.contains_key(**k))
@@ -350,11 +345,7 @@ fn parse_album_parts(html: &str, page_url: &str) -> Result<(AlbumInfo, Vec<Track
                 .or_else(|| files.keys().find(|k| k.starts_with("mp3")).cloned())?;
             let url = files.get(&quality)?.clone();
             // Page du morceau (title_link, souvent relatif) rendue absolue.
-            let page = t
-                .title_link
-                .filter(|l| l.starts_with('/') || l.starts_with("http"))
-                .map(|l| join_location(page_url, &l))
-                .filter(|u| u.starts_with("https://"));
+            let page = t.title_link.and_then(|l| absolute_https(page_url, &l));
             Some(Track {
                 number: t.track_num.unwrap_or(i as u32 + 1),
                 title: t.title.unwrap_or_else(|| "(sans titre)".into()),
@@ -388,7 +379,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn unique_page_urls_drops_duplicates_and_noise() {
+    fn adresses_de_page_uniques_sans_doublons_ni_bruit() {
         let urls = [
             "https://a.bandcamp.com/album/x",
             "https://a.bandcamp.com/album/x/",
@@ -405,7 +396,7 @@ mod tests {
     }
 
     #[test]
-    fn parse_fixture() {
+    fn analyse_d_une_page_type() {
         let html = r#"<html><head><script type="text/javascript"
             data-tralbum="{&quot;artist&quot;:&quot;Test Band&quot;,&quot;current&quot;:{&quot;title&quot;:&quot;Mon Album&quot;},
             &quot;trackinfo&quot;:[
@@ -421,10 +412,21 @@ mod tests {
     }
 
     #[test]
-    fn best_quality_preferred() {
-        let html = r#"<script data-tralbum="{&quot;artist&quot;:&quot;A&quot;,&quot;trackinfo&quot;:[{&quot;title&quot;:&quot;T&quot;,&quot;file&quot;:{&quot;mp3-128&quot;:&quot;u128&quot;,&quot;mp3-v0&quot;:&quot;uv0&quot;}}]}"></script>"#;
+    fn meilleure_qualite_preferee() {
+        let html = r#"<script data-tralbum="{&quot;artist&quot;:&quot;A&quot;,&quot;trackinfo&quot;:[{&quot;title&quot;:&quot;T&quot;,&quot;file&quot;:{&quot;mp3-128&quot;:&quot;https://t/128&quot;,&quot;mp3-v0&quot;:&quot;https://t/v0&quot;}}]}"></script>"#;
         let t = parse_tracks(html).unwrap();
-        assert_eq!((t[0].quality.as_str(), t[0].stream_url.as_str()), ("mp3-v0", "uv0"));
+        assert_eq!((t[0].quality.as_str(), t[0].stream_url.as_str()), ("mp3-v0", "https://t/v0"));
+    }
+
+    #[test]
+    fn flux_non_https_ecartes() {
+        // La meilleure qualité est en http:// : on retombe sur la suivante, en https.
+        let html = r#"<script data-tralbum="{&quot;artist&quot;:&quot;A&quot;,&quot;trackinfo&quot;:[{&quot;title&quot;:&quot;T&quot;,&quot;file&quot;:{&quot;mp3-128&quot;:&quot;https://t/128&quot;,&quot;mp3-v0&quot;:&quot;http://192.168.0.1/v0&quot;}}]}"></script>"#;
+        let t = parse_tracks(html).unwrap();
+        assert_eq!((t[0].quality.as_str(), t[0].stream_url.as_str()), ("mp3-128", "https://t/128"));
+        // Aucun flux en https : le morceau n'est pas écoutable, la page n'a plus de piste.
+        let html = r#"<script data-tralbum="{&quot;artist&quot;:&quot;A&quot;,&quot;trackinfo&quot;:[{&quot;title&quot;:&quot;T&quot;,&quot;file&quot;:{&quot;mp3-128&quot;:&quot;http://t/128&quot;}},{&quot;title&quot;:&quot;U&quot;,&quot;file&quot;:{&quot;mp3-128&quot;:&quot;file:///etc/passwd&quot;}}]}"></script>"#;
+        assert!(parse_tracks(html).is_err());
     }
 
     const ALBUM_PAGE: &str = r#"<html><head>
@@ -439,7 +441,17 @@ mod tests {
             {&quot;title&quot;:&quot;Deux&quot;,&quot;track_num&quot;:2,&quot;duration&quot;:1000.0,&quot;file&quot;:null}]}"></script></head></html>"#;
 
     #[test]
-    fn album_info_full() {
+    fn tralbum_json_lit_l_attribut_une_fois_pour_tous_les_appelants() {
+        let v: serde_json::Value = tralbum_json(ALBUM_PAGE).unwrap();
+        assert_eq!(v["artist"], "Noah");
+        let absent = tralbum_json::<serde_json::Value>("<html></html>").unwrap_err();
+        assert!(format!("{absent:#}").contains("introuvables"));
+        let broken = tralbum_json::<serde_json::Value>(r#"<script data-tralbum="{oups"></script>"#).unwrap_err();
+        assert!(format!("{broken:#}").contains("JSON data-tralbum invalide"));
+    }
+
+    #[test]
+    fn infos_d_album_completes() {
         let a = parse_album(ALBUM_PAGE, "https://noah390.bandcamp.com/album/lacunae").unwrap();
         let i = &a.info;
         assert_eq!((i.title.as_str(), i.artist.as_str()), ("Lacunae", "Noah"));
@@ -455,10 +467,10 @@ mod tests {
     }
 
     #[test]
-    fn album_info_degrades_gracefully() {
+    fn infos_d_album_degradees_sans_erreur() {
         // Aucune méta, aucun ld+json, champs de types inattendus : la lecture doit rester possible.
         let html = r#"<script data-tralbum="{&quot;artist&quot;:&quot;A&quot;,&quot;current&quot;:{&quot;title&quot;:&quot;T&quot;,&quot;release_date&quot;:12345,&quot;about&quot;:[1],&quot;art_id&quot;:&quot;77&quot;},
-          &quot;trackinfo&quot;:[{&quot;title&quot;:&quot;x&quot;,&quot;file&quot;:{&quot;mp3-128&quot;:&quot;u&quot;}}]}"></script>"#;
+          &quot;trackinfo&quot;:[{&quot;title&quot;:&quot;x&quot;,&quot;file&quot;:{&quot;mp3-128&quot;:&quot;https://t/u&quot;}}]}"></script>"#;
         let a = parse_album(html, "").unwrap();
         assert_eq!(a.info.release, None);
         assert_eq!(a.info.about, None);
@@ -468,7 +480,7 @@ mod tests {
     }
 
     #[test]
-    fn release_french_ne_panique_pas_sur_mois_invalide() {
+    fn date_en_francais_sans_panique_si_mois_invalide() {
         // Un cache disque édité à la main ne doit jamais faire planter l'UI.
         assert_eq!(Release { day: 1, month: 0, year: 2024 }.french(), "1er ? 2024");
         assert_eq!(Release { day: 5, month: 13, year: 2024 }.french(), "5 ? 2024");
@@ -476,7 +488,7 @@ mod tests {
     }
 
     #[test]
-    fn release_parsing() {
+    fn analyse_de_la_date_de_sortie() {
         assert_eq!(parse_release("08 Mar 2024 00:00:00 GMT"), Some(Release { day: 8, month: 3, year: 2024 }));
         assert_eq!(parse_release("2021-12-31T00:00:00Z"), Some(Release { day: 31, month: 12, year: 2021 }));
         assert_eq!(parse_release("31 Dec 2021").unwrap().french(), "31 décembre 2021");
@@ -486,14 +498,14 @@ mod tests {
     }
 
     #[test]
-    fn describe_lists_names_only() {
+    fn description_ne_liste_que_les_noms() {
         let d = describe_keys(ALBUM_PAGE);
         assert!(d.contains("release_date") && d.contains("keywords") && d.contains("og:image : oui"));
         assert!(!d.contains("Lacunae") && !d.contains("Noah")); // jamais de valeurs
     }
 
     #[test]
-    fn missing_data_is_an_error() {
+    fn donnees_absentes_donnent_une_erreur() {
         assert!(parse_tracks("<html></html>").is_err());
     }
 }

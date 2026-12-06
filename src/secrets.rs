@@ -22,11 +22,35 @@ fn file_path() -> Result<PathBuf> {
     Ok(base.join("bandoxyde").join("identity"))
 }
 
-/// Nettoie ce que l'utilisateur a collé : espaces, guillemets, préfixe `identity=`.
-pub fn clean(raw: &str) -> String {
+/// Nettoie ce que l'utilisateur a collé (espaces, guillemets, préfixe `identity=`), puis vérifie que le reste peut être la valeur d'un
+/// cookie : voir `check_cookie_value`. Une valeur vide reste `Ok("")` : c'est à l'appelant de dire « rien de collé ».
+pub fn clean(raw: &str) -> Result<String> {
     let s = raw.trim().trim_matches(|c| c == '"' || c == '\'');
     let s = s.strip_prefix("identity=").unwrap_or(s);
-    s.trim().trim_end_matches(';').trim_matches('"').to_string()
+    let value = s.trim().trim_end_matches(';').trim_matches('"').to_string();
+    check_cookie_value(&value)?;
+    Ok(value)
+}
+
+/// Refuse une valeur qui n'est pas un cookie utilisable : seuls les caractères ASCII visibles sont admis, sans guillemet, virgule,
+/// point-virgule ni barre oblique inverse (octets de cookie de la RFC 6265). Sans ce contrôle, `ureq` refuse l'en-tête avec un message
+/// obscur, et un `;` collé avec d'autres cookies enverrait plus que `identity`. Les messages ne citent jamais la valeur (c'est un
+/// secret) : seulement la position, comptée dans la valeur nettoyée.
+fn check_cookie_value(value: &str) -> Result<()> {
+    const HINT: &str = "colle seulement la valeur de « identity »";
+    for (i, c) in value.chars().enumerate() {
+        let pos = i + 1;
+        match c {
+            c if c.is_whitespace() || c.is_control() => {
+                bail!("le cookie contient une espace ou un saut de ligne (position {pos}) : {HINT}, sur une seule ligne")
+            }
+            ';' | ',' => bail!("le cookie contient « {c} » (position {pos}) : {HINT}, pas toute la ligne de cookies"),
+            '"' | '\\' => bail!("le cookie contient un caractère interdit (position {pos}) : {HINT}"),
+            c if !c.is_ascii_graphic() => bail!("le cookie contient un caractère hors ASCII imprimable (position {pos}) : {HINT}"),
+            _ => {}
+        }
+    }
+    Ok(())
 }
 
 /// Enregistre le cookie dans le trousseau du système, sinon dans un fichier 0600 (`Stored` dit où) ;
@@ -93,10 +117,37 @@ mod tests {
     use super::clean;
 
     #[test]
-    fn clean_variants() {
-        assert_eq!(clean("  7%09abc  "), "7%09abc");
-        assert_eq!(clean("\"7%09abc\""), "7%09abc");
-        assert_eq!(clean("identity=7%09abc;"), "7%09abc");
-        assert_eq!(clean("identity=\"7%09abc\""), "7%09abc");
+    fn clean_variantes() {
+        assert_eq!(clean("  7%09abc  ").unwrap(), "7%09abc");
+        assert_eq!(clean("\"7%09abc\"").unwrap(), "7%09abc");
+        assert_eq!(clean("identity=7%09abc;").unwrap(), "7%09abc");
+        assert_eq!(clean("identity=\"7%09abc\"").unwrap(), "7%09abc");
+    }
+
+    #[test]
+    fn clean_garde_une_valeur_vide_vide() {
+        assert_eq!(clean("").unwrap(), "");
+        assert_eq!(clean("   ").unwrap(), "");
+        assert_eq!(clean("\"\"").unwrap(), "");
+    }
+
+    #[test]
+    fn clean_accepte_valeurs_encodees_et_de_type_base64() {
+        assert_eq!(clean("7%09AbC-_.~=/+9%7B%22id%22%7D").unwrap(), "7%09AbC-_.~=/+9%7B%22id%22%7D");
+    }
+
+    #[test]
+    fn clean_refuse_ce_qui_n_est_pas_un_cookie() {
+        // Plusieurs cookies collés d'un coup : le message le dit, sans citer la valeur.
+        let e = clean("identity=abc; session=def").unwrap_err().to_string();
+        assert!(e.contains("ligne de cookies") && !e.contains("abc") && !e.contains("def"), "{e}");
+        assert!(clean("a,b").is_err());
+        // Espace ou retour à la ligne au milieu (collage sur plusieurs lignes).
+        assert!(clean("abc def").unwrap_err().to_string().contains("espace"));
+        assert!(clean("abc\ndef").is_err());
+        // Guillemet ou barre oblique inverse au milieu, caractère hors ASCII.
+        assert!(clean("a\"b").is_err());
+        assert!(clean("a\\b").is_err());
+        assert!(clean("abc\u{e9}").unwrap_err().to_string().contains("ASCII"));
     }
 }

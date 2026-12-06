@@ -57,7 +57,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn sizes_are_readable_with_a_decimal_comma() {
+    fn tailles_lisibles_avec_virgule_decimale() {
         assert_eq!(fmt_size(0), "0 o");
         assert_eq!(fmt_size(999), "999 o");
         assert_eq!(fmt_size(1_000), "1,0 ko");

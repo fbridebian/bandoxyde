@@ -217,6 +217,13 @@ fn agent_stream() -> &'static ureq::Agent {
     })
 }
 
+/// Vrai si `url` est une adresse `https://` (minuscules, comme Bandcamp les écrit) : seule forme acceptée pour ce que les pages distantes
+/// fournissent (flux audio, pochettes, liens à ouvrir). Une page d'artiste peut y mettre `http://`, une adresse du réseau local ou un
+/// schéma inattendu : on les écarte à l'analyse, et `download` les refuse en dernier recours.
+pub fn is_https(url: &str) -> bool {
+    url.starts_with("https://")
+}
+
 /// Vrai si l'URL pointe vers bandcamp.com ou un de ses sous-domaines.
 /// Garde-fou : le cookie de session ne doit jamais partir ailleurs. Le contrôle est strict (en cas de doute : faux) :
 /// l'autorité doit être `hôte` ou `hôte:port` avec des caractères sûrs, donc ni `utilisateur:mdp@hôte` (où
@@ -270,6 +277,13 @@ pub(crate) fn join_location(current: &str, loc: &str) -> String {
     // Chemin relatif : on part du « dossier » de la page courante (jusqu'à son dernier « / »). Les segments `..` ne sont pas résolus.
     let dir = path.rfind('/').map_or("/", |i| &path[..=i]);
     format!("{base}{dir}{loc}")
+}
+
+/// Adresse en `https://` du lien `link` d'une page (`page_url`), rendue absolue si elle est relative : `None` si `link` n'est ni un chemin
+/// absolu (`/…`) ni une adresse `http…`, ou si le résultat n'est pas en `https://`. Pour les liens que la page donne à l'appli (page d'un
+/// morceau, album d'origine) : ce qui n'est pas du https est écarté.
+pub(crate) fn absolute_https(page_url: &str, link: &str) -> Option<String> {
+    (link.starts_with('/') || link.starts_with("http")).then(|| join_location(page_url, link)).filter(|u| u.starts_with("https://"))
 }
 
 /// Télécharge une page HTML. Le cookie `identity` n'est joint que pour les domaines bandcamp.com (`is_cookie_target`) ;
@@ -330,6 +344,9 @@ fn read_capped(r: impl Read, max: u64, capacity_hint: usize) -> Result<Vec<u8>> 
 
 /// Télécharge un flux audio en mémoire (mp3 128k : quelques Mo), dans la limite de `MAX_DOWNLOAD_BYTES`.
 pub fn download(url: &str) -> Result<Vec<u8>> {
+    if !is_https(url) {
+        bail!("adresse non sécurisée refusée (https attendu)");
+    }
     let resp =
         call_with_retry(|| with_session(agent_stream().get(url), None).call(), false).with_context(|| "téléchargement du flux échoué")?;
     // Taille annoncée : sert à réserver le tampon (borné par `PREALLOC_MAX_BYTES`).
@@ -346,7 +363,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn session_headers_carry_the_cookie_only_when_given() {
+    fn en_tetes_de_session_avec_cookie_seulement_s_il_est_fourni() {
         let with = with_session(ureq::get("https://bandcamp.com/"), Some("abc"));
         assert_eq!(with.header("User-Agent"), Some(USER_AGENT));
         assert_eq!(with.header("Cookie"), Some("identity=abc"));
@@ -356,7 +373,18 @@ mod tests {
     }
 
     #[test]
-    fn site_form_headers_are_the_browsers() {
+    fn seules_les_adresses_https_passent() {
+        assert!(is_https("https://t4.bcbits.com/stream/abc"));
+        for bad in ["http://t4.bcbits.com/a", "file:///etc/passwd", "ftp://x/a", "//x/a", "/a", "uv0", "", "HTTPS://x/a", " https://x/a"] {
+            assert!(!is_https(bad), "{bad:?} doit être refusée");
+        }
+        // `download` refuse sans toucher au réseau.
+        let e = download("http://192.168.0.1/flux.mp3").unwrap_err();
+        assert!(format!("{e:#}").contains("https attendu"), "{e:#}");
+    }
+
+    #[test]
+    fn en_tetes_de_formulaire_comme_le_navigateur() {
         let req = with_site_form(ureq::post("https://bandcamp.com/x"));
         assert_eq!(req.header("X-Requested-With"), Some("XMLHttpRequest"));
         assert_eq!(req.header("Origin"), Some("https://bandcamp.com"));
@@ -364,7 +392,7 @@ mod tests {
     }
 
     #[test]
-    fn retry_wait_429_rate_limit_wait_minimum() {
+    fn attente_429_au_moins_la_pause_de_limitation() {
         let cap = Duration::from_secs(RETRY_AFTER_MAX_429_SECS);
         assert_eq!(retry_wait(429, None, 1), RATE_LIMIT_WAIT);
         // Un Retry-After plus court n'abrège pas la pause ; un Retry-After démesuré est plafonné.
@@ -376,7 +404,7 @@ mod tests {
     }
 
     #[test]
-    fn pacing_spaces_requests() {
+    fn cadence_espace_les_requetes() {
         let t0 = Instant::now();
         let mut p = Pacing::default();
         assert_eq!(p.reserve(t0), None); // première requête : tout de suite
@@ -385,7 +413,7 @@ mod tests {
     }
 
     #[test]
-    fn pacing_cooldown_blocks_and_never_shrinks() {
+    fn cadence_pause_bloque_et_ne_raccourcit_jamais() {
         let t0 = Instant::now();
         let mut p = Pacing::default();
         assert!(!p.start_cooldown(t0, Duration::from_secs(60))); // première pause : à annoncer
@@ -397,7 +425,7 @@ mod tests {
     }
 
     #[test]
-    fn read_capped_enforces_the_limit() {
+    fn lecture_plafonnee_respecte_la_limite() {
         let data = vec![7u8; 100];
         assert_eq!(read_capped(std::io::Cursor::new(&data), 100, 0).unwrap().len(), 100); // pile à la limite : accepté
         assert!(read_capped(std::io::Cursor::new(&data), 99, 0).is_err()); // un octet de trop : refusé
@@ -405,7 +433,7 @@ mod tests {
     }
 
     #[test]
-    fn bandcamp_host_check() {
+    fn verification_de_l_hote_bandcamp() {
         assert!(is_bandcamp_host("https://noah390.bandcamp.com/album/lacunae"));
         assert!(is_bandcamp_host("https://bandcamp.com/discover"));
         assert!(!is_bandcamp_host("https://music.example.com/album/x"));
@@ -427,7 +455,7 @@ mod tests {
     }
 
     #[test]
-    fn cookie_only_over_https() {
+    fn cookie_seulement_en_https() {
         assert!(is_cookie_target("https://x.bandcamp.com/album/a"));
         assert!(!is_cookie_target("http://x.bandcamp.com/album/a")); // en clair : jamais
         assert!(!is_cookie_target("https://x.bandcamp.com:a@evil.com/"));
@@ -435,14 +463,14 @@ mod tests {
     }
 
     #[test]
-    fn redirect_join() {
+    fn jonction_de_redirection() {
         assert_eq!(join_location("https://a.bandcamp.com/album/x", "/album/y"), "https://a.bandcamp.com/album/y");
         assert_eq!(join_location("https://a.bandcamp.com", "z"), "https://a.bandcamp.com/z");
         assert_eq!(join_location("https://a.bandcamp.com/x", "https://b.com/y"), "https://b.com/y");
     }
 
     #[test]
-    fn redirect_join_relative_paths_and_protocol_relative() {
+    fn jonction_de_redirection_chemins_relatifs_et_sans_protocole() {
         // Chemin relatif : on part du dossier de la page courante.
         assert_eq!(join_location("https://a.bandcamp.com/album/x", "y"), "https://a.bandcamp.com/album/y");
         assert_eq!(join_location("https://a.bandcamp.com/album/", "y"), "https://a.bandcamp.com/album/y");
@@ -452,5 +480,15 @@ mod tests {
         // Relatif au protocole : garde le schéma de la page courante.
         assert_eq!(join_location("https://a.bandcamp.com/x", "//f.bcbits.com/i.jpg"), "https://f.bcbits.com/i.jpg");
         assert_eq!(join_location("http://a.bandcamp.com/x", "//f.bcbits.com/i.jpg"), "http://f.bcbits.com/i.jpg");
+    }
+
+    #[test]
+    fn absolu_https_ne_garde_que_les_liens_de_page_https() {
+        let page = "https://a.bandcamp.com/track/t";
+        assert_eq!(absolute_https(page, "/album/x").as_deref(), Some("https://a.bandcamp.com/album/x"));
+        assert_eq!(absolute_https(page, "https://b.com/y").as_deref(), Some("https://b.com/y"));
+        assert_eq!(absolute_https(page, "http://b.com/y"), None);
+        assert_eq!(absolute_https(page, "album/x"), None); // ni chemin absolu ni adresse
+        assert_eq!(absolute_https("http://a.bandcamp.com/track/t", "/album/x"), None);
     }
 }

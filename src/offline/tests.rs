@@ -1,4 +1,4 @@
-//! Tests de `offline` (sans réseau, hors `live_*`) : noms sûrs, index partagé, relecture depuis le disque, liste des albums,
+//! Tests de `offline` (sans réseau, hors `reseau_*`) : noms sûrs, index partagé, relecture depuis le disque, liste des albums,
 //! remplacement atomique et suppression.
 
 use super::albums::is_safe_relative;
@@ -11,18 +11,44 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-fn temp_root() -> PathBuf {
-    let d = std::env::temp_dir().join(format!("bandoxyde-test-offline-{}", std::process::id()));
+#[test]
+fn noms_assainis() {
+    assert_eq!(sanitize("AC/DC: Live?"), "AC_DC_ Live_");
+    assert_eq!(sanitize("  .."), "sans-nom");
+    assert_eq!(sanitize("ok"), "ok");
+    assert!(sanitize(&"a".repeat(200)).chars().count() <= 80);
+}
+
+/// Dossier propre à un test, vidé au départ : chaque test donne son propre `name`, car les tests du fichier tournent en parallèle
+/// (un dossier partagé que l'un vide serait effacé sous les pieds des autres).
+fn own_temp_dir(name: &str) -> PathBuf {
+    let d = std::env::temp_dir().join(format!("bandoxyde-test-offline-{name}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&d);
     d
 }
 
 #[test]
-fn sanitize_names() {
-    assert_eq!(sanitize("AC/DC: Live?"), "AC_DC_ Live_");
-    assert_eq!(sanitize("  .."), "sans-nom");
-    assert_eq!(sanitize("ok"), "ok");
-    assert!(sanitize(&"a".repeat(200)).chars().count() <= 80);
+fn dossier_de_telechargement_cree_absolu_et_accessible_en_ecriture() {
+    let base = own_temp_dir("prepare-ok");
+    let dir = prepare_download_dir(&base.join("a").join("b")).unwrap();
+    assert!(dir.is_absolute() && dir.is_dir());
+    // Le fichier témoin est supprimé : le dossier reste vide.
+    assert_eq!(fs::read_dir(&dir).unwrap().count(), 0);
+    // Un second appel sur un dossier existant réussit.
+    assert_eq!(prepare_download_dir(&dir).unwrap(), dir);
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[test]
+fn dossier_de_telechargement_refuse_chemin_vide_et_fichier() {
+    assert!(prepare_download_dir(Path::new("")).is_err());
+    let base = own_temp_dir("prepare-refus");
+    fs::create_dir_all(&base).unwrap();
+    let file = base.join("fichier");
+    fs::write(&file, b"x").unwrap();
+    assert!(prepare_download_dir(&file).is_err());
+    assert!(prepare_download_dir(&file.join("sous")).is_err());
+    let _ = fs::remove_dir_all(&base);
 }
 
 fn sample_album(page_url: &str) -> Album {
@@ -58,8 +84,8 @@ fn sample_album(page_url: &str) -> Album {
 }
 
 #[test]
-fn index_roundtrip_and_album_from_dir() {
-    let root = temp_root();
+fn index_aller_retour_et_album_depuis_un_dossier() {
+    let root = own_temp_dir("index-roundtrip");
     let album = sample_album("https://noah390.bandcamp.com/album/lacunae");
     let dir = album_dir_for(&album.info, &root);
     fs::create_dir_all(&dir).unwrap();
@@ -124,7 +150,7 @@ fn index_roundtrip_and_album_from_dir() {
     assert!(listed[0].cover_url.as_deref().unwrap().ends_with("/cover.jpg"));
     // Dossier sans album.json = None, pas de panic.
     assert!(try_load_album("https://noah390.bandcamp.com/album/lacunae", &root).is_some());
-    let empty = temp_root().join("x");
+    let empty = root.join("x");
     fs::create_dir_all(&empty).unwrap();
     assert!(album_from_dir(&empty).is_err());
     let _ = fs::remove_dir_all(&root);
@@ -132,9 +158,9 @@ fn index_roundtrip_and_album_from_dir() {
 
 #[test]
 #[ignore = "réseau : cargo test -- --ignored"]
-fn live_download_and_offline_play() {
+fn reseau_telechargement_et_lecture_hors_ligne() {
     // Réseau requis (ignoré par défaut) : télécharge un single (~3 Mo) puis relit depuis le disque.
-    let root = temp_root();
+    let root = own_temp_dir("live-download");
     let url = "https://noah390.bandcamp.com/track/lacunae";
     let album = bandcamp::fetch_album_auth(url, None).unwrap();
     let dir = download_album(&album, &root).unwrap().dir;
@@ -174,7 +200,7 @@ fn fake_downloaded(dir: &Path, url: &str, artist: &str, title: &str) {
 }
 
 #[test]
-fn shared_index_follows_the_file() {
+fn index_partage_suit_le_fichier() {
     let root = tmp("shared-index");
     assert!(shared_index(&root).albums.is_empty()); // pas de fichier : index vide
     let entry = IndexEntry { dir: root.join("a"), title: "T".into(), artist: "A".into(), at: 1, tracks: 1, expected: 0 };
@@ -192,7 +218,7 @@ fn shared_index_follows_the_file() {
 }
 
 #[test]
-fn downloaded_pages_lists_every_indexed_page_with_its_folder() {
+fn pages_telechargees_liste_chaque_page_indexee_avec_son_dossier() {
     let root = tmp("downloaded-pages");
     let roots = vec![root.clone()];
     assert!(downloaded_pages(&roots).is_empty()); // pas d'index : rien
@@ -213,7 +239,7 @@ fn downloaded_pages_lists_every_indexed_page_with_its_folder() {
 }
 
 #[test]
-fn downloaded_pages_covers_every_root_and_the_first_one_wins() {
+fn pages_telechargees_couvre_chaque_racine_et_la_premiere_l_emporte() {
     let (new_root, old_root) = (tmp("pages-new"), tmp("pages-old"));
     let entry =
         |root: &Path, dir: &str| IndexEntry { dir: root.join(dir), title: "T".into(), artist: "A".into(), at: 1, tracks: 1, expected: 2 };
@@ -235,7 +261,7 @@ fn downloaded_pages_covers_every_root_and_the_first_one_wins() {
 }
 
 #[test]
-fn find_local_track_with_several_index_keys_per_album() {
+fn find_local_track_avec_plusieurs_cles_d_index_par_album() {
     let root = tmp("several-keys");
     let dir = root.join("Noah").join("Lacunae");
     fake_downloaded(&dir, "https://noah390.bandcamp.com/album/lacunae", "Noah", "Lacunae");
@@ -268,7 +294,34 @@ fn find_local_track_with_several_index_keys_per_album() {
 }
 
 #[test]
-fn list_albums_prefers_the_album_page() {
+fn find_local_track_par_titre_d_album_sans_casse_ni_espaces_via_la_table_inverse() {
+    let root = tmp("by-title");
+    let dir = root.join("Noah").join("Lacunae");
+    fake_downloaded(&dir, "https://noah390.bandcamp.com/album/lacunae", "Noah", "Lacunae");
+    let entry = IndexEntry { dir: dir.clone(), title: "  LACUNAE ".into(), artist: "Noah".into(), at: 1, tracks: 1, expected: 0 };
+    let mut idx = Index::default();
+    idx.albums.insert("https://noah390.bandcamp.com/album/lacunae".into(), entry);
+    save_index(&root, &idx).unwrap();
+    let roots = vec![root.clone()];
+    // Aucune adresse de page connue : seul le titre d'album de la piste, comparé rogné et sans casse, retrouve le dossier.
+    let mut net = sample_album("https://noah390.bandcamp.com/album/lacunae").tracks[0].clone();
+    net.url = None;
+    net.album_url = None;
+    net.album = " lacunae".into();
+    assert!(find_local_track(&net, &roots).is_some());
+    // La table inverse est dérivée : `shared_index` la remplit, `index.json` ne la contient pas.
+    assert_eq!(shared_index(&root).by_title.get("lacunae"), Some(&vec![dir.clone()]));
+    assert!(!fs::read_to_string(root.join("index.json")).unwrap().contains("by_title"));
+    // Autre titre d'album, ou titre vide : rien.
+    net.album = "Ailleurs".into();
+    assert!(find_local_track(&net, &roots).is_none());
+    net.album = String::new();
+    assert!(find_local_track(&net, &roots).is_none());
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn list_albums_prefere_la_page_d_album() {
     let root = tmp("list-page-url");
     let dir = root.join("Noah").join("Lacunae");
     fake_downloaded(&dir, "https://noah390.bandcamp.com/album/lacunae", "Noah", "Lacunae");
@@ -296,7 +349,7 @@ fn list_albums_prefers_the_album_page() {
 }
 
 #[test]
-fn names_are_capped_in_bytes_not_characters() {
+fn noms_plafonnes_en_octets_pas_en_caracteres() {
     // 80 émojis = 320 octets : dépasserait les 255 octets d'un nom de fichier.
     let long = "🎵".repeat(80);
     let s = sanitize(&long);
@@ -312,7 +365,7 @@ fn names_are_capped_in_bytes_not_characters() {
 }
 
 #[test]
-fn different_albums_never_share_a_directory() {
+fn albums_differents_ne_partagent_jamais_un_dossier() {
     let root = tmp("collision");
     let a = info("https://x.bandcamp.com/album/a", "AC/DC", "Live");
     let b = info("https://y.bandcamp.com/album/b", "AC:DC", "Live"); // même nom une fois nettoyé
@@ -336,7 +389,7 @@ fn different_albums_never_share_a_directory() {
 }
 
 #[test]
-fn swap_replaces_old_album_only_when_new_one_is_in_place() {
+fn permutation_ne_remplace_l_ancien_album_que_si_le_nouveau_est_en_place() {
     let root = tmp("swap");
     let dir = root.join("Artiste").join("Album");
     let staging = sibling_for(&dir, "part");
@@ -358,7 +411,7 @@ fn swap_replaces_old_album_only_when_new_one_is_in_place() {
 }
 
 #[test]
-fn staging_and_backup_folders_never_collide_with_an_album_folder() {
+fn dossiers_temporaire_et_de_secours_jamais_confondus_avec_un_album() {
     let root = tmp("siblings");
     // L'album « Foo » écrit dans `.Foo.part` et sauvegarde dans `.Foo.old` ; « Foo.part » et « Foo.old » sont d'autres albums.
     let foo = album_dir_for(&info("https://x.bandcamp.com/album/foo", "Artiste", "Foo"), &root);
@@ -373,7 +426,7 @@ fn staging_and_backup_folders_never_collide_with_an_album_folder() {
 }
 
 #[test]
-fn album_json_cannot_point_outside_its_folder() {
+fn album_json_ne_peut_pas_pointer_hors_de_son_dossier() {
     let root = tmp("paths");
     let dir = root.join("A").join("B");
     fake_downloaded(&dir, "https://x.bandcamp.com/album/a", "A", "B");
@@ -399,7 +452,7 @@ fn album_json_cannot_point_outside_its_folder() {
 }
 
 #[test]
-fn delete_album_removes_dir_and_index_entries() {
+fn delete_album_retire_dossier_et_entrees_d_index() {
     let root = std::env::temp_dir().join(format!("bandoxyde-test-del-{}", std::process::id()));
     let _ = fs::remove_dir_all(&root);
     let dir = root.join("Artiste").join("Album");
@@ -418,7 +471,7 @@ fn delete_album_removes_dir_and_index_entries() {
 }
 
 #[test]
-fn delete_album_refuses_outside_roots_and_non_albums() {
+fn delete_album_refuse_hors_racines_et_non_albums() {
     let base = std::env::temp_dir().join(format!("bandoxyde-test-refuse-{}", std::process::id()));
     let _ = fs::remove_dir_all(&base);
     let root = base.join("root");
@@ -437,7 +490,7 @@ fn delete_album_refuses_outside_roots_and_non_albums() {
 }
 
 #[test]
-fn delete_albums_removes_all_and_empty_artist_dir() {
+fn delete_albums_retire_tout_et_le_dossier_d_artiste_vide() {
     let base = std::env::temp_dir().join(format!("bandoxyde-test-delmany-{}", std::process::id()));
     let _ = fs::remove_dir_all(&base);
     let root = base.join("root");
@@ -461,7 +514,7 @@ fn delete_albums_removes_all_and_empty_artist_dir() {
 }
 
 #[test]
-fn corrupt_index_is_set_aside_before_being_rewritten() {
+fn index_corrompu_mis_de_cote_avant_reecriture() {
     let root = std::env::temp_dir().join(format!("bandoxyde-test-corrupt-index-{}", std::process::id()));
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(&root).unwrap();
@@ -484,14 +537,14 @@ fn corrupt_index_is_set_aside_before_being_rewritten() {
 }
 
 #[test]
-fn download_cancelled_is_recognisable() {
+fn annulation_du_telechargement_reconnaissable() {
     let e = anyhow::Error::new(DownloadCancelled);
     assert!(e.downcast_ref::<DownloadCancelled>().is_some());
     assert_eq!(e.to_string(), "téléchargement annulé");
 }
 
 #[test]
-fn list_albums_reports_size_and_partial_downloads() {
+fn list_albums_donne_taille_et_telechargements_partiels() {
     let root = tmp("list-size-partial");
     let dir = root.join("Noah").join("Lacunae");
     let page = "https://noah390.bandcamp.com/album/lacunae";
@@ -519,7 +572,7 @@ fn list_albums_reports_size_and_partial_downloads() {
 }
 
 #[test]
-fn sort_albums_by_name_or_by_most_recent_download() {
+fn sort_albums_par_nom_ou_par_telechargement_le_plus_recent() {
     let mk = |artist: &str, title: &str, at: u64| OfflineAlbum {
         page_url: String::new(),
         dir: PathBuf::from(format!("/m/{artist}/{title}")),

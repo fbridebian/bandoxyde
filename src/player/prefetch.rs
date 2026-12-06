@@ -206,14 +206,14 @@ mod tests {
     }
 
     #[test]
-    fn prefetch_retry_plafonne() {
+    fn reessais_de_prechargement_plafonnes() {
         assert!(retry_prefetch(0));
         assert!(retry_prefetch(MAX_PREFETCH_TRIES - 1));
         assert!(!retry_prefetch(MAX_PREFETCH_TRIES));
     }
 
     #[test]
-    fn prefetch_is_matched_by_track_identity_not_index() {
+    fn prechargement_associe_par_identite_de_piste_pas_par_indice() {
         let p = Prefetch::default();
         p.put(track_key(&track(2, "A2", "https://a/2")), bytes(1));
         // Une autre file, une autre piste : même position, mais pas les mêmes octets.
@@ -230,7 +230,7 @@ mod tests {
     }
 
     #[test]
-    fn prefetch_clear_and_overwrite() {
+    fn prechargement_effacement_et_ecrasement() {
         let p = Prefetch::default();
         p.put("k1".into(), bytes(1));
         p.put("k2".into(), bytes(2)); // un seul tampon : le plus récent gagne
@@ -269,7 +269,7 @@ mod tests {
     }
 
     #[test]
-    fn prefetch_failures_are_per_track_and_no_duplicate_downloads() {
+    fn echecs_de_prechargement_par_piste_et_sans_doublon_de_telechargement() {
         let p = Prefetch::default();
         assert_eq!(p.tries("a"), 0);
         p.bump("a");
@@ -286,7 +286,7 @@ mod tests {
     }
 
     #[test]
-    fn track_key_distinguishes_streams_and_local_files() {
+    fn track_key_distingue_flux_et_fichiers_locaux() {
         let a = track(1, "x", "https://a/1");
         let mut b = track(1, "x", "https://b/1");
         assert_ne!(track_key(&a), track_key(&b));
@@ -296,7 +296,7 @@ mod tests {
     }
 
     #[test]
-    fn pick_fresh_by_title_then_number_then_single() {
+    fn choix_du_frais_par_titre_puis_numero_puis_unique() {
         let page = vec![track(1, "Un", "u1"), track(2, "Deux", "u2"), track(3, "Trois", "u3")];
         // titre identique (casse et espaces ignorés), même si le numéro a changé
         assert_eq!(pick_fresh(&page, &track(9, "  deux ", "")).unwrap().stream_url, "u2");

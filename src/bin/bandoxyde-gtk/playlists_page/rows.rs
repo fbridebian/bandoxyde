@@ -198,14 +198,6 @@ impl RowParts {
     }
 }
 
-/// Bouton plat à icône d'une ligne (l'action, le paramètre et l'info-bulle sont posés à chaque liaison : `RowParts::set_buttons`).
-fn row_button(icon: &str) -> gtk::Button {
-    let b = gtk::Button::from_icon_name(icon);
-    b.add_css_class("flat");
-    b.set_valign(gtk::Align::Center);
-    b
-}
-
 /// Widget vide d'une ligne : pochette, titre + sous-titre, icône de lecture, boutons ⤓ 🗑 ✏ ↑ ↓, dans un `TreeExpander`.
 fn build_row_widget() -> gtk::TreeExpander {
     let (img, txt) = row_text();
@@ -220,8 +212,17 @@ fn build_row_widget() -> gtk::TreeExpander {
     row.append(&txt);
     row.append(&play);
     // Même ordre que `RowParts::from_expander`.
-    for icon in ["folder-download-symbolic", "user-trash-symbolic", "document-edit-symbolic", "go-up-symbolic", "go-down-symbolic"] {
-        row.append(&row_button(icon));
+    // L'action, le paramètre et l'info-bulle sont posés à chaque liaison (`RowParts::set_buttons`) ; les info-bulles d'ici sont les valeurs de départ.
+    for (icon, tip) in [
+        ("folder-download-symbolic", "Télécharger"),
+        ("user-trash-symbolic", "Supprimer"),
+        ("document-edit-symbolic", "Renommer"),
+        ("go-up-symbolic", "Monter"),
+        ("go-down-symbolic", "Descendre"),
+    ] {
+        let button = flat_icon_button(icon, tip);
+        button.set_valign(gtk::Align::Center);
+        row.append(&button);
     }
     let expander = gtk::TreeExpander::new();
     expander.set_child(Some(&row));

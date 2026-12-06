@@ -23,7 +23,7 @@ fn entry(url: &str) -> LocalEntry {
 }
 
 #[test]
-fn album_urls_prefers_the_album_of_a_track() {
+fn album_urls_prefere_l_album_d_une_piste() {
     let album = entry("https://a.bandcamp.com/album/x");
     let in_album = LocalEntry { album_url: Some("https://a.bandcamp.com/album/x".into()), ..entry("https://a.bandcamp.com/track/t1") };
     let single = entry("https://b.bandcamp.com/track/s");
@@ -33,7 +33,7 @@ fn album_urls_prefers_the_album_of_a_track() {
 
 /// Plusieurs threads ajoutent en même temps : aucune entrée ne doit se perdre (cycle lire/modifier/écrire verrouillé).
 #[test]
-fn concurrent_adds_lose_nothing() {
+fn ajouts_concurrents_ne_perdent_rien() {
     let base = std::env::temp_dir().join(format!("bandoxyde-test-local-concurrent-{}", std::process::id()));
     let _ = fs::remove_dir_all(&base);
     create_in(&base, "p").unwrap();
@@ -50,7 +50,7 @@ fn concurrent_adds_lose_nothing() {
 }
 
 #[test]
-fn crud_roundtrip() {
+fn crud_aller_retour() {
     let base = temp_base();
     // Base vide au départ.
     assert!(load_in(&base).unwrap().playlists.is_empty());
@@ -166,7 +166,7 @@ fn album(tracks: Vec<Track>) -> Album {
 }
 
 #[test]
-fn assemble_playlist() {
+fn assemblage_d_une_playlist() {
     let pl = LocalPlaylist {
         name: "mix".into(),
         entries: vec![
@@ -217,7 +217,7 @@ fn assemble_playlist() {
 
 #[test]
 #[ignore = "réseau : cargo test -- --ignored"]
-fn live_load_local_playlist() {
+fn reseau_chargement_d_une_playlist_locale() {
     // Réseau requis (ignoré par défaut) : résolution parallèle d'une playlist locale.
     let base = temp_base();
     create_in(&base, "mix").unwrap();
@@ -233,7 +233,7 @@ fn live_load_local_playlist() {
 
 #[test]
 #[ignore = "réseau : cargo test -- --ignored"]
-fn live_entry_from_url() {
+fn reseau_entree_depuis_une_adresse() {
     // Réseau requis (ignoré par défaut) : page de morceau connue (publique).
     // Morceau rattaché à un album : album_url résolu en absolu.
     let e = entry_from_url("https://noah390.bandcamp.com/track/lacunae", None).unwrap();
@@ -254,7 +254,7 @@ fn live_entry_from_url() {
 
 /// Le fichier des playlists garde le genre d'une entrée en toutes lettres (`"track"`, `"album"`) : le format n'a pas changé.
 #[test]
-fn entry_kind_json_format() {
+fn format_json_du_genre_d_entree() {
     let json = r#"{"kind":"track","url":"https://a.bandcamp.com/track/t","title":"T","artist":"A"}"#;
     let e: LocalEntry = serde_json::from_str(json).unwrap();
     assert_eq!(e.kind, ItemKind::Track);

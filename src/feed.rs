@@ -6,10 +6,10 @@
 //! `bandoxyde feed --raw` montre la réponse brute pour la faire évoluer si le site change.
 
 use crate::account::Account;
-use crate::bandcamp::{page_kind, ItemKind};
+use crate::bandcamp::{json_of, page_kind, ItemKind};
 use crate::fsutil::now_secs;
 use crate::playlists::art_url_from_id;
-use anyhow::{bail, Context, Result};
+use anyhow::{bail, Result};
 use serde_json::Value;
 
 const FEED_URL: &str = "https://bandcamp.com/fan_dash_feed_updates";
@@ -209,7 +209,7 @@ fn gather_suggestion_sections(root: &Value, out: &mut Vec<Story>, skipped: &mut 
 /// Analyse la réponse de `fan_dash_feed_updates`. Une réponse sans histoire lisible donne une page vide, pas une erreur ;
 /// une réponse d'erreur du site (`"error"` renseigné) échoue avec un extrait de la réponse.
 pub fn parse_feed(raw: &str) -> Result<FeedPage> {
-    let root: Value = serde_json::from_str(raw).context("réponse du flux illisible")?;
+    let root: Value = json_of(raw, "du flux")?;
     let main = main_entries(&root);
     let failed = root.get("error").is_some_and(|e| !matches!(e, Value::Null | Value::Bool(false)));
     if failed && main.is_empty() {
@@ -271,7 +271,7 @@ mod tests {
     }"#;
 
     #[test]
-    fn stories_are_classified_and_incomplete_ones_skipped() {
+    fn entrees_classees_et_incompletes_ignorees() {
         let p = parse_feed(SAMPLE).unwrap();
         let kinds: Vec<_> = p.stories.iter().map(|s| s.kind).collect();
         assert_eq!(kinds, [StoryKind::Release, StoryKind::Suggestion, StoryKind::Other]);
@@ -285,7 +285,7 @@ mod tests {
     }
 
     #[test]
-    fn df_stories_are_suggestions() {
+    fn entrees_df_sont_des_suggestions() {
         let raw = r#"{"stories":{"entries":[
             {"story_type":"df","item_title":"A","band_name":"X","item_url":"https://x.bandcamp.com/album/a"},
             {"story_type":"DF","item_title":"B","band_name":"Y","item_url":"https://y.bandcamp.com/album/b"}]}}"#;
@@ -295,7 +295,7 @@ mod tests {
     }
 
     #[test]
-    fn next_page_uses_the_announced_oldest_date_or_the_oldest_seen() {
+    fn page_suivante_utilise_la_plus_ancienne_date_annoncee_ou_vue() {
         let p = parse_feed(SAMPLE).unwrap();
         assert_eq!(p.older_than, Some(1_700_000_000));
         assert!(p.more_available);
@@ -306,7 +306,7 @@ mod tests {
     }
 
     #[test]
-    fn suggestion_sections_give_their_title_as_category() {
+    fn sections_de_suggestions_donnent_leur_titre_comme_categorie() {
         let raw = r#"{"stories":{"entries":[]},
             "suggested_stories":[{"title":"jazz","entries":[
                 {"item_title":"A","band_name":"X","item_url":"https://x.bandcamp.com/album/a"},
@@ -317,7 +317,7 @@ mod tests {
     }
 
     #[test]
-    fn a_section_nested_in_the_main_list_is_read_too() {
+    fn section_imbriquee_dans_la_liste_principale_lue_aussi() {
         let raw = r#"{"entries":[{"story_type":"suggestions","title":"ambient","items":[
             {"item_title":"A","band_name":"X","item_url":"https://x.bandcamp.com/album/a"}]}]}"#;
         let p = parse_feed(raw).unwrap();
@@ -326,7 +326,7 @@ mod tests {
     }
 
     #[test]
-    fn foreign_or_missing_addresses_are_refused() {
+    fn adresses_etrangeres_ou_absentes_refusees() {
         let raw = r#"{"stories":{"entries":[{"item_title":"A","item_url":"http://x.bandcamp.com/album/a"},{"item_title":"B"}]}}"#;
         let p = parse_feed(raw).unwrap();
         assert!(p.stories.is_empty());
@@ -334,7 +334,7 @@ mod tests {
     }
 
     #[test]
-    fn errors_and_empty_answers() {
+    fn erreurs_et_reponses_vides() {
         assert!(parse_feed("pas du json").is_err());
         assert!(parse_feed(r#"{"error":"nope"}"#).is_err());
         let empty = parse_feed(r#"{"stories":{"entries":[]}}"#).unwrap();
@@ -342,7 +342,7 @@ mod tests {
     }
 
     #[test]
-    fn describe_lists_key_names_only() {
+    fn description_ne_liste_que_les_noms_de_cles() {
         let d = describe_feed(SAMPLE);
         assert!(d.contains("ok") && d.contains("item_title") && !d.contains("Lacunae"));
         assert_eq!(describe_feed("x"), "réponse non JSON");

@@ -60,7 +60,7 @@ fn text(v: &Value, key: &str) -> Option<String> {
 
 /// Analyse la réponse de `fan_collection/1/playlists`.
 pub fn parse_playlists_list(raw: &str) -> Result<PlaylistPage> {
-    let v: Value = serde_json::from_str(raw).context("réponse playlists illisible")?;
+    let v: Value = bandcamp::json_of(raw, "playlists")?;
     if v.get("error").and_then(Value::as_bool).unwrap_or(false) {
         return Err(anyhow!("API playlists en erreur : {}", v.get("error_message").and_then(Value::as_str).unwrap_or("?")));
     }
@@ -111,7 +111,8 @@ pub fn parse_playlist_page(html: &str, page_url: &str) -> Result<Playlist> {
     for (i, t) in tracks_val.iter().enumerate() {
         // Sans streamUrl, la piste n'est pas écoutable en streaming : on la saute
         // (même comportement que pour un album dont une piste serait "achat seul").
-        let Some(stream_url) = text(t, "streamUrl") else { continue };
+        // Une adresse qui n'est pas en https est écartée de la même façon (voir `bandcamp::is_https`).
+        let Some(stream_url) = text(t, "streamUrl").filter(|u| bandcamp::is_https(u)) else { continue };
         let album = t.get("album");
         let album_title = album.and_then(|a| text(a, "title")).unwrap_or_default();
         let album_url = album.and_then(|a| text(a, "url")).filter(|u| u.starts_with("https://"));
@@ -193,7 +194,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn list_parsing() {
+    fn analyse_de_la_liste() {
         let raw = r#"{"items":[
             {"itemId":1031271,"itemUrl":"https://bandcamp.com/dan2bit/playlist/red-hat-signers",
              "title":"Red Hat Signers","imageId":48541514,"isPrivate":false,
@@ -220,7 +221,15 @@ mod tests {
       ],&quot;tracksSummary&quot;:{&quot;totalCount&quot;:2,&quot;totalDuration&quot;:175.6}}}}"></div></body></html>"#;
 
     #[test]
-    fn page_parsing() {
+    fn analyse_de_la_page_ecarte_les_flux_non_https() {
+        let page = PAGE.replace("https://t4.bcbits.com/stream/abc", "http://t4.bcbits.com/stream/abc");
+        // Le seul flux jouable passe en http:// : plus aucune piste, la page est refusée comme une playlist sans flux.
+        let e = parse_playlist_page(&page, "https://bandcamp.com/dan2bit/playlist/red-hat-signers").unwrap_err();
+        assert!(format!("{e:#}").contains("aucune piste écoutable"), "un flux en http:// n'est pas jouable : {e:#}");
+    }
+
+    #[test]
+    fn analyse_de_la_page() {
         let pl = parse_playlist_page(PAGE, "https://bandcamp.com/dan2bit/playlist/red-hat-signers").unwrap();
         assert_eq!(pl.title, "Red Hat Signers");
         assert_eq!(pl.curator, "dan2bit");
@@ -239,13 +248,13 @@ mod tests {
     }
 
     #[test]
-    fn album_urls_of_a_playlist() {
+    fn album_urls_d_une_playlist() {
         let pl = parse_playlist_page(PAGE, "https://bandcamp.com/dan2bit/playlist/red-hat-signers").unwrap();
         assert_eq!(pl.album_urls(), ["https://zzward.bandcamp.com/album/x"]);
     }
 
     #[test]
-    fn into_album_view() {
+    fn conversion_en_vue_d_album() {
         let pl = parse_playlist_page(PAGE, "https://bandcamp.com/dan2bit/playlist/red-hat-signers").unwrap();
         let a = pl.into_album();
         assert_eq!(a.info.title, "Red Hat Signers");
@@ -258,13 +267,13 @@ mod tests {
     }
 
     #[test]
-    fn missing_blob_is_an_error() {
+    fn blob_absent_donne_une_erreur() {
         assert!(parse_playlist_page("<html></html>", "u").is_err());
     }
 
     #[test]
     #[ignore = "réseau : cargo test -- --ignored"]
-    fn live_public_playlists() {
+    fn reseau_playlists_publiques() {
         // Réseau requis (ignoré par défaut) : liste publique (sans cookie) d'un fan connu.
         let raw = ureq::post(PLAYLISTS_URL)
             .set("User-Agent", "Mozilla/5.0")

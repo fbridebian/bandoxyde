@@ -490,7 +490,7 @@ mod tests {
     }
 
     #[test]
-    fn the_sub_line_says_why_a_story_is_there() {
+    fn la_sous_ligne_dit_pourquoi_l_entree_est_la() {
         assert_eq!(story_sub(&story(StoryKind::Release, "Noah", None, "nr")), "Noah · Nouvelle sortie");
         assert_eq!(story_sub(&story(StoryKind::Suggestion, "Ana", Some("ambient"), "")), "Ana · Suggéré dans « ambient »");
         assert_eq!(story_sub(&story(StoryKind::Suggestion, "", None, "")), "Suggestion");
@@ -518,7 +518,7 @@ mod tests {
     }
 
     #[test]
-    fn search_place_and_tag_combine_with_the_kind_filter() {
+    fn recherche_lieu_et_tag_se_combinent_avec_le_filtre_de_type() {
         let m = FeedMeta::of(&story(StoryKind::Suggestion, "Zoé", Some("ambient"), "df"));
         let l = locs(Some("Paris, France"), Some("Ambient Drone"));
         assert!(story_matches(&m, &queries(FeedFilter::All, "", "", ""), &l));
@@ -530,7 +530,7 @@ mod tests {
     }
 
     #[test]
-    fn place_and_tag_filters_wait_for_the_background_readers() {
+    fn filtres_lieu_et_tag_attendent_les_lecteurs_de_fond() {
         let m = FeedMeta::of(&story(StoryKind::Release, "Zoé", None, "nr"));
         let unknown = locs(None, None);
         assert!(story_matches(&m, &queries(FeedFilter::All, "", "", ""), &unknown));
@@ -539,7 +539,7 @@ mod tests {
     }
 
     #[test]
-    fn the_filter_keeps_the_right_kinds() {
+    fn le_filtre_garde_les_bons_types() {
         assert!(FeedFilter::All.keeps(StoryKind::Other));
         assert!(FeedFilter::Releases.keeps(StoryKind::Release) && !FeedFilter::Releases.keeps(StoryKind::Suggestion));
         assert!(FeedFilter::Suggestions.keeps(StoryKind::Suggestion) && !FeedFilter::Suggestions.keeps(StoryKind::Other));

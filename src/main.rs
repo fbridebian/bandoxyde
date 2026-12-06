@@ -5,7 +5,7 @@
 
 mod cli;
 
-use anyhow::{bail, Result};
+use anyhow::{anyhow, bail, Result};
 use bandoxyde::{library, secrets};
 use cli::{
     account_cmd, artist_cmd, discover_cmd, download_cmd, download_dir_cmd, feed_cmd, flag_number, has_flag, info_cmd, local_cmd,
@@ -47,6 +47,19 @@ const USAGE: &str = "usage :
   bandoxyde info <url>                    infos détectées sur une page (diagnostic)
   bandoxyde location <url>                lieu lu sur la page de l'artiste + extraits du balisage (diagnostic du filtre « Lieu »)";
 
+/// Syntaxe de la sous-commande `cmd`, lue sur sa ligne de `USAGE` (sans la description, séparée de la syntaxe par deux espaces au moins) :
+/// la syntaxe n'est écrite qu'à un seul endroit, les messages d'usage ne peuvent plus s'en écarter.
+fn usage_syntax(cmd: &str) -> &'static str {
+    let prefix = format!("bandoxyde {cmd} ");
+    USAGE.lines().map(str::trim).find(|l| l.starts_with(&prefix)).map(|l| l.split("  ").next().unwrap_or(l)).unwrap_or("bandoxyde")
+}
+
+/// Argument obligatoire n° `i` de `args` (0 : le nom de la sous-commande) ; s'il manque, l'erreur est « usage : » suivi de la ligne de
+/// `USAGE` de `cmd`.
+fn required_arg<'a>(args: &'a [String], i: usize, cmd: &str) -> Result<&'a String> {
+    args.get(i).ok_or_else(|| anyhow!("usage : {}", usage_syntax(cmd)))
+}
+
 fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
@@ -54,14 +67,8 @@ fn main() -> Result<()> {
             println!("{USAGE}");
             Ok(())
         }
-        Some("info") => {
-            let Some(url) = args.get(1) else { bail!("usage : bandoxyde info <url>") };
-            info_cmd(url)
-        }
-        Some("location") => {
-            let Some(url) = args.get(1) else { bail!("usage : bandoxyde location <url-artiste-ou-album>") };
-            location_cmd(url)
-        }
+        Some("info") => info_cmd(required_arg(&args, 1, "info")?),
+        Some("location") => location_cmd(required_arg(&args, 1, "location")?),
         Some("login") => login(has_flag(&args, &["--force"])),
         Some("logout") => {
             let cookie = secrets::delete();
@@ -76,15 +83,9 @@ fn main() -> Result<()> {
         Some("account") => account_cmd(has_flag(&args, &["--debug"]), flag_number(&args, &["--count"]).unwrap_or(DEFAULT_ACCOUNT_COUNT)),
         Some("playlists") => playlists_cmd(flag_number(&args, &["--count"]).unwrap_or(DEFAULT_PLAYLISTS_COUNT)),
         Some("feed") => feed_cmd(flag_number(&args, &["--pages"]).unwrap_or(DEFAULT_FEED_PAGES), has_flag(&args, &["--raw"])),
-        Some("playlist") => {
-            let Some(url) = args.get(1) else { bail!("usage : bandoxyde playlist <url>") };
-            play_playlist(url.to_string())
-        }
+        Some("playlist") => play_playlist(required_arg(&args, 1, "playlist")?.to_string()),
         Some("local") => local_cmd(&args[1..]),
-        Some("download") => {
-            let Some(url) = args.get(1) else { bail!("usage : bandoxyde download <url> [dossier]") };
-            download_cmd(url, args.get(2).map(String::as_str))
-        }
+        Some("download") => download_cmd(required_arg(&args, 1, "download")?, args.get(2).map(String::as_str)),
         Some("download-dir") => download_dir_cmd(args.get(1).map(String::as_str)),
         Some("search") => search_cmd(&args[1..]),
         Some("discover") => discover_cmd(&args[1..]),
@@ -93,5 +94,28 @@ fn main() -> Result<()> {
         // Une adresse (http ou https) se lit comme un album ; tout autre mot est une commande inconnue (faute de frappe).
         Some(url) if url.starts_with("https://") || url.starts_with("http://") => play(url.to_string()),
         Some(other) => bail!("commande inconnue : « {other} »\n\n{USAGE}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn syntaxe_lue_sur_la_ligne_de_usage() {
+        assert_eq!(usage_syntax("info"), "bandoxyde info <url>");
+        assert_eq!(usage_syntax("location"), "bandoxyde location <url>");
+        assert_eq!(usage_syntax("playlist"), "bandoxyde playlist <url>");
+        // `download` ne se confond pas avec `download-dir`.
+        assert_eq!(usage_syntax("download"), "bandoxyde download <url> [dossier]");
+    }
+
+    #[test]
+    fn argument_obligatoire_manquant_donne_l_usage() {
+        let args = vec!["info".to_string()];
+        let err = required_arg(&args, 1, "info").unwrap_err();
+        assert_eq!(err.to_string(), "usage : bandoxyde info <url>");
+        let args = vec!["info".to_string(), "https://x.bandcamp.com/album/y".to_string()];
+        assert_eq!(required_arg(&args, 1, "info").unwrap(), "https://x.bandcamp.com/album/y");
     }
 }

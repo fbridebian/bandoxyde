@@ -47,7 +47,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn query_words_must_all_appear() {
+    fn mots_de_la_requete_tous_presents() {
         assert!(matches("ambient drone field recording", "drone"));
         assert!(matches("ambient drone field recording", "field ambient"));
         assert!(!matches("ambient drone", "jazz"));

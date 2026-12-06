@@ -148,7 +148,7 @@ mod tests {
     use std::fs;
 
     #[test]
-    fn in_flight_reservation_is_exclusive_and_released_on_drop() {
+    fn reservation_en_cours_exclusive_et_levee_a_la_destruction() {
         // URLs propres à ce test : l'ensemble est partagé entre tests parallèles.
         let a = "https://test-infocache.bandcamp.com/album/a";
         let b = "https://test-infocache.bandcamp.com/album/b";
@@ -160,7 +160,7 @@ mod tests {
     }
 
     #[test]
-    fn in_flight_is_released_even_if_the_thread_panics() {
+    fn reservation_en_cours_levee_meme_si_le_fil_panique() {
         let u = "https://test-infocache.bandcamp.com/album/panic";
         let token = begin(u).unwrap();
         let h = std::thread::spawn(move || {
@@ -172,7 +172,7 @@ mod tests {
     }
 
     #[test]
-    fn roundtrip() {
+    fn aller_retour() {
         // Base explicite (pas de variable d'environnement) : les tests restent parallèles.
         let d = std::env::temp_dir().join(format!("bandoxyde-test-infocache-{}", std::process::id()));
         let _ = fs::remove_dir_all(&d);

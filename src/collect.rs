@@ -54,8 +54,7 @@ pub struct Target {
 fn parse_target_for(html: &str, page_url: &str, action: Action) -> Result<Target> {
     let kind = bandcamp::page_kind(page_url)
         .context("seules les pages d'album ou de morceau sur bandcamp.com peuvent être ajoutées aux souhaits")?;
-    let raw = bandcamp::extract_attr(html, "data-tralbum").context("données de la page introuvables (data-tralbum)")?;
-    let data: Value = serde_json::from_str(&raw).context("JSON data-tralbum invalide")?;
+    let data: Value = bandcamp::tralbum_json(html)?;
     // L'identifiant est en général à la racine, parfois seulement dans `current`.
     let pick =
         |key: &str| data.get(key).and_then(Value::as_i64).or_else(|| data.get("current").and_then(|c| c.get(key)).and_then(Value::as_i64));
@@ -168,7 +167,7 @@ mod tests {
     }
 
     #[test]
-    fn reads_ids_and_crumb() {
+    fn lit_les_identifiants_et_le_crumb() {
         let html = page(
             "{&quot;id&quot;:123,&quot;band_id&quot;:456,&quot;current&quot;:{&quot;id&quot;:123}}",
             "{&quot;collect_item_cb&quot;:&quot;|collect_item_cb|171|abc&quot;,&quot;uncollect_item_cb&quot;:&quot;nope&quot;}",
@@ -178,7 +177,7 @@ mod tests {
     }
 
     #[test]
-    fn remove_uses_the_uncollect_crumb() {
+    fn retrait_utilise_le_crumb_de_uncollect() {
         let html = page(
             "{&quot;id&quot;:123,&quot;band_id&quot;:456}",
             "{&quot;collect_item_cb&quot;:&quot;ajout&quot;,&quot;uncollect_item_cb&quot;:&quot;retrait&quot;}",
@@ -190,7 +189,7 @@ mod tests {
     }
 
     #[test]
-    fn track_page_and_ids_only_in_current() {
+    fn page_de_morceau_et_identifiants_seulement_dans_current() {
         let html = page(
             "{&quot;current&quot;:{&quot;id&quot;:7,&quot;band_id&quot;:8}}",
             "{&quot;api/x/collect_item_cb&quot;:&quot;tok&quot;,&quot;api/x/uncollect_item_cb&quot;:&quot;no&quot;}",
@@ -200,7 +199,7 @@ mod tests {
     }
 
     #[test]
-    fn missing_pieces_are_reported() {
+    fn elements_manquants_signales() {
         let ids = "{&quot;id&quot;:1,&quot;band_id&quot;:2}";
         let no_crumb = parse_target_for(&page(ids, "{}"), ALBUM, Action::Add).unwrap_err();
         assert!(format!("{no_crumb:#}").contains("crumb"));
@@ -211,7 +210,7 @@ mod tests {
     }
 
     #[test]
-    fn form_has_the_expected_fields() {
+    fn formulaire_a_les_champs_attendus() {
         let t = Target { item_id: 1, band_id: 2, item_type: "album", crumb: "c".into() };
         let f = form_fields(&t, 99, "c2");
         let get = |k: &str| f.iter().find(|(n, _)| *n == k).map(|(_, v)| v.as_str());
@@ -220,7 +219,7 @@ mod tests {
     }
 
     #[test]
-    fn replies_are_interpreted() {
+    fn reponses_interpretees() {
         assert_eq!(interpret(r#"{"ok":true}"#), Reply::Done);
         assert_eq!(interpret(r#"{"error":true,"crumb":"neuf"}"#), Reply::Retry("neuf".into()));
         assert_eq!(interpret(r#"{"ok":false}"#), Reply::Refused(r#"{"ok":false}"#.into()));

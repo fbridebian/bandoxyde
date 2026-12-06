@@ -396,32 +396,32 @@ mod tests {
     }
 
     #[test]
-    fn dedup_keeps_order_and_first_occurrence() {
+    fn dedoublonnage_garde_l_ordre_et_la_premiere_occurrence() {
         let urls = ["b", "a", "b", "c", "a"].map(String::from).to_vec();
         assert_eq!(dedup_urls(urls), ["b", "a", "c"]);
         assert!(dedup_urls(vec![]).is_empty());
     }
 
     #[test]
-    fn batch_body_gives_count_subject_and_folder() {
+    fn corps_du_lot_donne_nombre_sujet_et_dossier() {
         let body = batch_body(12, "album(s) de « X »", Path::new("/musique"));
         assert!(body.starts_with("Les 12 album(s) de « X » seront téléchargés"));
         assert!(body.contains("(/musique)") && body.contains("annuler"));
     }
 
     #[test]
-    fn message_when_finished() {
+    fn message_quand_c_est_termine() {
         assert_eq!(summary().message(), "Téléchargement terminé : 12 album(s) téléchargé(s), 3 déjà présent(s).");
     }
 
     #[test]
-    fn message_omits_empty_parts() {
+    fn message_omet_les_parties_vides() {
         let s = BatchSummary { skipped: 0, ..summary() };
         assert_eq!(s.message(), "Téléchargement terminé : 12 album(s) téléchargé(s).");
     }
 
     #[test]
-    fn single_album_batch_reuses_the_single_album_message() {
+    fn lot_d_un_album_reprend_le_message_d_album_seul() {
         let one = "« T » téléchargé : /x (3 piste(s) mp3)";
         let s = BatchSummary { downloaded: 1, skipped: 0, last_ok: Some(one.into()), ..summary() };
         assert_eq!(s.message(), one);
@@ -431,7 +431,7 @@ mod tests {
     }
 
     #[test]
-    fn batch_where_everything_failed_does_not_say_finished() {
+    fn lot_tout_en_echec_ne_dit_pas_termine() {
         let s = BatchSummary { downloaded: 0, skipped: 0, failed: 2, ..summary() };
         assert_eq!(s.message(), "Téléchargement échoué : 2 en échec (détails dans le terminal).");
         let s = BatchSummary { failed: 1, failure: Some("HTTP 404".into()), ..s };
@@ -439,7 +439,7 @@ mod tests {
     }
 
     #[test]
-    fn batch_with_partial_albums_or_failures_reports_errors() {
+    fn lot_avec_albums_partiels_ou_echecs_signale_les_erreurs() {
         let s = BatchSummary { partial: 1, ..summary() };
         let expected = "Téléchargement terminé avec des erreurs : 12 album(s) téléchargé(s), 3 déjà présent(s), 1 incomplet(s)";
         assert!(s.message().starts_with(expected));
@@ -450,13 +450,13 @@ mod tests {
     }
 
     #[test]
-    fn progress_title_hides_the_counter_for_a_single_album() {
+    fn titre_de_progression_sans_compteur_pour_un_album_seul() {
         assert_eq!(progress_title(1, 1, "A – B (piste 2/9)"), "Téléchargement : A – B (piste 2/9)");
         assert_eq!(progress_title(3, 12, "A – B"), "Téléchargement 3/12 : A – B");
     }
 
     #[test]
-    fn album_message_says_how_many_tracks_were_obtained() {
+    fn message_d_album_dit_combien_de_pistes_obtenues() {
         let dir = Path::new("/musique/A/T");
         assert_eq!(album_message("T", dir, 9, 9), "« T » téléchargé : /musique/A/T (9 piste(s) mp3)");
         let partial = "« T » téléchargé en partie : /musique/A/T (7 piste(s) sur 9, détails dans le terminal)";
@@ -464,7 +464,7 @@ mod tests {
     }
 
     #[test]
-    fn message_reports_failures_cancellation_and_abort() {
+    fn message_signale_echecs_annulation_et_abandon() {
         let s = BatchSummary { failed: 2, cancelled: true, ..summary() };
         assert!(s.message().starts_with("Téléchargement annulé"));
         assert!(s.message().contains("2 en échec"));

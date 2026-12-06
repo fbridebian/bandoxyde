@@ -5,9 +5,13 @@ use super::{update_playlist_status, PlChildren, PlNode, PlaylistDownloader, Play
 use crate::prelude::*;
 
 /// Construit l'onglet Playlists : recherche, sélecteur de sources, création d'une playlist locale, liste dépliable.
-/// `on_login` : bouton « Se connecter », visible quand aucun compte n'est connecté.
-pub(crate) fn build_playlist_page(covers: Rc<CoverCache>, on_login: impl Fn() + 'static) -> Rc<PlaylistView> {
-    let cfg = bandoxyde::config::load();
+/// `on_login` : bouton « Se connecter », visible quand aucun compte n'est connecté. `cfg` : la configuration lue une seule fois au
+/// démarrage (`main`) ; la page ne lit pas `config.json` (fil GTK).
+pub(crate) fn build_playlist_page(
+    covers: Rc<CoverCache>,
+    on_login: impl Fn() + 'static,
+    cfg: &bandoxyde::config::Config,
+) -> Rc<PlaylistView> {
     let show_local = Rc::new(Cell::new(cfg.playlists_sources.shows_local()));
     let show_online = Rc::new(Cell::new(cfg.playlists_sources.shows_online()));
     let query = Rc::new(RefCell::new(String::new()));

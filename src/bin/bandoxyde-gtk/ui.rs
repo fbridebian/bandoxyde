@@ -359,12 +359,13 @@ fn build_pages(
     search: gtk::SearchEntry,
     ev_tx: &async_channel::Sender<Event>,
     covers: &Rc<CoverCache>,
+    cfg: &bandoxyde::config::Config,
 ) -> Pages {
     let locs = LocFilter::load(); // lieux d'artistes et tags (cache disque), partagés par Collection, Souhaits et Flux
-    let col_view = build_list_page(ListKind::Collection, covers.clone(), locs.clone());
-    let wish_view = build_list_page(ListKind::Wishlist, covers.clone(), locs.clone());
-    let pl_view = build_playlist_page(covers.clone(), login_requester(ev_tx));
-    let offline_view = build_offline_page(ev_tx, covers);
+    let col_view = build_list_page(ListKind::Collection, covers.clone(), locs.clone(), cfg);
+    let wish_view = build_list_page(ListKind::Wishlist, covers.clone(), locs.clone(), cfg);
+    let pl_view = build_playlist_page(covers.clone(), login_requester(ev_tx), cfg);
+    let offline_view = build_offline_page(ev_tx, covers, cfg);
     let explorer_view = build_explorer_page(covers.clone(), search);
     let feed_view = build_feed_page(covers.clone(), locs.clone());
     let view_stack = adw::ViewStack::new();
@@ -443,14 +444,21 @@ impl Ui {
 
     /// Construit la fenêtre et tous ses widgets (aucun câblage : voir `wiring`). Les widgets viennent des `build_*` ci-dessus ;
     /// les états partagés sont initialisés en place dans le littéral : n'ajoute pas de logique ici, ajoute une fonction.
-    pub(crate) fn build(app: &adw::Application, cmd_tx: &Sender<Cmd>, ev_tx: &async_channel::Sender<Event>, covers: Rc<CoverCache>) -> Ui {
+    /// `cfg` : la configuration lue une seule fois au démarrage (`main`), transmise aux pages qui en dépendent.
+    pub(crate) fn build(
+        app: &adw::Application,
+        cmd_tx: &Sender<Cmd>,
+        ev_tx: &async_channel::Sender<Event>,
+        covers: Rc<CoverCache>,
+        cfg: &bandoxyde::config::Config,
+    ) -> Ui {
         // Paramètres reçus par référence : on les possède avant la fermeture (`glib::clone!` clonerait la référence, voir `CLAUDE.md`).
         let (cmd_tx, ev_tx) = (cmd_tx.clone(), ev_tx.clone());
         let HeaderParts { bar: header, search, menu } = build_header();
         let QueuePage { page: player_page, list, album_header, queue_search, save_btn: queue_save_btn, clear_btn: queue_clear_btn } =
             build_queue_page();
         let Pages { col_view, wish_view, pl_view, offline_view, explorer_view, feed_view, view_stack, switcher_box, tab_labels } =
-            build_pages(&player_page, search, &ev_tx, &covers);
+            build_pages(&player_page, search, &ev_tx, &covers, cfg);
         let toasts = adw::ToastOverlay::new();
         let loading_bar = build_loading_bar();
         let content = gtk::Overlay::new();

@@ -6,7 +6,7 @@ use crate::bandcamp;
 use crate::diag;
 use crate::lock::lock_or_recover;
 use crate::playlists::art_url_from_id;
-use anyhow::{anyhow, Context, Result};
+use anyhow::{anyhow, Result};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -82,7 +82,7 @@ fn first_text(v: &Value, keys: &[&str]) -> Option<String> {
 /// Analyse la réponse de discover_web. Tolérante sur les noms de champs (non vérifiés) ; une réponse sans
 /// tableau de résultats est une erreur, pour que `discover_auto` se replie sur l'ancienne API.
 pub fn parse_discover_web(raw: &str, page: u32) -> Result<(DiscoverPage, Option<String>)> {
-    let v: Value = serde_json::from_str(raw).context("réponse discover_web illisible")?;
+    let v: Value = bandcamp::json_of(raw, "discover_web")?;
     if v.get("error").and_then(Value::as_bool).unwrap_or(false) {
         return Err(anyhow!("discover_web en erreur : {}", first_text(&v, &["error_message", "message"]).unwrap_or_else(|| "?".into())));
     }
@@ -184,7 +184,7 @@ mod tests {
     }
 
     #[test]
-    fn web_body_fields() {
+    fn champs_du_corps_discover_web() {
         let p = DiscoverParams { genre: "jazz".into(), sort: "new".into(), geoname_id: 2988507, ..Default::default() };
         let b = web_body(&p, "*");
         assert_eq!(b["tag_norm_names"], serde_json::json!(["jazz"]));
@@ -207,7 +207,7 @@ mod tests {
     ]}"#;
 
     #[test]
-    fn discover_web_parsing() {
+    fn analyse_de_discover_web() {
         let (p, next) = parse_discover_web(DISCOVER_WEB, 0).unwrap();
         assert_eq!(p.items.len(), 2); // l'item sans URL est sauté
         assert_eq!(p.items[0].artist, "Noah");
@@ -229,7 +229,7 @@ mod tests {
 
     #[test]
     #[ignore = "réseau : cargo test -- --ignored"]
-    fn live_discover_web() {
+    fn reseau_discover_web() {
         let p = DiscoverParams { genre: "electronic".into(), sort: "top".into(), ..Default::default() };
         let (page, next) = discover_web(&p, "*").unwrap();
         assert!(!page.items.is_empty());

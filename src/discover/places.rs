@@ -2,7 +2,7 @@
 
 use super::text;
 use crate::bandcamp;
-use anyhow::{anyhow, Context, Result};
+use anyhow::{anyhow, Result};
 use serde_json::Value;
 
 /// Un lieu proposé par `geoname_search` : `id` = GeoNames ID, à passer en `geoname_id` à discover_web.
@@ -28,7 +28,7 @@ pub fn search_places(q: &str, n: u32) -> Result<Vec<Place>> {
 
 /// Analyse la réponse de `geoname_search` (`results[]` : `id` en texte, `name`, `fullname`).
 pub fn parse_places(raw: &str) -> Result<Vec<Place>> {
-    let v: Value = serde_json::from_str(raw).context("réponse geoname_search illisible")?;
+    let v: Value = bandcamp::json_of(raw, "geoname_search")?;
     if v.get("ok").and_then(Value::as_bool) == Some(false) {
         return Err(anyhow!("recherche de lieux en erreur"));
     }
@@ -53,7 +53,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn places_parsing() {
+    fn analyse_des_lieux() {
         let raw = r#"{"ok":true,"results":[
             {"id":"2988507","name":"Paris","fullname":"Paris, Île-de-France"},
             {"id":4303602,"name":"Paris","fullname":"Paris, Kentucky"},

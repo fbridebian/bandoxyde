@@ -103,11 +103,15 @@ fn artist_subtitle(items: &[offline::OfflineAlbum]) -> String {
     s
 }
 
-/// Construit l'onglet Téléchargés : le dossier de téléchargement, la recherche, l'ordre et la liste des albums.
-pub(crate) fn build_offline_page(ev_tx: &async_channel::Sender<Event>, covers: &Rc<CoverCache>) -> Rc<OfflineView> {
+/// Construit l'onglet Téléchargés : le dossier de téléchargement, la recherche, l'ordre et la liste des albums. `cfg` : la configuration
+/// lue une seule fois au démarrage (`main`) ; la page ne lit pas `config.json` (fil GTK).
+pub(crate) fn build_offline_page(
+    ev_tx: &async_channel::Sender<Event>,
+    covers: &Rc<CoverCache>,
+    cfg: &bandoxyde::config::Config,
+) -> Rc<OfflineView> {
     let (ev_tx, covers) = (ev_tx.clone(), covers.clone()); // valeurs possédées : `glib::clone!` ne s'applique pas à une référence
-    let cfg = bandoxyde::config::load();
-    let dir = Rc::new(RefCell::new(bandoxyde::config::download_dir()));
+    let dir = Rc::new(RefCell::new(cfg.effective_download_dir()));
 
     // --- Dossier de téléchargement : chemin courant, ouvrir, changer
     let folder_row = adw::ActionRow::builder()
@@ -309,14 +313,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn counts_use_the_singular_up_to_one() {
+    fn nombres_au_singulier_jusqu_a_un() {
         assert_eq!(counted(0, "album", "albums"), "0 album");
         assert_eq!(counted(1, "album", "albums"), "1 album");
         assert_eq!(counted(2, "album", "albums"), "2 albums");
     }
 
     #[test]
-    fn totals_line_gives_artists_albums_tracks_and_size() {
+    fn ligne_de_totaux_donne_artistes_albums_pistes_et_taille() {
         assert_eq!(totals_text(12, 34, 412, 3_200_000_000), "12 artistes · 34 albums · 412 pistes · 3,2 Go");
         assert_eq!(totals_text(1, 1, 1, 0), "1 artiste · 1 album · 1 piste · 0 o");
     }
@@ -336,7 +340,7 @@ mod tests {
     }
 
     #[test]
-    fn subtitles_show_size_and_missing_tracks() {
+    fn sous_titres_montrent_taille_et_pistes_manquantes() {
         assert_eq!(album_subtitle(&album(9, 9, 54_300_000)), "9 pistes · 54,3 Mo");
         assert_eq!(album_subtitle(&album(7, 9, 41_000_000)), "7 pistes sur 9 · 41,0 Mo");
         assert_eq!(album_subtitle(&album(2, 0, 800)), "2 pistes · 800 o"); // nombre attendu inconnu : pas d'« incomplet »

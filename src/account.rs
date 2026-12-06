@@ -4,7 +4,7 @@
 //! Toutes les erreurs incluent le code HTTP et un extrait de la réponse pour faciliter le diagnostic.
 //! Le cookie n'est jamais affiché.
 
-use crate::bandcamp::ItemKind;
+use crate::bandcamp::{json_of, ItemKind};
 use anyhow::{anyhow, bail, Context, Result};
 use serde::{Deserialize, Serialize};
 
@@ -209,7 +209,7 @@ impl Account {
 
 /// Extrait l'identifiant, le nom et l'adresse du fan de la réponse JSON de `collection_summary`.
 pub fn parse_fan(raw: &str) -> Result<Fan> {
-    let s: RawSummary = serde_json::from_str(raw).context("réponse collection_summary illisible")?;
+    let s: RawSummary = json_of(raw, "collection_summary")?;
     let inner = s.collection_summary;
     let id = s
         .fan_id
@@ -224,14 +224,14 @@ pub fn parse_fan(raw: &str) -> Result<Fan> {
 
 /// Analyse une page de liste (collection ou souhaits) : éléments, jeton de pagination et indicateur « encore des éléments ».
 pub fn parse_page(raw: &str) -> Result<Page> {
-    let p: RawPage = serde_json::from_str(raw).context("réponse de liste illisible")?;
+    let p: RawPage = json_of(raw, "de liste")?;
     let items = p
         .items
         .into_iter()
         .map(|i| Item {
             title: i.item_title.or(i.album_title).unwrap_or_else(|| "(sans titre)".into()),
             artist: i.band_name.unwrap_or_default(),
-            url: i.item_url,
+            url: i.item_url.filter(|u| crate::bandcamp::is_https(u)), // part vers le navigateur et vers `fetch_page` : https seulement
             kind: ItemKind::from_list_type(&i.tralbum_type.or(i.item_type).unwrap_or_default()),
             art_url: i.item_art_url.filter(|u| u.starts_with("https://")).or_else(|| {
                 let id = match i.item_art_id? {
@@ -251,7 +251,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn cookie_only_goes_to_bandcamp_over_https() {
+    fn cookie_envoye_seulement_a_bandcamp_en_https() {
         assert!(cookie_target_ok("https://bandcamp.com/api/fan/2/collection_summary"));
         assert!(cookie_target_ok("https://noah390.bandcamp.com/album/lacunae"));
         assert!(!cookie_target_ok("http://bandcamp.com/api/x"), "pas de http en clair");
@@ -263,7 +263,7 @@ mod tests {
     }
 
     #[test]
-    fn redirect_policy() {
+    fn politique_de_redirection() {
         assert!(redirect_keeps_semantics(301, "GET"));
         assert!(redirect_keeps_semantics(302, "GET"));
         assert!(redirect_keeps_semantics(307, "POST"));
@@ -274,14 +274,14 @@ mod tests {
     }
 
     #[test]
-    fn fan_from_summary() {
+    fn fan_depuis_le_resume() {
         let f = parse_fan(r#"{"fan_id":42,"collection_summary":{"fan_id":42,"username":"bob","url":"https://bandcamp.com/bob"}}"#).unwrap();
         assert_eq!((f.id, f.username.as_str()), (42, "bob"));
         assert!(parse_fan(r#"{"error":true}"#).is_err());
     }
 
     #[test]
-    fn art_url_variants() {
+    fn variantes_d_adresse_de_pochette() {
         let p = parse_page(r#"{"items":[{"item_art_id":123},{"item_art_id":"456"},{"item_art_url":"https://f4.bcbits.com/img/a9_9.jpg","item_art_id":1},{"item_art_id":"x/../y"}]}"#).unwrap();
         let u: Vec<_> = p.items.iter().map(|i| i.art_url.clone()).collect();
         assert_eq!(u[0].as_deref(), Some("https://f4.bcbits.com/img/a123_9.jpg"));
@@ -291,7 +291,19 @@ mod tests {
     }
 
     #[test]
-    fn page_parsing_is_lenient() {
+    fn adresses_des_elements_en_https_seulement() {
+        let p = parse_page(
+            r#"{"items":[{"item_title":"A","item_url":"http://noah390.bandcamp.com/album/a"},
+                          {"item_title":"B","item_url":"javascript:alert(1)"},
+                          {"item_title":"C","item_url":"https://noah390.bandcamp.com/album/c"}]}"#,
+        )
+        .unwrap();
+        let urls: Vec<_> = p.items.iter().map(|i| i.url.as_deref()).collect();
+        assert_eq!(urls, [None, None, Some("https://noah390.bandcamp.com/album/c")]);
+    }
+
+    #[test]
+    fn analyse_de_page_tolerante() {
         let p = parse_page(
             r#"{"items":[{"item_title":"Lacunae","band_name":"Noah","item_url":"https://noah390.bandcamp.com/album/lacunae","tralbum_type":"a","extra":1},
                           {"album_title":"Autre","tralbum_type":"t"}],"last_token":"1:2:a::","more_available":true}"#,

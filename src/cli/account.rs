@@ -16,7 +16,7 @@ pub(crate) fn offline_cmd(max: usize) -> Result<()> {
     let acc = Account::new(&identity);
     let (fan, _) = acc.fan()?;
     println!("Pré-téléchargement hors ligne pour {} (max {max} éléments par liste) …", fan.username);
-    let n = library::prefetch_offline(Some(&identity), fan.id, max)?;
+    let n = library::prefetch_offline(Some(&identity), fan.id, max);
     match library::cache_dir() {
         Some(dir) => println!("{n} élément(s) parcourus ; caches dans {} (albums/, covers/).", dir.display()),
         None => println!("{n} élément(s) parcourus."),
@@ -60,7 +60,7 @@ pub(crate) fn login(force: bool) -> Result<()> {
     // enregistré, jamais de mot de passe.
     println!("Dans ton navigateur connecté à Bandcamp : outils de développement → Stockage (Firefox)");
     println!("ou Application (Chromium) → Cookies → https://bandcamp.com → copie la valeur de « identity ».");
-    let identity = secrets::clean(&read_secret("Valeur du cookie (saisie masquée) : ")?);
+    let identity = secrets::clean(&read_secret("Valeur du cookie (saisie masquée) : ")?)?;
     if identity.is_empty() {
         bail!("rien de collé");
     }

@@ -7,7 +7,8 @@
 //! entrée est résolue en pistes en rechargeant sa page, comme un album direct.
 //!
 //! Contenu (les noms publics sont ré-exportés explicitement ci-dessous) :
-//! - ici : `LocalEntry` / `LocalPlaylist` / `LocalDb`, lecture et écriture du fichier (`load`, `save`), `album_urls` ;
+//! - ici : `LocalEntry` / `LocalPlaylist` / `LocalDb`, lecture du fichier (`load` ; son écriture est privée et passe par `ops.rs`,
+//!   sous verrou), `album_urls` ;
 //! - `ops.rs` : créer, ajouter, retirer, déplacer, renommer et lire (`create`, `add_entry`, `remove_entry`, `move_entry`,
 //!   `move_playlist`, `remove_playlist`, `rename`, `get`) ;
 //! - `resolve.rs` : `entry_from_url` (page → entrée) et `load_as_album` (playlist → pistes jouables, pages rechargées en parallèle).
@@ -114,15 +115,12 @@ pub fn load() -> Result<LocalDb> {
     load_in(&config_base()?)
 }
 
+/// Écrit la base (écriture atomique, droits 0600). Privée : les opérations de `ops.rs` l'appellent sous `store_lock`, après avoir lu
+/// la base dans le même cycle (voir `THREADS.md`, règle 1).
 fn save_in(base: &Path, db: &LocalDb) -> Result<()> {
     // Écriture atomique, fichier créé directement en 0600 (plus de fenêtre où il serait lisible par tous).
     crate::fsutil::save_private_durable(&db_path_in(base), &serde_json::to_vec_pretty(db)?)?;
     Ok(())
-}
-
-/// Enregistre la base des playlists locales (écriture atomique, droits 0600).
-pub fn save(db: &LocalDb) -> Result<()> {
-    save_in(&config_base()?, db)
 }
 
 fn clean_name(name: &str) -> Result<String> {
