@@ -19,11 +19,33 @@ Page de référence : qui possède quoi, qui parle à qui, et quels verrous ne j
 - **Interface → thread audio** : `mpsc::Sender<Cmd>` (`events.rs`). Une commande n'attend jamais de réponse.
 - **Thread audio → interface** et **tout fil de fond → interface** : `async_channel::Sender<Event>`, traité par `handlers/` sur le fil
   GTK. Depuis un fil : `send_blocking` (ou `spawn_event`) ; depuis le fil GTK : `try_send`, jamais `send_blocking`.
-- **Bouton « Annuler » du bandeau → fil de téléchargement** : `Arc<AtomicBool>` (`Ui::batch_stop`), lu entre deux pistes (`download_album_with`).
+- **Bouton « Annuler » du bandeau → fil de téléchargement** : `Arc<AtomicBool>` (`ui.download.batch_stop`), lu entre deux pistes (`download_album_with`).
 - **Fils de chargement → `Player`** : un canal `mpsc` interne. Chaque demande de lecture porte un numéro (`ticket`) ; le résultat d'une
-  demande abandonnée (nouvelle demande, arrêt, nouvelle file) est ignoré à son arrivée.
-- **Fin de fil de fond qui relâche un verrou logique** : `spawn_guarded` (`background.rs`) quand le fil n'envoie que l'événement de fin, sinon `DoneGuard` (`guard.rs`) directement, pour que l'événement de fin parte même si le fil
-  panique. Sans lui, l'interface reste bloquée jusqu'au redémarrage.
+  demande abandonnée (nouvelle demande, arrêt, nouvelle file) est ignoré à son arrivée, et le fil, qui compare son `ticket` au numéro
+  vivant (`Requests::live_ticket`) avant d'ouvrir une connexion, ne télécharge plus la piste.
+
+## Lancer un travail de fond dans l'interface
+
+Source unique de ces règles : `CLAUDE.md`, `docs/INTERFACE-GTK.md` et `docs/RECETTES.md` y renvoient. Elles valent pour le **binaire GTK**
+(`src/bin/bandoxyde-gtk/`), dont le fil principal ne doit jamais bloquer (réseau, disque, trousseau D-Bus). Les helpers sont dans
+`background.rs` ; on n'écrit pas à la main un `thread::spawn` + `send_blocking`, ni un `thread::spawn` + `async_channel::bounded(1)` +
+`glib::spawn_future_local`.
+
+| Besoin | Helper |
+|---|---|
+| Un seul événement à la fin | `spawn_event(&ev_tx, move \|\| -> Event { … })` |
+| Plusieurs événements (progression, puis résultat), sans verrou à relâcher | `spawn_events(&ev_tx, move \|ev_tx\| …)` |
+| Le fil doit relâcher un verrou logique (`downloading`, `syncing`, `busy`) même s'il panique, et n'a qu'un résultat à rendre | `spawn_guarded(&ev_tx, end, work)` : tu donnes l'événement de fin et le travail |
+| Idem, mais plusieurs événements ou arrêt demandé | `DoneGuard` (`guard.rs`) créée dans le thread avec l'état d'échec ; remplace-la par le résultat (`*garde = résultat`) et n'envoie pas toi-même l'événement de fin : la garde l'envoie à sa destruction |
+| Le résultat ne peut pas voyager dans un `Event` (une fermeture qui capture des widgets ou des `Rc` le traite) | `spawn_then(work, then)` : le thread ne reçoit que `work`, `then` reste sur le fil GTK |
+| Écrire un réglage, ou un autre travail facultatif sans rien à rapporter | `spawn_save(move \|\| config::set_…(…))` |
+
+- Un `thread::spawn` nu ne reste que pour les workers longs (`collection/workers.rs`, `downloads/mod.rs` (`start_download`), pochettes, audio).
+- Le thread ne capture ni widget ni `Rc` (non `Send`) ; son résultat revient par `Event`, traité par `handlers/` sur le fil GTK.
+- Une lecture dont une réponse périmée doit être écartée : un numéro de génération dans l'`Event`, comparé dans le gestionnaire
+  (`Event::LocalPlaylists`, `PlaylistView::next_local_generation`).
+- Le noyau (`src/`) et le client terminal lancent leurs threads directement par `std::thread::spawn` (`infocache.rs`, `player/mod.rs`…), avec
+  les verrous et l'ordre de cette page.
 
 ## Verrous et état global du noyau
 
@@ -39,6 +61,7 @@ données protégées sont des caches, des compteurs ou des fichiers écrits de f
 | `PACING` | Cadence minimale des requêtes et pause après un 429 | `bandcamp/http.rs` |
 | `RATE_LIMIT_HOOK` | Rappel « Bandcamp limite les requêtes » (toast) | `bandcamp/http.rs` |
 | `IN_FLIGHT` | Pages en cours de chargement (pas de doublon) | `infocache.rs` |
+| `ACTIVE_LOADS` (`AtomicUsize`, pas un verrou) | Nombre de chargements d'infos d'album en arrière-plan (plafond `MAX_BACKGROUND_LOADS`) ; une `Slot` rend sa place à la destruction | `infocache.rs` |
 | `CURSORS` | Curseurs de pagination de la dernière recherche Explorer | `discover/web.rs` |
 | `Prefetch.slot`, `.fails`, `.inflight` | Octets pré-téléchargés de la piste suivante, échecs, téléchargements en cours | `player/prefetch.rs` |
 
@@ -58,9 +81,10 @@ données protégées sont des caches, des compteurs ou des fichiers écrits de f
 5. **Le `Prefetch` ne prend qu'un verrou à la fois** (`slot`, `fails` ou `inflight`) : ne pas les imbriquer. `take_or_wait` attend un
    pré-téléchargement en cours par sondage (sommeil entre deux essais, aucun verrou tenu) ; le fil de pré-téléchargement dépose ses octets
    (`put`) AVANT de lever sa réservation (`end`), et lève toujours celle-ci, même sur panique.
-6. **Un nouveau thread qui parle à l'interface passe par `Event`** (`spawn_event` ou `spawn_events`, ou `spawn_guarded` / `DoneGuard` s'il relâche un verrou logique), ou par
-   `spawn_then` quand le résultat doit atteindre une fermeture du fil GTK (le thread ne reçoit que `work`, la fermeture `then` reste sur le
-   fil GTK). Le thread ne capture ni widget ni `Rc` (non `Send`).
+6. **Un nouveau thread qui parle à l'interface passe par `Event`**, avec le helper de « Lancer un travail de fond dans l'interface » (ci-dessus). Le thread ne capture ni widget ni `Rc` (non `Send`).
 7. **Un nouveau `static` ou `Mutex` global** s'ajoute à la table ci-dessus, avec son ordre vis-à-vis des autres verrous.
 8. **Pauses vers Bandcamp** : la cadence des requêtes est appliquée à chaque requête ; les travaux de fond qui en enchaînent des
    centaines appellent `bandcamp::bulk_pause()` entre deux éléments. Pas de `sleep` propre à un module.
+9. **Pas de fil par élément dans un travail de fond** : un travail qui enchaîne des centaines d'adresses charge dans son propre thread
+   (`infocache::prefetch_now`), pas par `infocache::prefetch`, qui lance un fil et rend la main : les fils s'empileraient pendant une
+   pause après un 429. `infocache::prefetch` et `refresh` sont plafonnés (`MAX_BACKGROUND_LOADS`) : au-delà, la demande est abandonnée.

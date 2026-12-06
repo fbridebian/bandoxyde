@@ -4,7 +4,7 @@ use crate::prelude::*;
 
 /// Lecteurs de fond : lieux d'artistes et tags d'albums (résultats, fins de lecture, reprise des clés en attente).
 pub(super) fn on_bg_reads(ui: &Ui, ev: Event) {
-    let Ui { toasts, col_view, wish_view, feed_view, ev_tx, .. } = ui;
+    let Ui { toasts, ev_tx, pages: PageViews { col_view, wish_view, feed_view, .. }, .. } = ui;
     match ev {
         Event::Location(origin, result) => {
             let locs = &col_view.locs; // même table pour Collection et Souhaits
@@ -80,7 +80,7 @@ pub(super) fn on_bg_reads(ui: &Ui, ev: Event) {
 
 /// Collection, Souhaits et playlists du compte.
 pub(super) fn on_lists(ui: &Ui, ev: Event) {
-    let Ui { toasts, state, col_view, wish_view, pl_view, offline_prefetched, .. } = ui;
+    let Ui { toasts, state, offline_prefetched, pages: PageViews { col_view, wish_view, pl_view, .. }, .. } = ui;
     match ev {
         Event::ListMsg { kind, msg } => {
             // Message tardif d'une session déjà fermée : on l'ignore.

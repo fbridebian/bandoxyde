@@ -129,17 +129,20 @@ fn post(url: &str, fields: &[(&'static str, String)], identity: &str) -> Result<
     Ok(resp.into_string()?)
 }
 
+/// Nombre d'envois d'une demande : le premier, puis un seul nouvel essai avec le jeton (`crumb`) que Bandcamp renvoie quand il rejette le premier.
+const MAX_SUBMIT_ATTEMPTS: usize = 2;
+
 /// Envoie la demande de `action` pour la page `page_url` (le crumb est relu dans la page, avec la session).
 fn submit(action: Action, page_url: &str, identity: &str, fan_id: i64) -> Result<()> {
     let html = bandcamp::fetch_page(page_url, Some(identity))?;
     let target = parse_target_for(&html, page_url, action)?;
     let mut crumb = target.crumb.clone();
-    for attempt in 0..2 {
+    for attempt in 1..=MAX_SUBMIT_ATTEMPTS {
         let body = post(action.url(), &form_fields(&target, fan_id, &crumb), identity)?;
         match interpret(&body) {
             Reply::Done => return Ok(()),
-            Reply::Retry(c) if attempt == 0 => crumb = c,
-            Reply::Retry(_) => bail!("Bandcamp a refusé la demande deux fois (jeton rejeté)"),
+            Reply::Retry(c) if attempt < MAX_SUBMIT_ATTEMPTS => crumb = c,
+            Reply::Retry(_) => bail!("Bandcamp a refusé la demande malgré un nouveau jeton"),
             Reply::Refused(s) => bail!("réponse inattendue de Bandcamp : {s}"),
         }
     }

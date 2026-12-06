@@ -286,7 +286,7 @@ const SHORTCUTS: [(&str, &[(&str, &str)]); 2] = [
     (
         "Navigation",
         &[
-            ("Ctrl+1 … Ctrl+7", "Lecteur, Flux, Collection, Souhaits, Playlists, Téléchargés, Explorer"),
+            ("Ctrl+1 … Ctrl+7", "Lecteur, Explorer, Flux, Collection, Souhaits, Playlists, Téléchargés"),
             ("Ctrl+F", "Rechercher dans l'onglet affiché"),
             ("Échap", "Vider la recherche et les filtres de l'onglet affiché"),
         ],

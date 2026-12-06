@@ -100,15 +100,22 @@ fn path(kind: ListKind, fan_id: i64) -> Option<PathBuf> {
 /// des `max` premières entrées de la collection et des souhaits (déjà en cache disque :
 /// rien n'est retéléchargé). Une petite pause entre deux téléchargements réseau
 /// pour rester discret avec Bandcamp. Renvoie le nombre d'éléments parcourus.
+///
+/// Le travail dure plusieurs minutes : la génération des caches (`generation`) est relevée au départ et comparée avant chaque élément. Si
+/// `clear` est passé entre-temps (déconnexion), la boucle s'arrête sans rien envoyer de plus avec l'ancien cookie.
 pub fn prefetch_offline(identity: Option<&str>, fan_id: i64, max: usize) -> usize {
+    let started = generation();
     let mut n = 0;
     for kind in [ListKind::Collection, ListKind::Wishlist] {
         let Some(cached) = load(kind, fan_id) else { continue };
         for it in cached.items.iter().take(max) {
+            if generation() != started {
+                return n; // déconnexion pendant le pré-téléchargement : on abandonne
+            }
             let mut reseau = false;
             if let Some(u) = &it.url {
                 if !crate::infocache::cached(u) {
-                    crate::infocache::prefetch(u, identity);
+                    crate::infocache::prefetch_now(u, identity); // dans ce thread : une requête à la fois
                     reseau = true;
                 }
             }
@@ -182,8 +189,8 @@ fn write_if(epoch: &AtomicU64, expected: u64, write: impl FnOnce() -> Result<()>
 
 /// Supprime tout ce que le compte a laissé en cache (à la déconnexion) : listes, tags (ils révèlent le contenu de la collection), lieux
 /// (les artistes suivis), infos d'album (`infocache`, alimentées par le pré-téléchargement) et pochettes. Les écritures de fond encore en
-/// cours sont neutralisées par la génération (`write_if_current`) ; les infos d'album et les pochettes, écrites fichier par fichier, ne
-/// sont pas gardées : un fichier arrivé pendant l'effacement peut rester, sans rien révéler de plus qu'une pochette ou un album.
+/// cours sont neutralisées par la génération (`write_if_current`), y compris celles d'`infocache` et de `covers` ; le pré-téléchargement
+/// (`prefetch_offline`) s'arrête de lui-même. Seule une écriture déjà commencée au moment de l'effacement peut encore laisser un fichier.
 pub fn clear() {
     {
         let _guard = crate::fsutil::store_lock();

@@ -12,6 +12,8 @@
 use crate::bandcamp::Track;
 use anyhow::{anyhow, Result};
 use std::collections::VecDeque;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 
 /// Avancement d'une demande de lecture (`Player::request_play`, `request_next`, `request_previous`) ou de son chargement (`poll_load`).
 #[derive(Debug)]
@@ -66,6 +68,8 @@ struct Pending {
 pub(crate) struct Requests {
     pending: Option<Pending>,
     ticket: u64,
+    /// Copie partagée du numéro de la demande vivante (voir `live_ticket`) : celui de la dernière demande, changé par une annulation.
+    live: Arc<AtomicU64>,
     skipped: Vec<String>,
 }
 
@@ -75,9 +79,17 @@ impl Requests {
         self.pending.is_some()
     }
 
+    /// Numéro de la demande vivante, lisible depuis un fil de chargement : tant qu'il vaut le `ticket` du fil, la demande n'a été ni
+    /// remplacée ni annulée. Un fil dont le numéro a changé n'a plus de raison de toucher au réseau ; son résultat serait ignoré.
+    pub(crate) fn live_ticket(&self) -> Arc<AtomicU64> {
+        self.live.clone()
+    }
+
     /// Abandonne la demande en attente (la lecture en cours n'est pas touchée).
     pub(crate) fn cancel(&mut self) {
         self.pending = None;
+        self.ticket += 1; // plus aucun fil en cours ne porte le numéro vivant
+        self.live.store(self.ticket, Ordering::SeqCst);
     }
 
     /// Titres des pistes sautées par la dernière demande (flux illisible), vidés au passage.
@@ -88,6 +100,7 @@ impl Requests {
     /// Ouvre une demande : `todo` = pistes à essayer dans l'ordre. Elle abandonne la précédente.
     pub(crate) fn begin<D: Deck>(&mut self, deck: &mut D, todo: Vec<(usize, Nav)>, skip_errors: bool, auto: bool) -> Progress {
         self.ticket += 1;
+        self.live.store(self.ticket, Ordering::SeqCst);
         self.skipped.clear();
         self.pending = Some(Pending { ticket: self.ticket, todo: todo.into(), skip_errors, auto });
         self.advance(deck)
@@ -236,6 +249,22 @@ mod tests {
     }
 
     const FWD: Nav = Nav::Forward;
+
+    #[test]
+    fn numero_vivant_suit_la_derniere_demande_et_son_annulation() {
+        let mut d = fake(3, &[], &[]); // aucune piste prête : chaque demande lance un chargement
+        let mut r = Requests::default();
+        let live = r.live_ticket();
+        r.begin(&mut d, vec![(0, FWD)], false, false);
+        let premier = d.spawned[0].0;
+        assert_eq!(live.load(Ordering::SeqCst), premier, "la demande en cours est la vivante");
+        r.begin(&mut d, vec![(1, FWD)], false, false);
+        let second = d.spawned[1].0;
+        assert_ne!(live.load(Ordering::SeqCst), premier, "une nouvelle demande abandonne la précédente");
+        assert_eq!(live.load(Ordering::SeqCst), second);
+        r.cancel();
+        assert_ne!(live.load(Ordering::SeqCst), second, "une annulation abandonne la demande en cours");
+    }
 
     #[test]
     fn piste_deja_prete_demarre_aussitot() {

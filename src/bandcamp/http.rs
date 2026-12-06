@@ -286,12 +286,15 @@ pub(crate) fn absolute_https(page_url: &str, link: &str) -> Option<String> {
     (link.starts_with('/') || link.starts_with("http")).then(|| join_location(page_url, link)).filter(|u| u.starts_with("https://"))
 }
 
+/// Nombre maximal de redirections suivies à la main par une requête (`fetch_page`, `Account::request_as`) : au-delà, « trop de redirections ».
+pub(crate) const MAX_REDIRECTS: usize = 5;
+
 /// Télécharge une page HTML. Le cookie `identity` n'est joint que pour les domaines bandcamp.com (`is_cookie_target`) ;
-/// les redirections sont suivies à la main (6 au plus).
+/// les redirections sont suivies à la main (`MAX_REDIRECTS` au plus).
 pub fn fetch_page(url: &str, identity: Option<&str>) -> Result<String> {
     let agent = agent_noredir();
     let mut current = url.to_string();
-    for _ in 0..6 {
+    for _ in 0..=MAX_REDIRECTS {
         // La requête est reconstruite à chaque essai (retry 429) : `call()` la consomme.
         let resp = call_with_retry(|| with_session(agent.get(&current), identity.filter(|_| is_cookie_target(&current))).call(), true)?;
         if (300..400).contains(&resp.status()) {
@@ -325,8 +328,9 @@ pub fn post_json(url: &str, body: &str) -> Result<String> {
 }
 
 /// Taille maximale acceptée pour un flux ou une pochette téléchargés en mémoire (garde-fou : un serveur défaillant
-/// ne doit pas pouvoir remplir la RAM). Large : ≈ 4 h de mp3 en 128 kb/s.
-const MAX_DOWNLOAD_BYTES: u64 = 256 << 20;
+/// ne doit pas pouvoir remplir la RAM). Large : ≈ 4 h de mp3 en 128 kb/s. Aussi le plafond de lecture d'une piste locale
+/// (`player/prefetch.rs`) : un mp3 téléchargé doit rester lisible.
+pub(crate) const MAX_DOWNLOAD_BYTES: u64 = 256 << 20;
 /// Plafond (en octets) de la réservation du tampon d'après la taille annoncée : évite les réallocations successives sans se fier
 /// aveuglément à un `Content-Length` démesuré.
 const PREALLOC_MAX_BYTES: u64 = 64 << 20;
@@ -344,6 +348,12 @@ fn read_capped(r: impl Read, max: u64, capacity_hint: usize) -> Result<Vec<u8>> 
 
 /// Télécharge un flux audio en mémoire (mp3 128k : quelques Mo), dans la limite de `MAX_DOWNLOAD_BYTES`.
 pub fn download(url: &str) -> Result<Vec<u8>> {
+    download_capped(url, MAX_DOWNLOAD_BYTES)
+}
+
+/// Comme `download`, avec un plafond `max` (en octets) choisi par l'appelant : une ressource petite par nature (une pochette) ne doit pas
+/// pouvoir occuper la mémoire jusqu'à la taille permise pour un flux audio.
+pub(crate) fn download_capped(url: &str, max: u64) -> Result<Vec<u8>> {
     if !is_https(url) {
         bail!("adresse non sécurisée refusée (https attendu)");
     }
@@ -351,11 +361,11 @@ pub fn download(url: &str) -> Result<Vec<u8>> {
         call_with_retry(|| with_session(agent_stream().get(url), None).call(), false).with_context(|| "téléchargement du flux échoué")?;
     // Taille annoncée : sert à réserver le tampon (borné par `PREALLOC_MAX_BYTES`).
     let declared = resp.header("Content-Length").and_then(|v| v.trim().parse::<u64>().ok());
-    if declared.is_some_and(|n| n > MAX_DOWNLOAD_BYTES) {
-        bail!("fichier distant trop volumineux (plus de {} Mo) : téléchargement abandonné", MAX_DOWNLOAD_BYTES >> 20);
+    if declared.is_some_and(|n| n > max) {
+        bail!("fichier distant trop volumineux (plus de {} Mo) : téléchargement abandonné", max >> 20);
     }
     let hint = declared.unwrap_or(0).min(PREALLOC_MAX_BYTES) as usize;
-    read_capped(resp.into_reader(), MAX_DOWNLOAD_BYTES, hint)
+    read_capped(resp.into_reader(), max, hint)
 }
 
 #[cfg(test)]
@@ -380,6 +390,8 @@ mod tests {
         }
         // `download` refuse sans toucher au réseau.
         let e = download("http://192.168.0.1/flux.mp3").unwrap_err();
+        assert!(format!("{e:#}").contains("https attendu"), "{e:#}");
+        let e = download_capped("http://192.168.0.1/pochette.jpg", 1024).unwrap_err();
         assert!(format!("{e:#}").contains("https attendu"), "{e:#}");
     }
 

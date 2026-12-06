@@ -1,0 +1,204 @@
+{
+ "resultCount": 6585539,
+ "batchResultCount": 4,
+ "discoverSpecId": 1,
+ "isFollowingDiscoverSpec": null,
+ "cursor": "AoMIQvAKPXin/4ueogMrYTE5MzQzNDIwMjY=",
+ "results": [
+  {
+   "itemId": 3039092472,
+   "itemType": "a",
+   "resultType": "a",
+   "title": "Entropy",
+   "itemUrl": "https://kinggizzard.bandcamp.com/album/entropy?from=discover_page",
+   "primaryImage": {
+    "imageId": 743692592,
+    "isArt": true
+   },
+   "addlImages": null,
+   "bandId": 2632533392,
+   "albumArtist": null,
+   "bandName": "King Gizzard & The Lizard Wizard",
+   "bandUrl": "https://kinggizzard.bandcamp.com?from=discover_page",
+   "isFreeDownload": false,
+   "isSetPrice": false,
+   "price": {
+    "amount": 0,
+    "currency": "AUD",
+    "is_money": true
+   },
+   "bandGenreId": 2,
+   "bandLocation": "Melbourne, Australia",
+   "isAlbumPreorder": false,
+   "releaseDate": "2026-12-04 00:00:00 UTC",
+   "trackCount": 8,
+   "duration": 2478.0,
+   "isWishlisted": null,
+   "isOwned": null,
+   "packageInfo": null,
+   "bandImage": {
+    "imageId": 39319826,
+    "isArt": false
+   },
+   "isFollowingBand": null
+  },
+  {
+   "itemId": 3490671532,
+   "itemType": "a",
+   "resultType": "a",
+   "title": "An Undying Love For A Burning World",
+   "itemUrl": "https://neurosis.bandcamp.com/album/an-undying-love-for-a-burning-world?from=discover_page",
+   "primaryImage": {
+    "imageId": 3310773467,
+    "isArt": true
+   },
+   "addlImages": null,
+   "bandId": 2670169899,
+   "albumArtist": null,
+   "bandName": "Neurosis",
+   "bandUrl": "https://neurosis.bandcamp.com?from=discover_page",
+   "isFreeDownload": false,
+   "isSetPrice": false,
+   "price": {
+    "amount": 0,
+    "currency": "USD",
+    "is_money": true
+   },
+   "bandGenreId": 18,
+   "bandLocation": "",
+   "isAlbumPreorder": false,
+   "releaseDate": "2026-03-20 00:00:00 UTC",
+   "trackCount": 8,
+   "duration": 3814.0,
+   "isWishlisted": null,
+   "isOwned": null,
+   "packageInfo": [
+    {
+     "packageId": 482172535,
+     "format": "cd",
+     "isDigitalIncluded": true,
+     "imageId": 43512272,
+     "isPreorder": false,
+     "isSetPrice": false,
+     "typeId": 1,
+     "title": "Neurosis: An Undying Love For A Burning World CD",
+     "price": {
+      "amount": 1641,
+      "currency": "USD",
+      "is_money": true
+     }
+    },
+    {
+     "packageId": 3254424701,
+     "format": "cassette",
+     "isDigitalIncluded": true,
+     "imageId": 43512391,
+     "isPreorder": false,
+     "isSetPrice": false,
+     "typeId": 3,
+     "title": "Neurosis: An Undying Love For A Burning World Cassette Tape",
+     "price": {
+      "amount": 1756,
+      "currency": "USD",
+      "is_money": true
+     }
+    }
+   ],
+   "bandImage": {
+    "imageId": 43547393,
+    "isArt": false
+   },
+   "isFollowingBand": null
+  },
+  {
+   "itemId": 1079093332,
+   "itemType": "a",
+   "resultType": "a",
+   "title": "Coat of Many Colors",
+   "itemUrl": "https://imwithher.bandcamp.com/album/coat-of-many-colors?from=discover_page",
+   "primaryImage": {
+    "imageId": 2757130811,
+    "isArt": true
+   },
+   "addlImages": null,
+   "bandId": 2364995267,
+   "albumArtist": "Brandi Carlile and I'm With Her",
+   "bandName": "I’m With Her",
+   "bandUrl": "https://imwithher.bandcamp.com?from=discover_page",
+   "isFreeDownload": false,
+   "isSetPrice": false,
+   "price": {
+    "amount": 800,
+    "currency": "USD",
+    "is_money": true
+   },
+   "bandGenreId": 12,
+   "bandLocation": "",
+   "isAlbumPreorder": false,
+   "releaseDate": "2026-12-04 00:00:00 UTC",
+   "trackCount": 3,
+   "duration": 729.0,
+   "isWishlisted": null,
+   "isOwned": null,
+   "packageInfo": [
+    {
+     "packageId": 694037564,
+     "format": "tshirt",
+     "isDigitalIncluded": true,
+     "imageId": 48963332,
+     "isPreorder": false,
+     "isSetPrice": false,
+     "typeId": 19,
+     "title": "Coat of Many Colors Tee",
+     "price": {
+      "amount": 4000,
+      "currency": "USD",
+      "is_money": true
+     }
+    }
+   ],
+   "bandImage": {
+    "imageId": 38928575,
+    "isArt": false
+   },
+   "isFollowingBand": null
+  },
+  {
+   "itemId": 906556565,
+   "itemType": "a",
+   "resultType": "a",
+   "title": "Refractions - A Tribute To Starcadian",
+   "itemUrl": "https://neotropolisrecords.bandcamp.com/album/refractions-a-tribute-to-starcadian?from=discover_page",
+   "primaryImage": {
+    "imageId": 1987252940,
+    "isArt": true
+   },
+   "addlImages": null,
+   "bandId": 896529413,
+   "albumArtist": "Various Artists",
+   "bandName": "Neotropolis Records",
+   "bandUrl": "https://neotropolisrecords.bandcamp.com?from=discover_page",
+   "isFreeDownload": false,
+   "isSetPrice": false,
+   "price": {
+    "amount": 900,
+    "currency": "USD",
+    "is_money": true
+   },
+   "bandGenreId": 0,
+   "bandLocation": "",
+   "isAlbumPreorder": false,
+   "releaseDate": "2026-12-04 00:00:00 UTC",
+   "trackCount": 15,
+   "duration": 3716.0,
+   "isWishlisted": null,
+   "isOwned": null,
+   "packageInfo": null,
+   "bandImage": {
+    "imageId": 48008424,
+    "isArt": false
+   },
+   "isFollowingBand": null
+  }
+ ]
+}

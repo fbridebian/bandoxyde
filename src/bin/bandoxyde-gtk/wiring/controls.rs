@@ -87,7 +87,7 @@ pub(crate) fn wire_volume(ui: &Ui) {
 
 /// Barre de progression : déplacement dans le morceau, temporisé.
 pub(crate) fn wire_progress(ui: &Ui) {
-    let Ui { seeking, tx, .. } = ui.clone();
+    let Ui { tx, playback: PlaybackState { seeking, .. }, .. } = ui.clone();
     let PlayerBar { elapsed, progress, .. } = ui.bar.as_ref().clone();
     // --- Barre de progression : `change_value` ne se déclenche que sur action de
     // l'utilisateur. On temporise pour ne chercher qu'une fois quand on glisse.
@@ -132,7 +132,9 @@ pub(crate) fn wire_progress(ui: &Ui) {
 /// Boutons « + » : ajout à une playlist locale (barre du bas et en-tête).
 pub(crate) fn wire_add_buttons(ui: &Ui) {
     let ui = ui.clone(); // valeur possédée : `glib::clone!` ne s'applique pas à une référence
-    let Ui { album_header, state, tracks, now_idx, current_page_url, ev_tx, .. } = ui.clone();
+    let Ui {
+        state, ev_tx, queue: QueueView { album_header, tracks, now_idx, .. }, playback: PlaybackState { current_page_url, .. }, ..
+    } = ui.clone();
     let add_now_btn = ui.bar.add_now_btn.clone();
     // --- « + » barre du bas : ajoute le morceau en cours (sa page /track/… si connue,
     // sinon l'album du morceau) à une playlist locale.
@@ -197,7 +199,7 @@ pub(crate) fn wire_add_buttons(ui: &Ui) {
 
 /// Recherche dans la file de lecture.
 pub(crate) fn wire_queue_search(ui: &Ui) {
-    let Ui { queue_search, tracks, rows, .. } = ui.clone();
+    let Ui { queue: QueueView { search: queue_search, tracks, rows, .. }, .. } = ui.clone();
     // --- Recherche dans la file de lecture (lignes filtrées, insensible casse/accents)
     queue_search.connect_search_changed(glib::clone!(
         #[strong]

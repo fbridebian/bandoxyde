@@ -126,7 +126,7 @@ pub(crate) fn toggle_wishlist(ui: &Ui, url: String, title: String) -> bool {
         let _ = ev_tx.try_send(Event::Info("Connecte-toi à Bandcamp pour gérer tes souhaits.".into()));
         return false;
     };
-    if ui.wish_view.has_url(&url) {
+    if ui.pages.wish_view.has_url(&url) {
         // Déjà dans les souhaits : on l'en retire.
         spawn_event(&ev_tx, move || {
             let r = bandoxyde::collect::remove_from_wishlist(&url, &identity, fan.id).map(|()| {
@@ -139,7 +139,7 @@ pub(crate) fn toggle_wishlist(ui: &Ui, url: String, title: String) -> bool {
         return true;
     }
     // Déjà connu côté appli : inutile de demander à Bandcamp.
-    if ui.col_view.has_url(&url) {
+    if ui.pages.col_view.has_url(&url) {
         let _ = ev_tx.try_send(Event::Info("Cet album est déjà dans ta collection.".into()));
         return false;
     }

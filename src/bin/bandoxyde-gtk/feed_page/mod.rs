@@ -7,105 +7,13 @@
 //! Le flux est lu à la première ouverture de l'onglet (voir `wire_feed`), pas au démarrage : il ne coûte aucune requête tant qu'on ne le
 //! consulte pas.
 
+mod filter;
+#[cfg(test)]
+mod tests;
+
 use crate::prelude::*;
-
-/// Filtre de la barre « Tout / Sorties / Suggestions ».
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum FeedFilter {
-    All,
-    Releases,
-    Suggestions,
-}
-
-impl FeedFilter {
-    /// Une histoire de cette nature passe-t-elle le filtre ?
-    fn keeps(self, kind: StoryKind) -> bool {
-        match self {
-            FeedFilter::All => true,
-            FeedFilter::Releases => kind == StoryKind::Release,
-            FeedFilter::Suggestions => kind == StoryKind::Suggestion,
-        }
-    }
-}
-
-/// Requêtes de filtre du Flux, lues à chaque évaluation du filtre (les trois textes sont déjà passés par `fold` ; vide = sans condition).
-struct FeedQueries {
-    kind: Cell<FeedFilter>,
-    /// Recherche libre (titre, artiste, catégorie).
-    words: RefCell<String>,
-    /// Lieu de l'artiste.
-    place: RefCell<String>,
-    /// Tag de l'album.
-    tag: RefCell<String>,
-}
-
-impl FeedQueries {
-    fn new() -> Self {
-        Self {
-            kind: Cell::new(FeedFilter::All),
-            words: RefCell::new(String::new()),
-            place: RefCell::new(String::new()),
-            tag: RefCell::new(String::new()),
-        }
-    }
-}
-
-/// Ce que les filtres savent d'une histoire, calculé une seule fois à son arrivée.
-struct FeedMeta {
-    kind: StoryKind,
-    /// Texte de recherche (titre, artiste, catégorie), passé par `fold`.
-    hay: String,
-    /// Adresse de la page de l'histoire : clé de ses tags.
-    url: String,
-    /// Clé de son artiste (`locations::artist_key`) : clé de son lieu ; `None` sans adresse exploitable.
-    artist_key: Option<String>,
-}
-
-impl FeedMeta {
-    fn of(s: &Story) -> Self {
-        let category = s.category.as_deref().unwrap_or_default();
-        Self {
-            kind: s.kind,
-            hay: text::fold(&format!("{} {} {category}", s.title, s.artist)),
-            url: s.url.clone(),
-            artist_key: locations::artist_key(&s.url),
-        }
-    }
-}
-
-/// `FeedMeta` des lignes du store : adresse de la ligne → (texte de sa ligne d'explication, `FeedMeta`). Deux lignes de même adresse
-/// (sortie et suggestion du même album) se distinguent par leur explication (`story_sub`).
-type MetaTable = HashMap<String, Vec<(String, FeedMeta)>>;
-
-/// Vrai si l'histoire passe le type, la recherche, le lieu et le tag demandés. Un lieu ou des tags pas encore lus ne correspondent pas
-/// dès qu'un lieu ou un tag est demandé (comme dans Collection et Souhaits).
-fn story_matches(m: &FeedMeta, q: &FeedQueries, locs: &LocFilter) -> bool {
-    q.kind.get().keeps(m.kind)
-        && text::words_match(&m.hay, &q.words.borrow())
-        && artist_location_matches(m.artist_key.as_deref(), &q.place.borrow(), locs)
-        && url_tags_match(Some(m.url.as_str()), &q.tag.borrow(), locs)
-}
-
-/// Filtre du store : retrouve l'histoire de chaque ligne dans `meta`, puis `story_matches`. Une ligne inconnue de la table est gardée.
-fn build_filter(q: &Rc<FeedQueries>, meta: &Rc<RefCell<MetaTable>>, locs: &Rc<LocFilter>) -> gtk::CustomFilter {
-    gtk::CustomFilter::new(glib::clone!(
-        #[strong]
-        q,
-        #[strong]
-        meta,
-        #[strong]
-        locs,
-        move |obj| {
-            let Some(o) = obj.downcast_ref::<glib::BoxedAnyObject>() else { return true };
-            let row = o.borrow::<ExplorerRow>();
-            let table = meta.borrow();
-            let Some(m) = table.get(row.url.as_str()).and_then(|v| v.iter().find(|e| e.0 == row.sub)).map(|e| &e.1) else {
-                return true;
-            };
-            story_matches(m, &q, &locs)
-        }
-    ))
-}
+pub(crate) use filter::FeedFilter;
+use filter::{build_filter, FeedMeta, FeedQueries, MetaTable};
 
 /// Onglet « Flux ».
 pub(crate) struct FeedView {
@@ -396,8 +304,7 @@ pub(crate) fn build_feed_page(covers: Rc<CoverCache>, locs: Rc<LocFilter>) -> Rc
     let kinds = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     kinds.append(&bar);
     kinds.append(&status);
-    let more_btn = gtk::Button::with_label("Charger plus");
-    more_btn.add_css_class("flat");
+    let more_btn = flat_label_button("Charger plus");
     more_btn.set_halign(gtk::Align::Center);
     more_btn.set_visible(false);
     let scrolled = list_frame(&view);
@@ -469,79 +376,4 @@ fn connect_signals(fv: &Rc<FeedView>) {
             debounce.call(FILTER_DEBOUNCE, move || fv.refilter());
         }
     ));
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn story(kind: StoryKind, artist: &str, category: Option<&str>, story_type: &str) -> Story {
-        Story {
-            kind,
-            title: "T".into(),
-            artist: artist.into(),
-            url: "https://x.bandcamp.com/album/t".into(),
-            item: ItemKind::Album,
-            art_url: None,
-            category: category.map(str::to_string),
-            date: None,
-            story_type: story_type.into(),
-        }
-    }
-
-    #[test]
-    fn la_sous_ligne_dit_pourquoi_l_entree_est_la() {
-        assert_eq!(story_sub(&story(StoryKind::Release, "Noah", None, "nr")), "Noah · Nouvelle sortie");
-        assert_eq!(story_sub(&story(StoryKind::Suggestion, "Ana", Some("ambient"), "")), "Ana · Suggéré dans « ambient »");
-        assert_eq!(story_sub(&story(StoryKind::Suggestion, "", None, "")), "Suggestion");
-        assert_eq!(story_sub(&story(StoryKind::Other, "Bob", None, "np")), "Bob · Autre activité (np)");
-    }
-
-    const URL: &str = "https://x.bandcamp.com/album/t";
-
-    /// Table avec le lieu de l'artiste de `URL` et les tags de `URL`.
-    fn locs(place: Option<&str>, tags: Option<&str>) -> LocFilter {
-        let key = locations::artist_key(URL).unwrap();
-        let map = place.map(|p| (key, (p.to_string(), text::fold(p)))).into_iter().collect();
-        let tags = tags.map(|t| (URL.to_string(), text::fold(t))).into_iter().collect();
-        LocFilter::new(map, tags)
-    }
-
-    /// Requêtes de filtre (le texte est passé par `fold`, comme le fait la saisie).
-    fn queries(kind: FeedFilter, words: &str, place: &str, tag: &str) -> FeedQueries {
-        let q = FeedQueries::new();
-        q.kind.set(kind);
-        *q.words.borrow_mut() = text::fold(words);
-        *q.place.borrow_mut() = text::fold(place);
-        *q.tag.borrow_mut() = text::fold(tag);
-        q
-    }
-
-    #[test]
-    fn recherche_lieu_et_tag_se_combinent_avec_le_filtre_de_type() {
-        let m = FeedMeta::of(&story(StoryKind::Suggestion, "Zoé", Some("ambient"), "df"));
-        let l = locs(Some("Paris, France"), Some("Ambient Drone"));
-        assert!(story_matches(&m, &queries(FeedFilter::All, "", "", ""), &l));
-        assert!(story_matches(&m, &queries(FeedFilter::Suggestions, "zoe ambient", "paris", "drone"), &l), "accents et catégorie");
-        assert!(!story_matches(&m, &queries(FeedFilter::Releases, "", "", ""), &l));
-        assert!(!story_matches(&m, &queries(FeedFilter::All, "lune", "", ""), &l));
-        assert!(!story_matches(&m, &queries(FeedFilter::All, "", "berlin", ""), &l));
-        assert!(!story_matches(&m, &queries(FeedFilter::All, "", "", "jazz"), &l));
-    }
-
-    #[test]
-    fn filtres_lieu_et_tag_attendent_les_lecteurs_de_fond() {
-        let m = FeedMeta::of(&story(StoryKind::Release, "Zoé", None, "nr"));
-        let unknown = locs(None, None);
-        assert!(story_matches(&m, &queries(FeedFilter::All, "", "", ""), &unknown));
-        assert!(!story_matches(&m, &queries(FeedFilter::All, "", "paris", ""), &unknown));
-        assert!(!story_matches(&m, &queries(FeedFilter::All, "", "", "drone"), &unknown));
-    }
-
-    #[test]
-    fn le_filtre_garde_les_bons_types() {
-        assert!(FeedFilter::All.keeps(StoryKind::Other));
-        assert!(FeedFilter::Releases.keeps(StoryKind::Release) && !FeedFilter::Releases.keeps(StoryKind::Suggestion));
-        assert!(FeedFilter::Suggestions.keeps(StoryKind::Suggestion) && !FeedFilter::Suggestions.keeps(StoryKind::Other));
-    }
 }

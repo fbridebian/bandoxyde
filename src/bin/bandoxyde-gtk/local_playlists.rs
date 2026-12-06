@@ -32,7 +32,7 @@ pub(crate) fn handle_local_action(ui: &Ui, download_local: &Rc<dyn Fn(String, Ve
     let ev_tx = &ui.ev_tx;
     match action {
         LocalAction::Download(name) => {
-            let albums = ui.pl_view.local_albums(&name).unwrap_or_default();
+            let albums = ui.pages.pl_view.local_albums(&name).unwrap_or_default();
             download_local(name, albums);
         }
         LocalAction::Rename(old) => rename_playlist_dialog(&ui.window, ev_tx, &old),

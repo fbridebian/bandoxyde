@@ -37,7 +37,14 @@ pub(crate) fn wire_explorer(ui: &Ui, act: &Actions) {
 
 /// Explorer : menu et ▶ des lignes, clic sur une ligne, clic sur le nom de l'artiste (en-tête du lecteur).
 fn wire_explorer_rows(ui: &Ui, act: &Actions) {
-    let Ui { album_header, explorer_view, view_stack, header_url, current_page_url, artist_guard, search_gen, ev_tx, .. } = ui.clone();
+    let Ui {
+        ev_tx,
+        queue: QueueView { album_header, .. },
+        pages: PageViews { explorer_view, view_stack, .. },
+        playback: PlaybackState { header_url, current_page_url, .. },
+        explorer: ExplorerState { artist_guard, search_gen, .. },
+        ..
+    } = ui.clone();
     let Actions { load_url, request_artist, .. } = act.clone();
     *explorer_view.row_menu.borrow_mut() = Some(make_row_menu(ui, act));
     // ▶ des lignes : album / morceau -> lecture ; artiste -> on lit d'abord la liste de ses sorties (réseau,
@@ -129,7 +136,8 @@ fn wire_explorer_rows(ui: &Ui, act: &Actions) {
 /// Explorer : champ de recherche de l'en-tête (avec debounce) et choix du type Tout / Artistes / Albums / Morceaux.
 /// Dès qu'on y saisit quelque chose, l'onglet Explorer passe au premier plan, sans attendre le délai.
 fn wire_explorer_search(ui: &Ui, act: &Actions) {
-    let Ui { explorer_view, artist_guard, search_gen, view_stack, .. } = ui.clone();
+    let Ui { pages: PageViews { explorer_view, view_stack, .. }, explorer: ExplorerState { artist_guard, search_gen, .. }, .. } =
+        ui.clone();
     let Actions { request_search, request_discover, .. } = act.clone();
     // Changer de genre dans une recherche relance la recherche (le filtre est côté serveur). Dans la vue d'un artiste,
     // le filtre est local et déjà appliqué par `explorer`.
@@ -202,7 +210,7 @@ fn wire_explorer_search(ui: &Ui, act: &Actions) {
 
 /// Explorer : filtres de « Découvrir » (tri, période, tag, lieu), actualisation et « Charger plus ».
 fn wire_explorer_filters(ui: &Ui, act: &Actions) {
-    let Ui { explorer_view, discover_next_page, ev_tx, .. } = ui.clone();
+    let Ui { ev_tx, pages: PageViews { explorer_view, .. }, explorer: ExplorerState { discover_next_page, .. }, .. } = ui.clone();
     let Actions { request_discover, .. } = act.clone();
     // Filtres discover : combos = relance page 0 ; champs texte = Entrée ; bouton refresh.
     for combo in [&explorer_view.sort, &explorer_view.time] {

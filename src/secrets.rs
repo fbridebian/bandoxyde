@@ -3,6 +3,10 @@
 //! D'abord le trousseau du système (Secret Service : GNOME Keyring, KWallet, KeePassXC…).
 //! S'il n'est pas disponible, repli sur un fichier en lecture seule pour l'utilisateur
 //! (`~/.config/bandoxyde/identity`, droits 0600).
+//!
+//! À la lecture, le fichier passe avant le trousseau : `save` le supprime chaque fois que l'écriture dans le trousseau réussit, donc un
+//! fichier présent est toujours plus récent que ce que le trousseau contient (une connexion faite pendant que le trousseau était
+//! verrouillé ou absent ne doit pas être masquée par l'ancien cookie qu'il garde).
 
 use anyhow::{bail, Context, Result};
 use std::fs;
@@ -54,13 +58,21 @@ fn check_cookie_value(value: &str) -> Result<()> {
 }
 
 /// Enregistre le cookie dans le trousseau du système, sinon dans un fichier 0600 (`Stored` dit où) ;
-/// un ancien fichier de repli est supprimé quand le trousseau convient.
+/// un ancien fichier de repli est supprimé quand le trousseau convient. Si ce fichier ne peut pas être supprimé, c'est une erreur : `load`
+/// le lirait avant le trousseau, et rendrait l'ancien cookie à la place du nouveau.
 pub fn save(identity: &str) -> Result<Stored> {
     let kr = keyring::Entry::new(SERVICE, USER).and_then(|e| e.set_password(identity));
     if kr.is_ok() {
         // Si un ancien fichier de repli existe, on le supprime : une seule copie du secret.
         if let Ok(p) = file_path() {
-            let _ = fs::remove_file(p);
+            match fs::remove_file(&p) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => bail!(
+                    "cookie enregistré dans le trousseau, mais {} n'a pas pu être supprimé ({e}) : ce fichier serait lu à la place",
+                    p.display()
+                ),
+            }
         }
         return Ok(Stored::Keyring);
     }
@@ -71,16 +83,17 @@ pub fn save(identity: &str) -> Result<Stored> {
     Ok(Stored::File(path))
 }
 
-/// Cookie enregistré (trousseau d'abord, puis fichier de repli) ; `None` s'il n'y en a pas.
+/// Cookie enregistré (fichier de repli d'abord, puis trousseau : voir l'en-tête du module) ; `None` s'il n'y en a pas.
 pub fn load() -> Option<String> {
-    if let Ok(pw) = keyring::Entry::new(SERVICE, USER).and_then(|e| e.get_password()) {
-        if !pw.is_empty() {
-            return Some(pw);
-        }
-    }
-    let s = fs::read_to_string(file_path().ok()?).ok()?;
-    let s = s.trim().to_string();
-    (!s.is_empty()).then_some(s)
+    let file = file_path().ok().and_then(|p| fs::read_to_string(p).ok());
+    prefer_file(file, || keyring::Entry::new(SERVICE, USER).and_then(|e| e.get_password()).ok())
+}
+
+/// Le contenu du fichier de repli s'il n'est pas vide, sinon ce que rend `keyring` (qui n'est même pas appelé dans le premier cas : pas de
+/// requête D-Bus ni de boîte de déverrouillage quand le fichier suffit).
+fn prefer_file(file: Option<String>, keyring: impl FnOnce() -> Option<String>) -> Option<String> {
+    let file = file.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+    file.or_else(|| keyring().filter(|pw| !pw.is_empty()))
 }
 
 /// Supprime le secret partout où il pourrait être (fichier de repli, puis trousseau). `Err` si une copie n'a pas pu être effacée : le
@@ -114,7 +127,21 @@ pub fn delete() -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::clean;
+    use super::{clean, prefer_file};
+
+    #[test]
+    fn le_fichier_de_repli_passe_avant_le_trousseau() {
+        // Fichier présent : il est plus récent que le trousseau (voir l'en-tête du module), et le trousseau n'est pas interrogé.
+        let got = prefer_file(Some("nouveau\n".into()), || panic!("le trousseau ne doit pas être interrogé"));
+        assert_eq!(got.as_deref(), Some("nouveau"));
+        // Fichier absent, vide ou blanc : le trousseau répond.
+        for file in [None, Some(String::new()), Some("  \n".into())] {
+            assert_eq!(prefer_file(file, || Some("ancien".into())).as_deref(), Some("ancien"));
+        }
+        // Rien nulle part, ou un trousseau qui rend une valeur vide : pas de cookie.
+        assert_eq!(prefer_file(None, || None), None);
+        assert_eq!(prefer_file(None, || Some(String::new())), None);
+    }
 
     #[test]
     fn clean_variantes() {

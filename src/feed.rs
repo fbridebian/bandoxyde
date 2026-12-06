@@ -1,35 +1,23 @@
 //! Flux du compte (onglet « Flux », sous-commande `bandoxyde feed`) : nouvelles sorties des artistes suivis et suggestions, en lecture seule.
 //!
 //! Point d'accès non documenté, celui du site (`fan_dash_feed_updates` : POST de formulaire avec `fan_id` et `older_than`, un horodatage Unix, et le
-//! cookie `identity`). Le format de la réponse n'est pas garanti : l'analyse est tolérante (chaque champ est cherché sous plusieurs
-//! noms, une histoire incomprise est comptée dans `FeedPage::skipped` au lieu de faire échouer toute la page) et
-//! `bandoxyde feed --raw` montre la réponse brute pour la faire évoluer si le site change.
+//! cookie `identity`). L'analyse ne lit que les champs vus dans une réponse réelle (`tests/fixtures/feed_suggestions.json`, extrait de
+//! `bandoxyde feed --raw`) : une histoire qui n'a pas ces champs est comptée dans `FeedPage::skipped` au lieu de faire échouer toute la page, et
+//! `bandoxyde feed --raw` montre la réponse brute pour faire évoluer l'analyse si le site change. Seul le type `nr` (nouvelle sortie) n'a jamais
+//! été vu dans une réponse réelle : il vient des tests écrits à la main.
 
 use crate::account::Account;
 use crate::bandcamp::{json_of, page_kind, ItemKind};
 use crate::fsutil::now_secs;
-use crate::playlists::art_url_from_id;
 use anyhow::{bail, Result};
 use serde_json::Value;
 
 const FEED_URL: &str = "https://bandcamp.com/fan_dash_feed_updates";
 
-/// Noms sous lesquels on cherche chaque champ d'une histoire (le premier présent l'emporte).
-const TITLE_KEYS: [&str; 4] = ["item_title", "album_title", "track_title", "title"];
-const ARTIST_KEYS: [&str; 3] = ["band_name", "artist_name", "artist"];
-const URL_KEYS: [&str; 4] = ["item_url", "tralbum_url", "album_url", "url"];
-const ART_URL_KEYS: [&str; 3] = ["item_art_url", "art_url", "image_url"];
-const ART_ID_KEYS: [&str; 3] = ["item_art_id", "art_id", "image_id"];
-const TYPE_KEYS: [&str; 2] = ["tralbum_type", "item_type"];
-const DATE_KEYS: [&str; 3] = ["story_date", "item_date", "date"];
-/// Catégorie d'une suggestion (genre, tag…), quand l'histoire la porte elle-même.
-const CATEGORY_KEYS: [&str; 7] = ["suggested_in", "suggestion_category", "category", "genre_name", "tag_name", "genre", "tag"];
-/// Titre d'une section de suggestions (« dans la catégorie … ») quand les histoires sont regroupées.
-const SECTION_TITLE_KEYS: [&str; 5] = ["title", "name", "category", "tag_name", "genre_name"];
-/// Types bruts (`story_type`) qui désignent une suggestion sans contenir « sugg » ni « recomm » (« df » : suggestion du flux du site).
-const SUGGESTION_TYPES: [&str; 1] = ["df"];
-/// Clés qui contiennent la liste des histoires.
-const ENTRY_KEYS: [&str; 4] = ["entries", "items", "stories", "tralbums"];
+/// Type brut (`story_type`) d'une suggestion du flux du site : seul type vu dans les réponses réelles.
+const SUGGESTION_TYPE: &str = "df";
+/// Type brut d'une nouvelle sortie d'un artiste suivi. NON VÉRIFIÉ : aucune réponse réelle n'en contenait.
+const RELEASE_TYPE: &str = "nr";
 
 /// Nature d'une histoire du flux.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -53,10 +41,8 @@ pub struct Story {
     /// Album ou morceau.
     pub item: ItemKind,
     pub art_url: Option<String>,
-    /// Pour une suggestion : la catégorie (genre, tag…) dans laquelle elle est suggérée, si Bandcamp la donne.
+    /// Pour une suggestion : la catégorie dans laquelle elle est suggérée (le tag, sinon le genre de `discover_spec`), si Bandcamp la donne.
     pub category: Option<String>,
-    /// Date de l'histoire (secondes Unix), si elle est numérique dans la réponse.
-    pub date: Option<i64>,
     /// Type brut donné par Bandcamp (vide s'il manque) : sert à reconnaître les histoires `Other`.
     pub story_type: String,
 }
@@ -65,9 +51,9 @@ pub struct Story {
 #[derive(Debug, Default)]
 pub struct FeedPage {
     pub stories: Vec<Story>,
-    /// Valeur de `older_than` pour demander la page suivante (la plus ancienne date vue), si on la connaît.
+    /// Valeur de `older_than` pour demander la page suivante (`oldest_story_date` de la réponse), si on la connaît.
     pub older_than: Option<i64>,
-    /// Bandcamp a-t-il encore des histoires plus anciennes ?
+    /// Y a-t-il probablement des histoires plus anciennes ? La réponse ne le dit pas : on le déduit d'une page non vide avec `older_than`.
     pub more_available: bool,
     /// Entrées de la réponse qu'on n'a pas su lire (sans titre ni adresse) : un nombre élevé signale un format changé.
     pub skipped: usize,
@@ -86,158 +72,69 @@ impl Account {
     }
 }
 
-/// Premier texte non vide trouvé sous l'une des clés `keys`.
-fn first_str(v: &Value, keys: &[&str]) -> Option<String> {
-    keys.iter().find_map(|k| v.get(k).and_then(Value::as_str)).map(str::trim).filter(|s| !s.is_empty()).map(str::to_string)
+/// Texte non vide (sans espaces autour) sous la clé `key`.
+fn str_at(v: &Value, key: &str) -> Option<String> {
+    v.get(key).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).map(str::to_string)
 }
 
-/// Nombre entier sous la clé `key` (nombre JSON ou texte de chiffres).
-fn number_at(v: &Value, key: &str) -> Option<i64> {
-    match v.get(key)? {
-        Value::Number(n) => n.as_i64().or_else(|| n.as_f64().map(|f| f as i64)),
-        Value::String(s) => s.trim().parse().ok(),
-        _ => None,
-    }
-}
-
-/// Liste d'histoires contenue dans `v` (sous l'une des `ENTRY_KEYS`).
-fn entries_of(v: &Value) -> Option<&[Value]> {
-    ENTRY_KEYS.iter().find_map(|k| v.get(k).and_then(Value::as_array)).map(Vec::as_slice)
-}
-
-/// Histoires principales : `stories.entries`, `stories` (tableau) ou une liste à la racine.
-fn main_entries(root: &Value) -> &[Value] {
-    match root.get("stories") {
-        Some(Value::Array(a)) => a.as_slice(),
-        Some(s) => entries_of(s).unwrap_or(&[]),
-        None => entries_of(root).unwrap_or(&[]),
-    }
+/// Histoires de la réponse : `stories.entries`.
+fn entries_of(root: &Value) -> &[Value] {
+    root.get("stories").and_then(|s| s.get("entries")).and_then(Value::as_array).map(Vec::as_slice).unwrap_or(&[])
 }
 
 /// Nature d'une histoire d'après son type brut.
 fn kind_of(story_type: &str) -> StoryKind {
-    let t = story_type.to_lowercase();
-    if t.contains("sugg") || t.contains("recomm") || SUGGESTION_TYPES.contains(&t.as_str()) {
-        StoryKind::Suggestion
-    } else if t == "nr" || t.contains("release") {
-        StoryKind::Release
-    } else {
-        StoryKind::Other
+    match story_type {
+        SUGGESTION_TYPE => StoryKind::Suggestion,
+        RELEASE_TYPE => StoryKind::Release,
+        _ => StoryKind::Other,
     }
 }
 
-/// Ajoute l'histoire `it` à `out`, ou la compte comme ignorée si elle n'a ni titre ni adresse https.
-/// `forced` : nature imposée par la section qui la contient ; `category` : catégorie de cette section.
-fn push_story(it: &Value, forced: Option<StoryKind>, category: Option<&str>, out: &mut Vec<Story>, skipped: &mut usize) {
-    let url = first_str(it, &URL_KEYS).filter(|u| u.starts_with("https://"));
-    let (Some(title), Some(url)) = (first_str(it, &TITLE_KEYS), url) else {
-        *skipped += 1;
-        return;
-    };
-    let story_type = it.get("story_type").and_then(Value::as_str).unwrap_or_default().to_string();
-    let kind = forced.unwrap_or_else(|| kind_of(&story_type));
-    let item = match first_str(it, &TYPE_KEYS).map(|t| t.to_lowercase()) {
-        Some(t) => {
-            if t == "t" || t == "track" {
-                ItemKind::Track
-            } else {
-                ItemKind::Album
-            }
-        }
+/// Catégorie d'une suggestion : le tag de la rubrique de découverte (« drone ») ou, sans tag, son genre (« punk »), d'après `discover_spec`.
+fn category_of(it: &Value) -> Option<String> {
+    let spec = it.get("discover_spec")?;
+    str_at(spec, "tag_pretty_name").or_else(|| str_at(spec, "genre_norm_name"))
+}
+
+/// L'histoire que décrit `it`, ou `None` s'il lui manque le titre ou une adresse https.
+fn story_of(it: &Value) -> Option<Story> {
+    let url = str_at(it, "item_url").filter(|u| u.starts_with("https://"))?;
+    let title = str_at(it, "item_title")?;
+    let story_type = str_at(it, "story_type").unwrap_or_default();
+    let kind = kind_of(&story_type);
+    let item = match str_at(it, "tralbum_type").as_deref() {
+        Some("t") => ItemKind::Track,
+        Some(_) => ItemKind::Album,
         None => page_kind(&url).unwrap_or(ItemKind::Album),
     };
-    let art_url = first_str(it, &ART_URL_KEYS)
-        .filter(|u| u.starts_with("https://"))
-        .or_else(|| ART_ID_KEYS.iter().find_map(|k| it.get(k).and_then(art_url_from_id)));
-    let category =
-        if kind == StoryKind::Suggestion { category.map(str::to_string).or_else(|| first_str(it, &CATEGORY_KEYS)) } else { None };
-    out.push(Story {
+    Some(Story {
         kind,
         title,
-        artist: first_str(it, &ARTIST_KEYS).unwrap_or_default(),
+        artist: str_at(it, "band_name").unwrap_or_default(),
         url,
         item,
-        art_url,
-        category,
-        date: DATE_KEYS.iter().find_map(|k| number_at(it, k)),
+        art_url: str_at(it, "item_art_url").filter(|u| u.starts_with("https://")),
+        category: if kind == StoryKind::Suggestion { category_of(it) } else { None },
         story_type,
-    });
-}
-
-/// Profondeur maximale des sections imbriquées (une section contenant des sections…).
-const MAX_SECTION_DEPTH: u8 = 3;
-
-/// Parcourt une section de suggestions : ses éléments sont des histoires, ou des sous-sections qui portent leur propre titre.
-fn gather_section(items: &[Value], category: Option<&str>, depth: u8, out: &mut Vec<Story>, skipped: &mut usize) {
-    for it in items {
-        match entries_of(it) {
-            Some(inner) if depth < MAX_SECTION_DEPTH => {
-                let title = first_str(it, &SECTION_TITLE_KEYS);
-                gather_section(inner, title.as_deref().or(category), depth + 1, out, skipped);
-            }
-            _ => push_story(it, Some(StoryKind::Suggestion), category, out, skipped),
-        }
-    }
-}
-
-/// Sections de suggestions placées à côté des histoires principales : toute clé de la racine (ou de `stories`) dont le nom
-/// contient « sugg » ou « recomm ».
-fn gather_suggestion_sections(root: &Value, out: &mut Vec<Story>, skipped: &mut usize) {
-    let mut containers = vec![root];
-    if let Some(s) = root.get("stories").filter(|s| s.is_object()) {
-        containers.push(s);
-    }
-    for obj in containers.into_iter().filter_map(Value::as_object) {
-        for (key, val) in obj {
-            let k = key.to_lowercase();
-            if !(k.contains("sugg") || k.contains("recomm")) {
-                continue;
-            }
-            match val {
-                Value::Array(items) => gather_section(items, None, 0, out, skipped),
-                Value::Object(_) => {
-                    if let Some(items) = entries_of(val) {
-                        gather_section(items, first_str(val, &SECTION_TITLE_KEYS).as_deref(), 1, out, skipped);
-                    }
-                }
-                _ => {}
-            }
-        }
-    }
+    })
 }
 
 /// Analyse la réponse de `fan_dash_feed_updates`. Une réponse sans histoire lisible donne une page vide, pas une erreur ;
 /// une réponse d'erreur du site (`"error"` renseigné) échoue avec un extrait de la réponse.
 pub fn parse_feed(raw: &str) -> Result<FeedPage> {
     let root: Value = json_of(raw, "du flux")?;
-    let main = main_entries(&root);
+    let entries = entries_of(&root);
     let failed = root.get("error").is_some_and(|e| !matches!(e, Value::Null | Value::Bool(false)));
-    if failed && main.is_empty() {
+    if failed && entries.is_empty() {
         let excerpt: String = raw.chars().take(200).collect();
         bail!("Bandcamp a refusé la demande du flux : {excerpt}");
     }
-    let (mut stories, mut skipped) = (vec![], 0);
-    for it in main {
-        // Une entrée sans adresse mais qui contient des histoires est une section (son titre est la catégorie).
-        let is_section = first_str(it, &URL_KEYS).is_none();
-        match entries_of(it).filter(|_| is_section) {
-            Some(inner) => gather_section(inner, first_str(it, &SECTION_TITLE_KEYS).as_deref(), 1, &mut stories, &mut skipped),
-            None => push_story(it, None, None, &mut stories, &mut skipped),
-        }
-    }
-    gather_suggestion_sections(&root, &mut stories, &mut skipped);
-    // Prochaine page : date la plus ancienne annoncée par le site, sinon la plus ancienne vue.
-    let nested = root.get("stories").filter(|s| s.is_object());
-    let older_than = [Some(&root), nested]
-        .into_iter()
-        .flatten()
-        .find_map(|o| number_at(o, "oldest_story_date"))
-        .or_else(|| stories.iter().filter_map(|s| s.date).min());
-    let more_available = [Some(&root), nested]
-        .into_iter()
-        .flatten()
-        .find_map(|o| o.get("more_available").and_then(Value::as_bool))
-        .unwrap_or(older_than.is_some() && !main.is_empty());
+    let stories: Vec<Story> = entries.iter().filter_map(story_of).collect();
+    let skipped = entries.len() - stories.len();
+    // Prochaine page : la date de la plus ancienne histoire, annoncée par le site.
+    let older_than = root.get("stories").and_then(|s| s.get("oldest_story_date")).and_then(Value::as_i64);
+    let more_available = older_than.is_some() && !entries.is_empty();
     Ok(FeedPage { stories, older_than, more_available, skipped })
 }
 
@@ -245,7 +142,7 @@ pub fn parse_feed(raw: &str) -> Result<FeedPage> {
 pub fn describe_feed(raw: &str) -> String {
     let Ok(root) = serde_json::from_str::<Value>(raw) else { return "réponse non JSON".to_string() };
     let keys = |v: &Value| v.as_object().map(|o| o.keys().cloned().collect::<Vec<_>>().join(", ")).unwrap_or_default();
-    let first = main_entries(&root).first().map(keys).unwrap_or_default();
+    let first = entries_of(&root).first().map(keys).unwrap_or_default();
     format!("racine : {} · première histoire : {}", keys(&root), if first.is_empty() { "(aucune)".into() } else { first })
 }
 
@@ -253,98 +150,76 @@ pub fn describe_feed(raw: &str) -> String {
 mod tests {
     use super::*;
 
-    // Réponses INVENTÉES d'après les noms de champs des autres API de Bandcamp (aucun exemple réel n'a été consulté) :
-    // elles vérifient la tolérance de l'analyse, pas la fidélité au site. Voir `bandoxyde feed --raw`.
-    const SAMPLE: &str = r#"{
-        "ok": true,
-        "stories": {
-            "oldest_story_date": 1700000000,
-            "entries": [
-                {"story_type":"nr","item_title":"Lacunae","band_name":"Noah","item_url":"https://noah390.bandcamp.com/album/lacunae",
-                 "tralbum_type":"a","item_art_id":123,"story_date":1700000500},
-                {"story_type":"suggested","item_title":"Drift","band_name":"Ana","item_url":"https://ana.bandcamp.com/track/drift",
-                 "tralbum_type":"t","tag_name":"ambient","story_date":1700000100},
-                {"story_type":"np","item_title":"Autre","band_name":"Bob","item_url":"https://bob.bandcamp.com/album/autre"},
-                {"story_type":"nr","band_name":"Sans titre"}
-            ]
-        }
-    }"#;
+    // Extrait d'une réponse RÉELLE (`bandoxyde feed --raw`, 6 décembre 2026) : trois histoires gardées telles quelles ; `story_collectors`,
+    // `band_info`, `track_list` (adresses de flux à jeton), `query_times` et `item_lookup` sont retirés (pseudos d'autres fans, artistes suivis).
+    // Toutes les histoires de ce relevé sont de type `df` : les cas `nr`, morceau et erreur ci-dessous sont écrits à la main.
+    const REEL: &str = include_str!("../tests/fixtures/feed_suggestions.json");
 
     #[test]
-    fn entrees_classees_et_incompletes_ignorees() {
-        let p = parse_feed(SAMPLE).unwrap();
+    fn reponse_reelle_lue_en_suggestions_avec_leur_categorie() {
+        let p = parse_feed(REEL).unwrap();
+        assert_eq!(p.skipped, 0);
+        assert!(p.stories.iter().all(|s| s.kind == StoryKind::Suggestion && s.story_type == "df" && s.item == ItemKind::Album));
+        let s = &p.stories[0];
+        assert_eq!((s.title.as_str(), s.artist.as_str()), ("The Last Nail", "Disfear"));
+        assert_eq!(s.url, "https://disfear.bandcamp.com/album/the-last-nail");
+        assert_eq!(s.art_url.as_deref(), Some("https://f4.bcbits.com/img/a0463397397_9.jpg"));
+        let categories: Vec<_> = p.stories.iter().map(|s| s.category.as_deref()).collect();
+        assert_eq!(categories, [Some("punk"), Some("drone"), Some("indie")], "le tag l'emporte sur le genre");
+    }
+
+    #[test]
+    fn page_suivante_vient_de_la_plus_ancienne_date_annoncee() {
+        let p = parse_feed(REEL).unwrap();
+        assert_eq!(p.older_than, Some(1_796_589_541));
+        assert!(p.more_available);
+        let sans_date = REEL.replace("\"oldest_story_date\"", "\"autre_cle\"");
+        let p = parse_feed(&sans_date).unwrap();
+        assert_eq!((p.older_than, p.more_available), (None, false), "sans date annoncée, pas de page suivante");
+    }
+
+    #[test]
+    fn description_ne_liste_que_les_noms_de_cles() {
+        let d = describe_feed(REEL);
+        assert!(d.contains("stories") && d.contains("item_title") && d.contains("discover_spec"));
+        assert!(!d.contains("The Last Nail") && !d.contains("Disfear"));
+        assert_eq!(describe_feed("x"), "réponse non JSON");
+    }
+
+    // Écrite à la main : le relevé réel ne contient aucune nouvelle sortie (`nr`) ni morceau.
+    #[test]
+    fn nouvelle_sortie_morceau_et_autre_activite_classes() {
+        let raw = r#"{"stories":{"oldest_story_date":1700000000,"entries":[
+            {"story_type":"nr","item_title":"Lacunae","band_name":"Noah","item_url":"https://noah390.bandcamp.com/album/lacunae","tralbum_type":"a"},
+            {"story_type":"df","item_title":"Drift","band_name":"Ana","item_url":"https://ana.bandcamp.com/track/drift","tralbum_type":"t"},
+            {"story_type":"np","item_title":"Autre","band_name":"Bob","item_url":"https://bob.bandcamp.com/album/autre"}]}}"#;
+        let p = parse_feed(raw).unwrap();
         let kinds: Vec<_> = p.stories.iter().map(|s| s.kind).collect();
         assert_eq!(kinds, [StoryKind::Release, StoryKind::Suggestion, StoryKind::Other]);
-        assert_eq!(p.skipped, 1);
-        assert_eq!(p.stories[0].item, ItemKind::Album);
-        assert_eq!(p.stories[0].art_url.as_deref(), Some("https://f4.bcbits.com/img/a123_9.jpg"));
         assert_eq!(p.stories[1].item, ItemKind::Track);
-        assert_eq!(p.stories[1].category.as_deref(), Some("ambient"));
-        assert_eq!(p.stories[0].category, None, "seule une suggestion porte une catégorie");
+        assert_eq!(p.stories[2].item, ItemKind::Album, "sans `tralbum_type`, le genre vient de l'adresse");
         assert_eq!(p.stories[2].story_type, "np");
+        assert_eq!(p.stories[0].category, None, "seule une suggestion porte une catégorie");
+        assert_eq!(p.stories[1].category, None, "sans `discover_spec`, pas de catégorie");
     }
 
     #[test]
-    fn entrees_df_sont_des_suggestions() {
+    fn adresses_etrangeres_titres_absents_et_sections_comptes_comme_ignores() {
         let raw = r#"{"stories":{"entries":[
-            {"story_type":"df","item_title":"A","band_name":"X","item_url":"https://x.bandcamp.com/album/a"},
-            {"story_type":"DF","item_title":"B","band_name":"Y","item_url":"https://y.bandcamp.com/album/b"}]}}"#;
-        let p = parse_feed(raw).unwrap();
-        assert!(p.stories.iter().all(|s| s.kind == StoryKind::Suggestion));
-        assert_eq!(kind_of("np"), StoryKind::Other, "les autres types inconnus restent « Autre activité »");
-    }
-
-    #[test]
-    fn page_suivante_utilise_la_plus_ancienne_date_annoncee_ou_vue() {
-        let p = parse_feed(SAMPLE).unwrap();
-        assert_eq!(p.older_than, Some(1_700_000_000));
-        assert!(p.more_available);
-        let without = SAMPLE.replace(r#""oldest_story_date": 1700000000,"#, "");
-        assert_eq!(parse_feed(&without).unwrap().older_than, Some(1_700_000_100));
-        let done = SAMPLE.replace(r#""ok": true,"#, r#""ok": true, "more_available": false,"#);
-        assert!(!parse_feed(&done).unwrap().more_available);
-    }
-
-    #[test]
-    fn sections_de_suggestions_donnent_leur_titre_comme_categorie() {
-        let raw = r#"{"stories":{"entries":[]},
-            "suggested_stories":[{"title":"jazz","entries":[
-                {"item_title":"A","band_name":"X","item_url":"https://x.bandcamp.com/album/a"},
-                {"item_title":"B","band_name":"Y","item_url":"https://y.bandcamp.com/album/b"}]}]}"#;
-        let p = parse_feed(raw).unwrap();
-        assert_eq!(p.stories.len(), 2);
-        assert!(p.stories.iter().all(|s| s.kind == StoryKind::Suggestion && s.category.as_deref() == Some("jazz")));
-    }
-
-    #[test]
-    fn section_imbriquee_dans_la_liste_principale_lue_aussi() {
-        let raw = r#"{"entries":[{"story_type":"suggestions","title":"ambient","items":[
-            {"item_title":"A","band_name":"X","item_url":"https://x.bandcamp.com/album/a"}]}]}"#;
-        let p = parse_feed(raw).unwrap();
-        assert_eq!(p.stories.len(), 1);
-        assert_eq!((p.stories[0].kind, p.stories[0].category.as_deref()), (StoryKind::Suggestion, Some("ambient")));
-    }
-
-    #[test]
-    fn adresses_etrangeres_ou_absentes_refusees() {
-        let raw = r#"{"stories":{"entries":[{"item_title":"A","item_url":"http://x.bandcamp.com/album/a"},{"item_title":"B"}]}}"#;
+            {"item_title":"A","item_url":"http://x.bandcamp.com/album/a"},
+            {"item_title":"B"},
+            {"story_type":"nr","band_name":"Sans titre","item_url":"https://x.bandcamp.com/album/c"},
+            {"title":"jazz","entries":[{"item_title":"D","item_url":"https://x.bandcamp.com/album/d"}]}]}}"#;
         let p = parse_feed(raw).unwrap();
         assert!(p.stories.is_empty());
-        assert_eq!(p.skipped, 2);
+        assert_eq!(p.skipped, 4);
     }
 
     #[test]
     fn erreurs_et_reponses_vides() {
         assert!(parse_feed("pas du json").is_err());
         assert!(parse_feed(r#"{"error":"nope"}"#).is_err());
-        let empty = parse_feed(r#"{"stories":{"entries":[]}}"#).unwrap();
-        assert!(empty.stories.is_empty() && !empty.more_available);
-    }
-
-    #[test]
-    fn description_ne_liste_que_les_noms_de_cles() {
-        let d = describe_feed(SAMPLE);
-        assert!(d.contains("ok") && d.contains("item_title") && !d.contains("Lacunae"));
-        assert_eq!(describe_feed("x"), "réponse non JSON");
+        let vide = parse_feed(r#"{"stories":{"entries":[]}}"#).unwrap();
+        assert!(vide.stories.is_empty() && !vide.more_available);
     }
 }

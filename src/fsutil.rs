@@ -1,10 +1,12 @@
 //! Utilitaires partagés par les modules de persistance : dossiers XDG de l'appli, écriture atomique
-//! privée (0600), lecture / écriture JSON, plafonnement d'un dossier de cache et horloge en secondes Unix.
+//! privée (0600), lecture / écriture JSON, lecture plafonnée (et confinée) d'un fichier venant d'un dossier partagé,
+//! plafonnement d'un dossier de cache et horloge en secondes Unix.
 
 use crate::lock::lock_or_recover;
-use anyhow::{Context, Result};
+use anyhow::{bail, Context, Result};
 use serde::{de::DeserializeOwned, Serialize};
 use std::fs;
+use std::io::Read;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
@@ -244,6 +246,36 @@ pub(crate) fn save_json_durable<T: Serialize + ?Sized>(p: &Path, value: &T) -> R
     Ok(())
 }
 
+/// Lit en entier le fichier `path`, qui doit être un fichier ordinaire d'au plus `max` octets (`what` : « pochette locale », « piste locale »,
+/// « album.json »… ouvre les messages d'erreur). Le type est contrôlé avant l'ouverture, car ouvrir un tube nommé bloque jusqu'à l'arrivée d'un
+/// écrivain, puis une seconde fois sur le fichier ouvert (le chemin a pu changer entre-temps) ; la lecture s'arrête à `max` + 1 octets : un lien
+/// vers `/dev/zero` ne remplit pas la mémoire. Si le chemin vient d'un dossier partagé et doit rester dans des dossiers connus : `read_file_in`.
+pub(crate) fn read_file_capped(path: &Path, max: u64, what: &str) -> Result<Vec<u8>> {
+    if !fs::metadata(path).with_context(|| format!("{what} : {} introuvable", path.display()))?.is_file() {
+        bail!("{what} : ce n'est pas un fichier ordinaire, lecture refusée");
+    }
+    let file = fs::File::open(path).with_context(|| format!("{what} : lecture de {} impossible", path.display()))?;
+    if !file.metadata()?.is_file() {
+        bail!("{what} : ce n'est pas un fichier ordinaire, lecture refusée");
+    }
+    let mut bytes = Vec::new();
+    file.take(max.saturating_add(1)).read_to_end(&mut bytes)?; // un octet de plus que le plafond suffit pour savoir qu'il est dépassé
+    if bytes.len() as u64 > max {
+        bail!("{what} : fichier trop volumineux (plus de {} Mo), lecture refusée", max >> 20);
+    }
+    Ok(bytes)
+}
+
+/// Comme `read_file_capped`, pour un chemin qui n'est pas fiable (l'`album.json` d'un dossier partagé ou d'un NAS peut désigner n'importe quel
+/// fichier) : une fois les liens symboliques résolus, le fichier doit se trouver dans l'un des dossiers `roots`.
+pub(crate) fn read_file_in(path: &Path, roots: &[PathBuf], max: u64, what: &str) -> Result<Vec<u8>> {
+    let real = fs::canonicalize(path).with_context(|| format!("{what} : {} introuvable", path.display()))?;
+    if !roots.iter().filter_map(|r| fs::canonicalize(r).ok()).any(|r| real.starts_with(r)) {
+        bail!("{what} : hors des dossiers connus, lecture refusée");
+    }
+    read_file_capped(&real, max, what)
+}
+
 /// Adresse `file://` du chemin absolu `path`, valide comme URI (MPRIS, `Metadata::art_url`) : tout octet hors `A-Za-z0-9-._~/` (espace,
 /// accent, `#`, `?`, `%`…) est codé en `%XX`. `file_url_path` fait l'opération inverse.
 pub(crate) fn file_url(path: &Path) -> String {
@@ -393,6 +425,49 @@ mod tests {
         evict_oldest(&d, 100); // sous le plafond : rien à faire
         assert_eq!(fs::read_dir(&d).unwrap().count(), 3);
         let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn lecture_plafonnee_refuse_ce_qui_n_est_pas_un_petit_fichier_ordinaire() {
+        let d = std::env::temp_dir().join(format!("bandoxyde-test-fsutil-plafond-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).unwrap();
+        let petit = d.join("petit.bin");
+        fs::write(&petit, [1u8; 64]).unwrap();
+        assert_eq!(read_file_capped(&petit, 64, "essai").unwrap().len(), 64, "pile au plafond : accepté");
+        let e = read_file_capped(&petit, 63, "essai").unwrap_err();
+        assert!(format!("{e:#}").contains("trop volumineux"), "{e:#}");
+        // Un dossier, un fichier absent et un lien vers un périphérique (`/dev/zero` : lecture sans fin) sont refusés sans rien lire.
+        assert!(read_file_capped(&d, 64, "essai").is_err());
+        assert!(read_file_capped(&d.join("absent"), 64, "essai").is_err());
+        let zero = d.join("zero.mp3");
+        std::os::unix::fs::symlink("/dev/zero", &zero).unwrap();
+        let e = read_file_capped(&zero, 64, "essai").unwrap_err();
+        assert!(format!("{e:#}").contains("pas un fichier ordinaire"), "{e:#}");
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn lecture_confinee_refuse_un_fichier_hors_des_dossiers_connus() {
+        let base = std::env::temp_dir().join(format!("bandoxyde-test-fsutil-confine-{}", std::process::id()));
+        let (root, other) = (base.join("racine"), base.join("autre"));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(&root).unwrap();
+        fs::create_dir_all(&other).unwrap();
+        fs::write(root.join("a.mp3"), b"ID3").unwrap();
+        fs::write(other.join("secret.mp3"), b"ID3").unwrap();
+        let roots = [root.clone()];
+        assert_eq!(read_file_in(&root.join("a.mp3"), &roots, 64, "piste locale").unwrap(), b"ID3");
+        assert!(read_file_in(&other.join("secret.mp3"), &roots, 64, "piste locale").is_err(), "fichier hors des dossiers connus");
+        // Un lien symbolique placé dans la racine et pointant dehors, ou vers un périphérique, ne contourne pas la règle.
+        std::os::unix::fs::symlink(other.join("secret.mp3"), root.join("lien.mp3")).unwrap();
+        assert!(read_file_in(&root.join("lien.mp3"), &roots, 64, "piste locale").is_err(), "lien symbolique vers l'extérieur");
+        std::os::unix::fs::symlink("/dev/zero", root.join("zero.mp3")).unwrap();
+        assert!(read_file_in(&root.join("zero.mp3"), &roots, 64, "piste locale").is_err(), "lien symbolique vers /dev/zero");
+        // `..` non plus.
+        let sneaky = root.join("..").join("autre").join("secret.mp3");
+        assert!(read_file_in(&sneaky, &roots, 64, "piste locale").is_err(), "chemin avec `..`");
+        let _ = fs::remove_dir_all(&base);
     }
 
     #[test]

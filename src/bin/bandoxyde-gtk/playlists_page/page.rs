@@ -249,11 +249,9 @@ fn build_controls(
     let (sources_bar, all_btn, local_btn, online_btn) = build_source_toggle(show_local, show_online);
     let refresh_btn = flat_icon_button("view-refresh-symbolic", "Recharger la liste des playlists du compte depuis Bandcamp");
     refresh_btn.set_sensitive(false); // actif une fois connecté : `PlaylistView::set_session`
-    let more_btn = gtk::Button::with_label("Charger plus");
-    more_btn.add_css_class("flat");
+    let more_btn = flat_label_button("Charger plus");
     more_btn.set_visible(false);
-    let login_btn = gtk::Button::with_label("Se connecter");
-    login_btn.add_css_class("flat");
+    let login_btn = flat_label_button("Se connecter");
     login_btn.set_tooltip_text(Some("Se connecter à Bandcamp pour afficher les playlists de ton compte (privées et publiques)"));
     login_btn.set_visible(false); // affiché par `PlaylistView::set_session(false)`
     login_btn.connect_clicked(move |_| on_login());

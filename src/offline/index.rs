@@ -98,7 +98,7 @@ fn index_stamp(root: &Path) -> Option<IndexStamp> {
 
 /// Index en lecture seule (avec sa table inverse par titre d'album), gardé en mémoire et relu seulement si le fichier a changé. La lecture d'une piste, le
 /// préchargement et la boucle des téléchargements par lots le consultent très souvent : sans cela, chaque appel
-/// relit et reparse tout `index.json`. Pour modifier l'index, utiliser `load_index` (copie à soi) sous `store_lock`.
+/// relit et reparse tout `index.json`. Pour modifier l'index, utiliser `load_index_for_update` (copie à soi) sous `store_lock`.
 pub fn shared_index(root: &Path) -> Arc<Index> {
     let Some(stamp) = index_stamp(root) else {
         index_cache().remove(root); // fichier absent : index vide, rien à garder

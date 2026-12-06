@@ -7,9 +7,9 @@
 //!   par période se fait côté client, cf. `item_matches`)
 //!
 //! - discover_web : POST /api/discover/1/discover_web (celle de la page bandcamp.com/discover ; pagination par
-//!   curseur). FORMAT NON VÉRIFIÉ : à confirmer dans les outils de développement du navigateur
-//!   (onglet Réseau) ou avec `bandoxyde discover --raw`. `discover_auto` l'essaie d'abord et se replie
-//!   sur l'ancienne API `discover/2/get` si elle échoue.
+//!   curseur). Le test `reseau_discover_web` vérifie sur le vrai serveur l'essentiel de la réponse (résultats, adresses https,
+//!   curseur) ; l'analyse ne lit que les champs vus dans une réponse réelle (`tests/fixtures/discover_web.json`, API non documentée), et la
+//!   réponse brute se relit avec `bandoxyde discover --raw`. `discover_auto` l'essaie d'abord et se replie sur l'ancienne API `discover/2/get` si elle échoue.
 //!
 //! Avec l'ancienne API, la localisation et la période ne sont pas des paramètres serveur fiables (testé) :
 //! elles sont filtrées côté client sur `location_text` et `publish_date` de chaque item.
@@ -90,9 +90,10 @@ pub struct DiscoverParams {
     pub sort: String,
     pub page: u32,
     pub tag: String,
-    /// Fenêtre serveur `w` en jours (n'agit qu'avec s=new) ; 0 = depuis toujours.
+    /// Fenêtre de temps en jours (voir `TIME_WINDOWS`) ; 0 = depuis toujours. Jamais envoyée au serveur : la période se filtre côté client
+    /// (`item_matches`).
     pub window_days: u32,
-    /// discover_web : identifiant de lieu (`geoname_id`) ; 0 = partout. Aucune table de lieux pour l'instant.
+    /// discover_web : identifiant de lieu (`geoname_id`, voir `search_places`) ; 0 = partout. L'ancienne API ne sait pas filtrer par lieu.
     pub geoname_id: u64,
 }
 

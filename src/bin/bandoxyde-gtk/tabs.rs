@@ -6,12 +6,12 @@ use crate::prelude::*;
 /// Noms des pages de la pile d'onglets (`Ui::build`, `ViewStack::add_titled_with_icon`), à utiliser partout à la place d'une chaîne
 /// écrite à la main : une faute de frappe ne ferait ni erreur ni avertissement (l'onglet ne serait simplement pas trouvé).
 pub(crate) const TAB_PLAYER: &str = "player";
+pub(crate) const TAB_EXPLORER: &str = "explorer";
 pub(crate) const TAB_FEED: &str = "feed";
 pub(crate) const TAB_COLLECTION: &str = "collection";
 pub(crate) const TAB_WISHLIST: &str = "wishlist";
 pub(crate) const TAB_PLAYLISTS: &str = "playlists";
 pub(crate) const TAB_OFFLINE: &str = "offline";
-pub(crate) const TAB_EXPLORER: &str = "explorer";
 
 /// Largeur de fenêtre (en `sp`) sous laquelle les libellés des onglets sont masqués.
 pub(crate) const ICONS_ONLY_BELOW: f64 = 780.0;

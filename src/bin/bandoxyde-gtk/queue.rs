@@ -11,7 +11,7 @@ const SCROLL_MARGIN: f64 = 12.0;
 /// Fait défiler l'onglet Lecteur jusqu'à la piste en cours si sa ligne n'est pas entièrement visible.
 /// Sans effet quand l'onglet n'est pas affiché ou que la ligne est masquée par la recherche dans la file.
 pub(crate) fn scroll_to_current(ui: &Ui) {
-    let Ui { rows, now_idx, list, .. } = ui.clone();
+    let Ui { queue: QueueView { rows, now_idx, list, .. }, .. } = ui.clone();
     glib::timeout_add_local_once(SCROLL_DELAY, move || {
         let Some(row) = rows.borrow().get(now_idx.get()).map(|(row, _)| row.clone()) else { return };
         if !row.is_mapped() {
@@ -35,7 +35,7 @@ pub(crate) fn scroll_to_current(ui: &Ui) {
 /// Retour sur l'onglet Lecteur : la piste en cours a pu changer pendant qu'il était caché, on y revient.
 pub(crate) fn wire_queue_scroll(ui: &Ui) {
     let ui = ui.clone(); // valeur possédée : `glib::clone!` ne s'applique pas à une référence
-    ui.view_stack.connect_visible_child_name_notify(glib::clone!(
+    ui.pages.view_stack.connect_visible_child_name_notify(glib::clone!(
         #[strong]
         ui,
         move |stack| {
@@ -48,18 +48,18 @@ pub(crate) fn wire_queue_scroll(ui: &Ui) {
 
 /// Grise « Enregistrer » et « Vider » tant que la file est vide. À rappeler après tout changement de la file.
 pub(crate) fn sync_queue_buttons(ui: &Ui) {
-    let has_tracks = !ui.tracks.borrow().is_empty();
-    ui.queue_save_btn.set_sensitive(has_tracks);
-    ui.queue_clear_btn.set_sensitive(has_tracks);
+    let has_tracks = !ui.queue.tracks.borrow().is_empty();
+    ui.queue.save_btn.set_sensitive(has_tracks);
+    ui.queue.clear_btn.set_sensitive(has_tracks);
 }
 
 /// Pages Bandcamp de la file (albums, sinon pages de morceaux), sans doublon et dans l'ordre : ce qu'on enregistre
 /// dans une playlist locale.
 /// Un album chargé seul n'a pas d'`album_url` par piste : c'est alors la page affichée (`current_page_url`) qui le désigne.
 fn queue_page_urls(ui: &Ui) -> Vec<String> {
-    let shown = ui.current_page_url.borrow().clone();
+    let shown = ui.playback.current_page_url.borrow().clone();
     let mut seen: HashSet<String> = HashSet::new();
-    let tracks = ui.tracks.borrow();
+    let tracks = ui.queue.tracks.borrow();
     tracks
         .iter()
         .filter_map(|t| {
@@ -75,7 +75,14 @@ fn queue_page_urls(ui: &Ui) -> Vec<String> {
 
 /// Vide la file : arrête la lecture (thread audio), retire les lignes et remet la barre du bas à zéro.
 fn clear_queue(ui: &Ui) {
-    let Ui { list, rows, tracks, now_idx, cur_pos, playing, covers, album_art, queue_search, toasts, tx, .. } = ui;
+    let Ui {
+        covers,
+        toasts,
+        tx,
+        queue: QueueView { list, rows, tracks, now_idx, search: queue_search, .. },
+        playback: PlaybackState { cur_pos, playing, album_art, .. },
+        ..
+    } = ui;
     let PlayerBar { play_btn, now_title, now_sub, now_cover, progress, elapsed, total, .. } = ui.bar.as_ref();
     let _ = tx.send(Cmd::Clear);
     while let Some(child) = list.first_child() {
@@ -104,7 +111,7 @@ fn clear_queue(ui: &Ui) {
 /// et « Vider la file ».
 pub(crate) fn wire_queue_tools(ui: &Ui) {
     let ui = ui.clone(); // valeur possédée : `glib::clone!` ne s'applique pas à une référence
-    ui.queue_save_btn.connect_clicked(glib::clone!(
+    ui.queue.save_btn.connect_clicked(glib::clone!(
         #[strong]
         ui,
         move |btn| {
@@ -117,7 +124,7 @@ pub(crate) fn wire_queue_tools(ui: &Ui) {
             add_local_popover_multi(btn, urls, &label, ui.ev_tx.clone(), ui.state.clone()).popup();
         }
     ));
-    ui.queue_clear_btn.connect_clicked(glib::clone!(
+    ui.queue.clear_btn.connect_clicked(glib::clone!(
         #[strong]
         ui,
         move |_| clear_queue(&ui)

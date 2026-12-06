@@ -1,4 +1,4 @@
-//! Mini-outils HTML partagés par l'analyse des pages Bandcamp (`parse.rs`) et des pages d'artiste (`locations.rs`) :
+//! Mini-outils HTML partagés par l'analyse des pages Bandcamp (`parse/`) et des pages d'artiste (`locations.rs`) :
 //! décodage des entités, lecture d'un attribut, contenu d'un élément et texte d'un fragment. Aucun accès réseau ici.
 
 /// Décode `&quot;`, `&#39;`, `&#x27;`, `&nbsp;`, `&lt;`, `&gt;` et `&amp;` en une seule passe (une entité décodée n'est jamais

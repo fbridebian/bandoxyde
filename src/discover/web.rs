@@ -1,7 +1,7 @@
 //! Discover de la page bandcamp.com/discover (`discover_web`, pagination par curseur), tags normalisés, et `discover_auto` qui l'essaie
 //! d'abord puis se replie sur l'ancienne API (`discover`).
 
-use super::{discover, text, url_from_hints, DiscoverItem, DiscoverPage, DiscoverParams};
+use super::{discover, text, DiscoverItem, DiscoverPage, DiscoverParams};
 use crate::bandcamp;
 use crate::diag;
 use crate::lock::lock_or_recover;
@@ -74,49 +74,41 @@ pub fn discover_web(p: &DiscoverParams, cursor: &str) -> Result<(DiscoverPage, O
     parse_discover_web(&discover_web_raw(p, cursor)?, p.page)
 }
 
-/// Premier texte non vide parmi plusieurs noms de champ possibles (le format exact n'est pas vérifié).
-fn first_text(v: &Value, keys: &[&str]) -> Option<String> {
-    keys.iter().find_map(|k| text(v, k)).filter(|s| !s.is_empty())
+/// Texte non vide sous la clé `key` (`bandLocation` vaut `""` quand l'artiste n'a pas de lieu).
+fn non_empty(v: &Value, key: &str) -> Option<String> {
+    text(v, key).filter(|s| !s.is_empty())
 }
 
-/// Analyse la réponse de discover_web. Tolérante sur les noms de champs (non vérifiés) ; une réponse sans
-/// tableau de résultats est une erreur, pour que `discover_auto` se replie sur l'ancienne API.
+/// Analyse la réponse de discover_web. Ne lit que les champs vus dans une réponse réelle (`tests/fixtures/discover_web.json`) ; une réponse
+/// sans tableau `results` est une erreur, pour que `discover_auto` se replie sur l'ancienne API.
 pub fn parse_discover_web(raw: &str, page: u32) -> Result<(DiscoverPage, Option<String>)> {
     let v: Value = bandcamp::json_of(raw, "discover_web")?;
     if v.get("error").and_then(Value::as_bool).unwrap_or(false) {
-        return Err(anyhow!("discover_web en erreur : {}", first_text(&v, &["error_message", "message"]).unwrap_or_else(|| "?".into())));
+        return Err(anyhow!("discover_web en erreur : {}", non_empty(&v, "error_message").unwrap_or_else(|| "?".into())));
     }
-    let arr = ["results", "items"]
-        .iter()
-        .find_map(|k| v.get(*k).and_then(Value::as_array))
-        .ok_or_else(|| anyhow!("discover_web : format de réponse inattendu (ni `results` ni `items`)"))?;
+    let Some(arr) = v.get("results").and_then(Value::as_array) else {
+        return Err(anyhow!("discover_web : format de réponse inattendu (pas de `results`)"));
+    };
     let mut items = vec![];
     for it in arr {
-        let Some(title) = first_text(it, &["title", "primary_text"]) else { continue };
+        let (Some(title), Some(url)) = (non_empty(it, "title"), non_empty(it, "itemUrl")) else { continue };
         // `itemUrl` porte un `?from=discover_page` inutile : on le retire.
-        let url = first_text(it, &["itemUrl", "item_url", "tralbum_url"])
-            .map(|u| u.split('?').next().unwrap_or("").to_string())
-            .filter(|u| u.starts_with("https://"))
-            .or_else(|| url_from_hints(it));
-        let Some(url) = url.filter(|u| u.starts_with("https://")) else { continue };
+        let url = url.split('?').next().unwrap_or("").to_string();
+        if !url.starts_with("https://") {
+            continue;
+        }
         items.push(DiscoverItem {
             title,
-            artist: first_text(it, &["bandName", "band_name", "secondary_text"]).unwrap_or_default(),
+            artist: non_empty(it, "bandName").unwrap_or_default(),
             url,
-            art_url: it
-                .get("primaryImage")
-                .and_then(|i| i.get("imageId"))
-                .or_else(|| it.get("art_id"))
-                .and_then(art_url_from_id)
-                .or_else(|| first_text(it, &["art_url"]).filter(|u| u.starts_with("https://"))),
-            location: first_text(it, &["bandLocation", "location", "band_location", "location_text"]),
-            released: first_text(it, &["releaseDate", "publishDate", "publish_date", "release_date"])
-                .as_deref()
-                .and_then(bandcamp::parse_release),
-            genre: first_text(it, &["genre", "genre_text"]),
+            art_url: it.get("primaryImage").and_then(|i| i.get("imageId")).and_then(art_url_from_id),
+            location: non_empty(it, "bandLocation"),
+            released: non_empty(it, "releaseDate").as_deref().and_then(bandcamp::parse_release),
+            // discover_web ne donne que `bandGenreId` (numérique) : pas de nom de genre.
+            genre: None,
         });
     }
-    let next = first_text(&v, &["cursor", "nextCursor", "next_cursor"]).filter(|c| c != "*");
+    let next = non_empty(&v, "cursor").filter(|c| c != "*");
     // `resultCount` = total serveur. Sans curseur suivant, c'est la dernière page : total 0 = « terminé »
     // (sinon « Charger plus » resterait affiché et retomberait sur l'ancienne API).
     let total = match (&next, v.get("resultCount").and_then(Value::as_u64)) {
@@ -197,30 +189,47 @@ mod tests {
         assert_eq!(b["include_result_types"], serde_json::json!(["a", "s"]));
     }
 
-    // Réponse SUPPOSÉE (format non vérifié) : à remplacer par une vraie réponse relevée dans le navigateur.
-    const DISCOVER_WEB: &str = r#"{"resultCount":1982962,"batchResultCount":2,"cursor":"abc123","results":[
-        {"itemId":321472596,"itemType":"a","title":"Lacunae","itemUrl":"https://noah390.bandcamp.com/album/lacunae?from=discover_page",
-         "primaryImage":{"imageId":4128034778,"isArt":true},"bandName":"Noah",
-         "bandLocation":"Roubaix, France","bandGenreId":10,"releaseDate":"2021-01-29 00:00:00 UTC"},
-        {"title":"Via hints","band_name":"X","url_hints":{"subdomain":"x","slug":"via-hints","item_type":"t"}},
-        {"title":"Sans URL","band_name":"Y"}
-    ]}"#;
+    // Extrait d'une réponse RÉELLE (`bandoxyde discover --raw`, 6 décembre 2026, sans cookie : rien de personnel) : quatre résultats gardés
+    // tels quels, sauf `playerData` (adresse de flux à jeton, jamais lue). Le format est aussi vérifié sur le serveur par `reseau_discover_web`.
+    const DISCOVER_WEB: &str = include_str!("../../tests/fixtures/discover_web.json");
 
     #[test]
-    fn analyse_de_discover_web() {
+    fn analyse_de_la_reponse_reelle_de_discover_web() {
         let (p, next) = parse_discover_web(DISCOVER_WEB, 0).unwrap();
-        assert_eq!(p.items.len(), 2); // l'item sans URL est sauté
-        assert_eq!(p.items[0].artist, "Noah");
-        assert_eq!(p.items[0].url, "https://noah390.bandcamp.com/album/lacunae");
-        assert_eq!(p.items[0].released, Some(Release { day: 29, month: 1, year: 2021 }));
-        assert_eq!(p.items[0].location.as_deref(), Some("Roubaix, France"));
-        assert_eq!(p.items[0].art_url.as_deref(), Some("https://f4.bcbits.com/img/a4128034778_9.jpg"));
-        assert_eq!(p.items[1].url, "https://x.bandcamp.com/track/via-hints");
-        assert_eq!(next.as_deref(), Some("abc123"));
-        assert_eq!(p.total, 1_982_962);
-        // dernière page : plus de curseur
+        assert_eq!(p.items.len(), 4);
+        let a = &p.items[0];
+        assert_eq!((a.title.as_str(), a.artist.as_str()), ("Entropy", "King Gizzard & The Lizard Wizard"));
+        assert_eq!(a.url, "https://kinggizzard.bandcamp.com/album/entropy");
+        assert_eq!(a.art_url.as_deref(), Some("https://f4.bcbits.com/img/a743692592_9.jpg"));
+        assert_eq!(a.location.as_deref(), Some("Melbourne, Australia"));
+        assert_eq!(a.released, Some(Release { day: 4, month: 12, year: 2026 }));
+        assert_eq!(a.genre, None);
+        assert_eq!(p.items[1].location, None, "un lieu vide (`\"\"`) n'est pas un lieu");
+        assert_eq!(p.items[1].released, Some(Release { day: 20, month: 3, year: 2026 }));
+        assert_eq!(p.items[3].artist, "Neotropolis Records", "pour un album collectif, `bandName` est le label");
+        assert_eq!(next.as_deref(), Some("AoMIQvAKPXin/4ueogMrYTE5MzQzNDIwMjY="));
+        assert_eq!(p.total, 6_585_539);
+        assert_eq!(p.page, 0);
+    }
+
+    // Écrits à la main : les cas que le relevé réel ne contient pas (dernière page, résultat sans titre ou sans adresse https, erreur).
+    #[test]
+    fn discover_web_derniere_page_resultats_incomplets_et_erreurs() {
         let (p, next) = parse_discover_web(r#"{"results":[]}"#, 3).unwrap();
-        assert!(p.items.is_empty() && next.is_none() && p.total == 0);
+        assert!(p.items.is_empty() && next.is_none() && p.total == 0 && p.page == 3);
+        let raw = r#"{"resultCount":9,"cursor":"c","results":[
+            {"title":"Sans URL","bandName":"Y"},
+            {"title":"","itemUrl":"https://x.bandcamp.com/album/a"},
+            {"title":"Http","itemUrl":"http://x.bandcamp.com/album/b"},
+            {"title":"Bon","itemUrl":"https://x.bandcamp.com/track/c"}]}"#;
+        let (p, _) = parse_discover_web(raw, 0).unwrap();
+        assert_eq!(p.items.len(), 1);
+        assert_eq!(p.items[0].url, "https://x.bandcamp.com/track/c");
+        assert!(p.items[0].artist.is_empty() && p.items[0].art_url.is_none());
+        let (p, next) = parse_discover_web(r#"{"results":[{"title":"A","itemUrl":"https://x.bandcamp.com/album/a"}]}"#, 0).unwrap();
+        assert!(p.items.len() == 1 && next.is_none() && p.total == 0, "sans curseur : dernière page, même avec des résultats");
+        let (p, _) = parse_discover_web(r#"{"cursor":"*","results":[]}"#, 0).unwrap();
+        assert_eq!(p.total, 0, "le curseur `*` n'est pas un curseur de page suivante");
         // format inattendu / erreur : Err (déclenche le repli)
         assert!(parse_discover_web(r#"{"foo":1}"#, 0).is_err());
         assert!(parse_discover_web(r#"{"error":true,"error_message":"nope"}"#, 0).is_err());

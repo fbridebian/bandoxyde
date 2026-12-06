@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Test de fumée de l'interface : lance l'appli (sans compte ; le réseau n'est pas nécessaire), parcourt
-# tous les onglets et vérifie qu'elle ne plante pas et n'émet aucun message critique GTK.
+# les onglets visibles par leurs raccourcis (Ctrl+1 … Ctrl+7) et vérifie qu'elle ne plante pas et n'émet aucun message critique GTK.
 #
 # À lancer dans un écran virtuel et une session D-Bus (pas besoin de carte son) :
 #   xvfb-run -a dbus-run-session -- bash scripts/smoke-gui.sh [binaire]
-# Dépendances : xdotool (pour cliquer sur les onglets ; sans lui, seul le démarrage est vérifié).
+# Dépendances : xdotool (pour envoyer les raccourcis ; sans lui, seul le démarrage est vérifié).
 set -u
 
 BIN="${1:-target/debug/bandoxyde-gtk}"
@@ -29,14 +29,17 @@ alive || fail "l'application s'est arrêtée au démarrage"
 if command -v xdotool >/dev/null 2>&1; then
   WIN="$(xdotool search --onlyvisible --pid "$PID" 2>/dev/null | head -n 1)"
   if [ -n "$WIN" ]; then
-    eval "$(xdotool getwindowgeometry --shell "$WIN")"   # X, Y, WIDTH, HEIGHT
-    # La barre d'onglets est à ~60 px du haut ; on clique à 6 positions réparties sur sa largeur
-    # (Lecteur, Collection, Souhaits, Playlists, Téléchargés, Explorer), puis on revient au premier.
-    for frac in 0.31 0.46 0.60 0.76 0.90 0.15; do
-      X_CLICK=$(awk -v x="$X" -v w="$WIDTH" -v f="$frac" 'BEGIN { printf "%d", x + w * f }')
-      xdotool mousemove "$X_CLICK" $((Y + 59)) click 1
+    # Ctrl+1 … Ctrl+7 : touches physiques de la rangée des chiffres, que `wire_shortcuts` (wiring/shortcuts.rs) traduit en onglet d'après
+    # l'ordre de la pile (Lecteur, Explorer, Flux, Collection, Souhaits, Playlists, Téléchargés). Rien ne dépend de la géométrie de la fenêtre.
+    # Sans compte (le cas de ce script), Flux, Collection et Souhaits sont masqués : Ctrl+3 à Ctrl+5 restent sans effet, ce qui fait partie
+    # de ce qu'on vérifie (aucun plantage). Les quatre onglets visibles sont Lecteur (Ctrl+1), Explorer (Ctrl+2), Playlists (Ctrl+6) et
+    # Téléchargés (Ctrl+7) ; on revient ensuite au premier.
+    # Sans gestionnaire de fenêtres (cas d'`xvfb-run`), c'est le focus qui désigne la fenêtre qui reçoit les touches.
+    xdotool windowfocus "$WIN" 2>/dev/null
+    for n in 1 2 3 4 5 6 7 1; do
+      xdotool key --clearmodifiers "ctrl+$n"
       sleep 1.5
-      alive || fail "plantage après un clic sur la barre d'onglets (x = $X_CLICK)"
+      alive || fail "plantage après Ctrl+$n"
     done
   else
     echo "avertissement : fenêtre introuvable, parcours des onglets ignoré"

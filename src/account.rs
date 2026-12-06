@@ -126,7 +126,7 @@ impl Account {
     }
 
     /// Requête authentifiée (`method`, `url`, corps JSON facultatif) vers bandcamp.com ; renvoie le corps de la réponse.
-    /// Les redirections sont suivies à la main (4 au plus) et le cookie ne part que vers bandcamp.com en https.
+    /// Les redirections sont suivies à la main (`MAX_REDIRECTS` au plus, voir `bandcamp/http.rs`) et le cookie ne part que vers bandcamp.com en https.
     pub(crate) fn request(&self, method: &str, url: &str, body: Option<String>) -> Result<String> {
         self.request_as(method, url, body, "application/json")
     }
@@ -134,11 +134,11 @@ impl Account {
     /// Comme `request`, avec le type du corps : `application/json` ou `application/x-www-form-urlencoded`. Les anciens points d'accès
     /// du site (hors `/api/`) attendent un formulaire, envoyé comme le fait le navigateur (`X-Requested-With`, `Origin`, `Referer`).
     pub(crate) fn request_as(&self, method: &str, url: &str, body: Option<String>, content_type: &str) -> Result<String> {
-        use crate::bandcamp::{agent_noredir, call_with_retry, join_location, with_session, with_site_form};
+        use crate::bandcamp::{agent_noredir, call_with_retry, join_location, with_session, with_site_form, MAX_REDIRECTS};
         let form = content_type.starts_with("application/x-www-form-urlencoded");
         let mut current = url.to_string();
         let method = method.to_string();
-        for _ in 0..4 {
+        for _ in 0..=MAX_REDIRECTS {
             // Le cookie ne part jamais ailleurs que vers bandcamp.com en https : ni au premier appel,
             // ni après une redirection (suivie à la main, une destination étrangère est refusée).
             if !cookie_target_ok(&current) {

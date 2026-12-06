@@ -2,9 +2,11 @@
 //! par la clé de la piste) et `track_bytes` (lecture d'une piste, fichier local ou flux, avec renouvellement d'une adresse expirée).
 
 use crate::bandcamp::{self, Track};
+use crate::fsutil::read_file_in;
 use crate::lock::lock_or_recover;
-use anyhow::{Context, Result};
+use anyhow::Result;
 use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -135,16 +137,24 @@ fn pick_fresh<'a>(list: &'a [Track], wanted: &Track) -> Option<&'a Track> {
         .or_else(|| (list.len() == 1).then(|| &list[0]))
 }
 
+/// Lit le mp3 local `path` : un fichier ordinaire (ni tube ni périphérique) d'au plus `MAX_DOWNLOAD_BYTES` (le plafond d'un mp3 téléchargé : il reste
+/// lisible), dans l'un des dossiers `roots` (liens symboliques résolus). Le chemin vient d'un `album.json` que l'on ne peut pas croire sur parole
+/// quand le dossier est partagé (NAS) : mêmes gardes que les pochettes locales (`covers.rs`), par `fsutil::read_file_in`.
+fn read_local_track(path: &Path, roots: &[PathBuf]) -> Result<AudioBytes> {
+    read_file_in(path, roots, bandcamp::MAX_DOWNLOAD_BYTES, "piste locale").map(AudioBytes::from)
+}
+
 /// Octets d'une piste lisibles sans réseau : fichier mp3 local (`local_file`, ou album téléchargé retrouvé par l'index
-/// hors ligne). `None` : la piste doit être téléchargée.
+/// hors ligne), lu par `read_local_track`. `None` : la piste doit être téléchargée (y compris quand le fichier retrouvé par l'index est refusé).
 fn local_bytes(t: &Track) -> Option<Result<AudioBytes>> {
+    let roots = crate::offline::offline_roots();
     if let Some(p) = &t.local_file {
-        return Some(std::fs::read(p).with_context(|| format!("lecture de {} impossible", p.display())).map(AudioBytes::from));
+        return Some(read_local_track(p, &roots));
     }
     // Album téléchargé et retrouvé sur disque (file chargée depuis le réseau, donc sans `local_file`) :
     // on lit toujours le fichier local, jamais le réseau.
-    let bytes = crate::offline::find_local_track(t, &crate::offline::offline_roots()).and_then(|p| std::fs::read(p).ok())?;
-    Some(Ok(bytes.into()))
+    let bytes = crate::offline::find_local_track(t, &roots).and_then(|p| read_local_track(&p, &roots).ok())?;
+    Some(Ok(bytes))
 }
 
 /// Octets d'une piste : fichier mp3 local (voir `local_bytes`) s'il existe, sinon flux téléchargé. Bloque le temps du réseau :
@@ -283,6 +293,26 @@ mod tests {
         assert!(p.begin("b"));
         p.end("a");
         assert!(p.begin("a"), "de nouveau possible une fois le premier terminé");
+    }
+
+    #[test]
+    fn piste_locale_lue_seulement_dans_les_dossiers_connus_et_si_c_est_un_fichier_ordinaire() {
+        let base = std::env::temp_dir().join(format!("bandoxyde-test-prefetch-local-{}", std::process::id()));
+        let (root, other) = (base.join("racine"), base.join("autre"));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::create_dir_all(&other).unwrap();
+        std::fs::write(root.join("01.mp3"), b"ID3").unwrap();
+        std::fs::write(other.join("02.mp3"), b"ID3").unwrap();
+        let roots = [root.clone()];
+        assert_eq!(read_local_track(&root.join("01.mp3"), &roots).unwrap().as_ref(), b"ID3");
+        assert!(read_local_track(&other.join("02.mp3"), &roots).is_err(), "fichier hors des dossiers de téléchargement");
+        // Un `album.json` partagé peut nommer une piste qui est un lien vers un périphérique (lecture sans fin) ou vers l'extérieur.
+        std::os::unix::fs::symlink("/dev/zero", root.join("03.mp3")).unwrap();
+        assert!(read_local_track(&root.join("03.mp3"), &roots).is_err(), "lien vers /dev/zero");
+        std::os::unix::fs::symlink(other.join("02.mp3"), root.join("04.mp3")).unwrap();
+        assert!(read_local_track(&root.join("04.mp3"), &roots).is_err(), "lien vers l'extérieur");
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]

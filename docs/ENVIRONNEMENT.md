@@ -41,6 +41,6 @@ Ce qui ne demande **pas** de compiler : `cargo fmt --check` et `bash scripts/che
 - Dans un environnement nu, GTK écrit « Unable to acquire the address of the accessibility bus » : inoffensif (`GTK_A11Y=none` le
   supprime). Les autres avertissements (`Adwaita-WARNING`, `Gtk-CRITICAL`…) sont de vrais problèmes à corriger.
 - Taille minimale demandée par la fenêtre : `xprop -id <fenêtre> WM_NORMAL_HINTS` (ligne « program specified minimum size »), à comparer à
-  `MIN_WINDOW_WIDTH` / `MIN_WINDOW_HEIGHT` (`ui.rs`). Largeur minimale réelle d'une partie de l'interface : `widget.measure(gtk::Orientation::Horizontal, -1)`
+  `MIN_WINDOW_WIDTH` / `MIN_WINDOW_HEIGHT` (`ui/mod.rs`). Largeur minimale réelle d'une partie de l'interface : `widget.measure(gtk::Orientation::Horizontal, -1)`
   dans une sonde temporaire (à retirer ensuite).
 - Sans gestionnaire de fenêtres (cas d'`xvfb-run`), la fenêtre dessine elle-même ses boutons : l'en-tête y paraît plus large que sous GNOME.

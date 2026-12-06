@@ -1,7 +1,7 @@
 //! Garde RAII des threads de fond : l'événement de fin part toujours, même si le thread panique.
 //!
 //! Sans elle, une panique avant l'envoi de l'événement de fin (`BatchDone`, `SyncDone`, `Playlists`,
-//! `TagsDone`, `LocationsDone`) laisserait l'interface bloquée jusqu'au redémarrage : les verrous `Ui::downloading`,
+//! `TagsDone`, `LocationsDone`) laisserait l'interface bloquée jusqu'au redémarrage : les verrous `ui.download.downloading`,
 //! `ListView::syncing` et `BgRead::busy` ne sont relâchés que par ces événements.
 //!
 //! Usage : on crée la garde **dans le thread**, avec l'état « pessimiste » (échec) ; le chemin normal le remplace

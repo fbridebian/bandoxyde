@@ -4,7 +4,7 @@
 use super::albums::is_safe_relative;
 use super::download::{sibling_for, swap_into_place};
 use super::index::{load_index_for_update, save_index};
-use super::paths::MAX_NAME_BYTES;
+use super::paths::{MAX_ALBUM_JSON_BYTES, MAX_NAME_BYTES};
 use super::*;
 use crate::bandcamp::{self, Album, AlbumInfo, Release, Track};
 use std::fs;
@@ -448,6 +448,19 @@ fn album_json_ne_peut_pas_pointer_hors_de_son_dossier() {
     assert!(!is_safe_relative(Path::new("/etc/passwd")));
     assert!(!is_safe_relative(Path::new("../x")));
     assert!(!is_safe_relative(Path::new("a/../../x")));
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn album_json_demesure_est_refuse_sans_etre_charge() {
+    let root = tmp("album-json-plafond");
+    let dir = root.join("A").join("B");
+    fake_downloaded(&dir, "https://x.bandcamp.com/album/a", "A", "B");
+    assert!(album_from_dir(&dir).is_ok());
+    // Plus gros que le plafond (fichier creux : presque rien n'est écrit sur le disque) : refusé, pas lu en entier en mémoire.
+    fs::File::options().write(true).open(dir.join("album.json")).unwrap().set_len(MAX_ALBUM_JSON_BYTES + 1).unwrap();
+    let e = album_from_dir(&dir).unwrap_err();
+    assert!(format!("{e:#}").contains("trop volumineux"), "{e:#}");
     let _ = fs::remove_dir_all(&root);
 }
 

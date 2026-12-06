@@ -49,10 +49,14 @@ pub(crate) fn owned_icon_name() -> &'static str {
     collection_tab_icon()
 }
 
+/// Info-bulles du ♥ : l'album n'est pas dans les souhaits (un clic l'y ajoute) / il y est (un clic l'en retire).
+const WISH_ADD_TIP: &str = "Ajouter cet album aux souhaits Bandcamp";
+const WISH_REMOVE_TIP: &str = "Retirer cet album des souhaits Bandcamp";
+
 /// Aspect du ♥ : plein et en couleur d'accent si l'album est dans les souhaits (un clic l'en retire), sinon contour grisé.
 pub(crate) fn set_wish_state(btn: &gtk::Button, wished: bool) {
     let name = wish_icon(wished);
-    let tip = if wished { "Retirer cet album des souhaits Bandcamp" } else { "Ajouter cet album aux souhaits Bandcamp" };
+    let tip = if wished { WISH_REMOVE_TIP } else { WISH_ADD_TIP };
     btn.set_icon_name(name);
     btn.set_tooltip_text(Some(tip));
     // Écart visible quel que soit le thème d'icônes : beaucoup de thèmes n'ont pas de cœur « contour », et le
@@ -108,18 +112,18 @@ fn refresh_wish_btn(h: &AlbumHeader, current_page_url: &str, wish: &ListView, co
 }
 
 /// **Point unique** pour l'état des boutons de l'en-tête (♥ / « possédé », « + », téléchargement) : sensibilité selon que
-/// l'album affiché a une page Bandcamp (`Ui::current_page_url`), ♥ selon les souhaits et la collection, bouton de
+/// l'album affiché a une page Bandcamp (`ui.playback.current_page_url`), ♥ selon les souhaits et la collection, bouton de
 /// téléchargement selon les albums téléchargés (copie en mémoire, voir `Event::OfflineAlbums`). À rappeler après tout changement d'album affiché, de liste (souhaits, collection) ou de
 /// dossier de téléchargement ; ne règle jamais ces boutons à la main ailleurs.
 pub(crate) fn sync_header_buttons(ui: &Ui) {
-    let h = &ui.album_header;
-    let url = ui.current_page_url.borrow();
+    let h = &ui.queue.album_header;
+    let url = ui.playback.current_page_url.borrow();
     let has_page = !url.is_empty();
     h.add_btn.set_sensitive(has_page);
     h.dl_btn.set_sensitive(has_page);
     h.wish_btn.set_sensitive(has_page);
-    refresh_wish_btn(h, &url, &ui.wish_view, &ui.col_view);
-    refresh_download_btn(h, &url, &ui.offline_view);
+    refresh_wish_btn(h, &url, &ui.pages.wish_view, &ui.pages.col_view);
+    refresh_download_btn(h, &url, &ui.pages.offline_view);
 }
 
 /// Étiquette de texte d'info (alignée à gauche, retour à la ligne) avec les classes CSS `classes`.
@@ -172,8 +176,7 @@ pub(crate) fn build_album_header() -> AlbumHeader {
     let add_btn = flat_icon_button("list-add-symbolic", "Ajouter cet album à une playlist locale");
     add_btn.set_valign(gtk::Align::Start);
     add_btn.set_sensitive(false);
-    let wish_btn = gtk::Button::from_icon_name(wish_icon(false));
-    wish_btn.add_css_class("flat");
+    let wish_btn = flat_icon_button(wish_icon(false), WISH_ADD_TIP);
     wish_btn.set_valign(gtk::Align::Start);
     wish_btn.set_sensitive(false);
     let owned_icon = gtk::Image::from_icon_name(owned_icon_name());

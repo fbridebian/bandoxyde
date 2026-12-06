@@ -4,7 +4,7 @@ use crate::prelude::*;
 
 /// Erreurs, notifications, Explorer, playlists locales et pochettes.
 pub(super) fn on_misc(ui: &Ui, act: &Actions, ev: Event) {
-    let Ui { toasts, covers, explorer_view, downloading, batch_banner, .. } = ui;
+    let Ui { toasts, covers, pages: PageViews { explorer_view, .. }, download: DownloadState { downloading, batch_banner, .. }, .. } = ui;
     let Actions { rebuild_albums, rebuild_playlists, request, load_artist, .. } = act;
     match ev {
         Event::Error(msg) | Event::Info(msg) => {
@@ -18,8 +18,8 @@ pub(super) fn on_misc(ui: &Ui, act: &Actions, ev: Event) {
                 }
                 Ok(title) => {
                     // Retrait : on l'enlève aussi de la liste affichée (le cache disque l'a déjà été par le thread).
-                    ui.wish_view.remove_url(&url);
-                    update_status(&ui.wish_view);
+                    ui.pages.wish_view.remove_url(&url);
+                    update_status(&ui.pages.wish_view);
                     toasts.add_toast(toast(&format!("« {title} » retiré de tes souhaits.")));
                 }
                 Err(msg) => {
@@ -57,12 +57,12 @@ pub(super) fn on_misc(ui: &Ui, act: &Actions, ev: Event) {
         },
         Event::Feed { generation, page, append } => {
             // Réponse d'une lecture lancée avant une déconnexion : écartée.
-            if generation != ui.feed_view.generation.get() {
+            if generation != ui.pages.feed_view.generation.get() {
                 return;
             }
-            ui.feed_view.set_loading(false);
+            ui.pages.feed_view.set_loading(false);
             match page {
-                Ok(page) => ui.feed_view.show_page(page, append),
+                Ok(page) => ui.pages.feed_view.show_page(page, append),
                 Err(msg) => toasts.add_toast(toast(&format!("Flux : {msg}"))),
             }
         }
@@ -89,11 +89,11 @@ pub(super) fn on_misc(ui: &Ui, act: &Actions, ev: Event) {
         }
         Event::LocalPlaylists { generation, result } => {
             // Une lecture plus récente est en route : celle-ci est périmée.
-            if !ui.pl_view.is_current_local(generation) {
+            if !ui.pages.pl_view.is_current_local(generation) {
                 return;
             }
             match result {
-                Ok(playlists) => ui.pl_view.replace_local(playlists),
+                Ok(playlists) => ui.pages.pl_view.replace_local(playlists),
                 Err(e) => toasts.add_toast(toast(&format!("Playlists locales illisibles : {e}"))),
             }
         }
@@ -106,7 +106,7 @@ pub(super) fn on_misc(ui: &Ui, act: &Actions, ev: Event) {
             toasts.add_toast(toast(&msg));
         }
         Event::OfflineAlbums { albums, dir, downloaded } => {
-            ui.offline_view.show(albums, dir, downloaded);
+            ui.pages.offline_view.show(albums, dir, downloaded);
             // Chaque changement des albums téléchargés (téléchargement, suppression, autre dossier) passe par ici :
             // le bouton de téléchargement de l'en-tête suit.
             sync_header_buttons(ui);
@@ -121,7 +121,7 @@ pub(super) fn on_misc(ui: &Ui, act: &Actions, ev: Event) {
 fn on_explorer(ui: &Ui, mode: ExplorerMode, page: u32, result: Result<(Vec<ExplorerRow>, u64), String>, append: bool, artist: bool) {
     // Mise à jour différée à l'idle : évite de modifier la vue pendant la
     // présentation d'une frame (warning Gdk « discarded frame » au changement d'onglet).
-    let Ui { toasts, explorer_view, discover_next_page, .. } = ui.clone();
+    let Ui { toasts, pages: PageViews { explorer_view, .. }, explorer: ExplorerState { discover_next_page, .. }, .. } = ui.clone();
     glib::idle_add_local_once(move || {
         explorer_view.filters.set_visible(mode == ExplorerMode::Discover);
         // Filtre Tout / Artistes / Albums / Morceaux : pour toute recherche. La vue d'un artiste n'a pas de

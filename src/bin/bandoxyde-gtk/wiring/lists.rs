@@ -9,7 +9,7 @@ pub(super) fn connect_debounced_sync(
     ui: &Ui,
     sync: fn(&ListView, &ListView, &FeedView, &async_channel::Sender<Event>),
 ) {
-    let Ui { col_view, wish_view, feed_view, ev_tx, .. } = ui.clone();
+    let Ui { ev_tx, pages: PageViews { col_view, wish_view, feed_view, .. }, .. } = ui.clone();
     let debounce = Debounce::default();
     entry.connect_changed(glib::clone!(
         #[strong]
@@ -44,7 +44,7 @@ pub(super) fn connect_debounced_sync(
 /// Collection et Souhaits : actualisation et clic sur une ligne.
 pub(crate) fn wire_lists(ui: &Ui, act: &Actions) {
     let ui = ui.clone(); // valeur possédée : `glib::clone!` ne s'applique pas à une référence
-    let Ui { col_view, wish_view, .. } = ui.clone();
+    let Ui { pages: PageViews { col_view, wish_view, .. }, .. } = ui.clone();
     let Actions { load_url, load_artist, request, .. } = act.clone();
     let row_menu = make_row_menu(&ui, act); // menu contextuel (clic droit / ⋮) des lignes
     for lv in [col_view, wish_view] {
@@ -97,7 +97,7 @@ pub(crate) fn wire_lists(ui: &Ui, act: &Actions) {
 /// Onglet Téléchargés : menu contextuel des lignes (clic droit, ⋮) et bouton « Changer… » du dossier de téléchargement.
 pub(crate) fn wire_offline(ui: &Ui) {
     let ui = ui.clone(); // valeur possédée : `glib::clone!` ne s'applique pas à une référence
-    let offline_view = ui.offline_view.clone();
+    let offline_view = ui.pages.offline_view.clone();
     *offline_view.menu.borrow_mut() = Some(make_offline_menu(&ui));
     offline_view.change_btn.connect_clicked(glib::clone!(
         #[strong]
@@ -110,7 +110,7 @@ pub(crate) fn wire_offline(ui: &Ui) {
 /// d'une playlist locale et actions de leurs lignes (voir `local_playlists.rs`).
 pub(crate) fn wire_playlists(ui: &Ui, act: &Actions) {
     let ui = ui.clone(); // valeur possédée : `glib::clone!` ne s'applique pas à une référence
-    let Ui { pl_view, ev_tx, .. } = ui.clone();
+    let Ui { ev_tx, pages: PageViews { pl_view, .. }, .. } = ui.clone();
     let Actions { load_playlist, load_playlist_tracks, request_playlists, download_playlist, play_local, download_local, .. } = act.clone();
     *pl_view.load_tracks.borrow_mut() = Some(load_playlist_tracks);
     *pl_view.download_playlist.borrow_mut() = Some(download_playlist);

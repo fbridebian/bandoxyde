@@ -1,0 +1,393 @@
+{
+ "ok": true,
+ "stories": {
+  "entries": [
+   {
+    "story_type": "df",
+    "story_date": "06 Dec 2026 20:42:02 GMT",
+    "discover_spec": {
+     "spec_id": 168,
+     "spec_name": "punk/all",
+     "genre_norm_name": "punk",
+     "genre_id": 20,
+     "tag_id": 0,
+     "tag_name": null,
+     "tag_pretty_name": null,
+     "geoname_id": 0,
+     "geoname_name": null,
+     "format_type_id": 0,
+     "format": "all"
+    },
+    "band_id": 1622284083,
+    "item_id": 1436543671,
+    "item_type": "a",
+    "tralbum_id": 1436543671,
+    "tralbum_type": "a",
+    "publish_date": "23 Sep 2026 18:13:52 GMT",
+    "item_title": "The Last Nail",
+    "item_url": "https://disfear.bandcamp.com/album/the-last-nail",
+    "item_art_url": "https://f4.bcbits.com/img/a0463397397_9.jpg",
+    "item_art_id": 463397397,
+    "item_art": {
+     "url": "https://f4.bcbits.com/img/a0463397397_9.jpg",
+     "thumb_url": "https://f4.bcbits.com/img/a0463397397_3.jpg",
+     "art_id": 463397397
+    },
+    "item_art_ids": null,
+    "releases": null,
+    "discount": null,
+    "url_hints": {
+     "subdomain": "disfear",
+     "custom_domain": null,
+     "custom_domain_verified": null,
+     "slug": "the-last-nail",
+     "item_type": "a"
+    },
+    "band_name": "Disfear",
+    "band_url": "https://disfear.bandcamp.com",
+    "genre_id": 20,
+    "is_purchasable": true,
+    "currency": "SEK",
+    "is_set_price": false,
+    "price": 10.0,
+    "merch_ids": [
+     91151115,
+     418003032,
+     3870692656
+    ],
+    "merch_sold_out": false,
+    "label": "Relapse Records",
+    "label_id": 3713603563,
+    "is_private": false,
+    "is_preorder": false,
+    "is_giftable": true,
+    "is_subscriber_only": false,
+    "album_id": 1436543671,
+    "album_title": "The Last Nail",
+    "band_location": null,
+    "band_image_id": null,
+    "release_count": null,
+    "message_count": null,
+    "service_name": null,
+    "service_url_fragment": null,
+    "featured_track_is_custom": false,
+    "featured_track_url": null,
+    "featured_track": 4046669505,
+    "featured_track_title": "Early Graves",
+    "featured_track_number": 2,
+    "featured_track_duration": 248.454,
+    "featured_track_encodings_id": 2287743257,
+    "featured_track_license_id": null,
+    "num_streamable_tracks": 8,
+    "download_available": true,
+    "also_collected_count": 410,
+    "tags": [
+     {
+      "name": "Punk",
+      "norm_name": "punk",
+      "isloc": false,
+      "loc_id": null
+     },
+     {
+      "name": "crust",
+      "norm_name": "crust",
+      "isloc": false,
+      "loc_id": null
+     },
+     {
+      "name": "d-beat",
+      "norm_name": "d-beat",
+      "isloc": false,
+      "loc_id": null
+     },
+     {
+      "name": "hardcore",
+      "norm_name": "hardcore",
+      "isloc": false,
+      "loc_id": null
+     },
+     {
+      "name": "hardcore punk",
+      "norm_name": "hardcore-punk",
+      "isloc": false,
+      "loc_id": null
+     },
+     {
+      "name": "Sweden",
+      "norm_name": "sweden",
+      "isloc": true,
+      "loc_id": 2736745451,
+      "geoname": {
+       "id": 2661886,
+       "name": "Kingdom of Sweden",
+       "fullname": "Kingdom of Sweden"
+      }
+     }
+    ],
+    "art_ids": [
+     2526386869,
+     1016316011,
+     4081680516,
+     848761897
+    ],
+    "discover_url": "http://bandcamp.com/discover/"
+   },
+   {
+    "story_type": "df",
+    "story_date": "06 Dec 2026 20:42:02 GMT",
+    "discover_spec": {
+     "spec_id": 402,
+     "spec_name": "experimental/drone/all",
+     "genre_norm_name": "experimental",
+     "genre_id": 11,
+     "tag_id": 4069295772,
+     "tag_name": "drone",
+     "tag_pretty_name": "drone",
+     "geoname_id": 0,
+     "geoname_name": null,
+     "format_type_id": 0,
+     "format": "all"
+    },
+    "band_id": 730988969,
+    "item_id": 1166218699,
+    "item_type": "a",
+    "tralbum_id": 1166218699,
+    "tralbum_type": "a",
+    "publish_date": "22 Nov 2026 18:03:31 GMT",
+    "item_title": "All Light Is Golden in the Eyes of Oxen (For Clayton Counts)",
+    "item_url": "https://heavenpierceher.bandcamp.com/album/all-light-is-golden-in-the-eyes-of-oxen-for-clayton-counts",
+    "item_art_url": "https://f4.bcbits.com/img/a2279349724_9.jpg",
+    "item_art_id": 2279349724,
+    "item_art": {
+     "url": "https://f4.bcbits.com/img/a2279349724_9.jpg",
+     "thumb_url": "https://f4.bcbits.com/img/a2279349724_3.jpg",
+     "art_id": 2279349724
+    },
+    "item_art_ids": null,
+    "releases": null,
+    "discount": null,
+    "url_hints": {
+     "subdomain": "heavenpierceher",
+     "custom_domain": null,
+     "custom_domain_verified": null,
+     "slug": "all-light-is-golden-in-the-eyes-of-oxen-for-clayton-counts",
+     "item_type": "a"
+    },
+    "band_name": "Hakita",
+    "band_url": "https://heavenpierceher.bandcamp.com",
+    "genre_id": 11,
+    "is_purchasable": true,
+    "currency": "EUR",
+    "is_set_price": false,
+    "price": 0.0,
+    "merch_ids": null,
+    "merch_sold_out": null,
+    "label": null,
+    "label_id": null,
+    "is_private": false,
+    "is_preorder": false,
+    "is_giftable": true,
+    "is_subscriber_only": false,
+    "album_id": 1166218699,
+    "album_title": "All Light Is Golden in the Eyes of Oxen (For Clayton Counts)",
+    "band_location": null,
+    "band_image_id": null,
+    "release_count": null,
+    "message_count": null,
+    "service_name": null,
+    "service_url_fragment": null,
+    "featured_track_is_custom": false,
+    "featured_track_url": null,
+    "featured_track": 310136222,
+    "featured_track_title": "All Light Is Golden in the Eyes of Oxen (For Clayton Counts): Hours 1-6",
+    "featured_track_number": 1,
+    "featured_track_duration": 21600.0,
+    "featured_track_encodings_id": 2957472837,
+    "featured_track_license_id": null,
+    "num_streamable_tracks": 4,
+    "download_available": true,
+    "also_collected_count": 534,
+    "tags": [
+     {
+      "name": "Experimental",
+      "norm_name": "experimental",
+      "isloc": false,
+      "loc_id": null
+     },
+     {
+      "name": "ambient",
+      "norm_name": "ambient",
+      "isloc": false,
+      "loc_id": null
+     },
+     {
+      "name": "bull of heaven",
+      "norm_name": "bull-of-heaven",
+      "isloc": false,
+      "loc_id": null
+     },
+     {
+      "name": "doom metal",
+      "norm_name": "doom-metal",
+      "isloc": false,
+      "loc_id": null
+     },
+     {
+      "name": "drone",
+      "norm_name": "drone",
+      "isloc": false,
+      "loc_id": null
+     },
+     {
+      "name": "Finland",
+      "norm_name": "finland",
+      "isloc": true,
+      "loc_id": 3264810214,
+      "geoname": {
+       "id": 660013,
+       "name": "Finland",
+       "fullname": "Finland"
+      }
+     }
+    ],
+    "art_ids": [
+     836499648,
+     819380105,
+     1167249504,
+     2801214499
+    ],
+    "discover_url": "http://bandcamp.com/discover/drone"
+   },
+   {
+    "story_type": "df",
+    "story_date": "06 Dec 2026 20:39:01 GMT",
+    "discover_spec": {
+     "spec_id": 18,
+     "spec_name": "rock/indie/all",
+     "genre_norm_name": "rock",
+     "genre_id": 23,
+     "tag_id": 826946792,
+     "tag_name": "indie",
+     "tag_pretty_name": "indie",
+     "geoname_id": 0,
+     "geoname_name": null,
+     "format_type_id": 0,
+     "format": "all"
+    },
+    "band_id": 606749930,
+    "item_id": 2021584328,
+    "item_type": "a",
+    "tralbum_id": 2021584328,
+    "tralbum_type": "a",
+    "publish_date": "04 Dec 2026 08:00:06 GMT",
+    "item_title": "\"LIVE AND ALIVE IN THE HEARTACHE SCENE! 93-25\" (Misfit Jukebox Vol 5)",
+    "item_url": "https://comet-gain.bandcamp.com/album/live-and-alive-in-the-heartache-scene-93-25-misfit-jukebox-vol-5",
+    "item_art_url": "https://f4.bcbits.com/img/a2278394593_9.jpg",
+    "item_art_id": 2278394593,
+    "item_art": {
+     "url": "https://f4.bcbits.com/img/a2278394593_9.jpg",
+     "thumb_url": "https://f4.bcbits.com/img/a2278394593_3.jpg",
+     "art_id": 2278394593
+    },
+    "item_art_ids": null,
+    "releases": null,
+    "discount": null,
+    "url_hints": {
+     "subdomain": "comet-gain",
+     "custom_domain": null,
+     "custom_domain_verified": null,
+     "slug": "live-and-alive-in-the-heartache-scene-93-25-misfit-jukebox-vol-5",
+     "item_type": "a"
+    },
+    "band_name": "COMET GAIN",
+    "band_url": "https://comet-gain.bandcamp.com",
+    "genre_id": 23,
+    "is_purchasable": true,
+    "currency": "EUR",
+    "is_set_price": false,
+    "price": 9.0,
+    "merch_ids": null,
+    "merch_sold_out": null,
+    "label": null,
+    "label_id": null,
+    "is_private": false,
+    "is_preorder": false,
+    "is_giftable": true,
+    "is_subscriber_only": false,
+    "album_id": 2021584328,
+    "album_title": "\"LIVE AND ALIVE IN THE HEARTACHE SCENE! 93-25\" (Misfit Jukebox Vol 5)",
+    "band_location": null,
+    "band_image_id": null,
+    "release_count": null,
+    "message_count": null,
+    "service_name": null,
+    "service_url_fragment": null,
+    "featured_track_is_custom": false,
+    "featured_track_url": null,
+    "featured_track": 1715086405,
+    "featured_track_title": "I NEVER HAPPENED (Shacklewell arms)",
+    "featured_track_number": 10,
+    "featured_track_duration": 228.508,
+    "featured_track_encodings_id": 2254758546,
+    "featured_track_license_id": null,
+    "num_streamable_tracks": 26,
+    "download_available": true,
+    "also_collected_count": 39,
+    "tags": [
+     {
+      "name": "C86 twee",
+      "norm_name": "c86-twee",
+      "isloc": false,
+      "loc_id": null
+     },
+     {
+      "name": "Comet Gain",
+      "norm_name": "comet-gain",
+      "isloc": false,
+      "loc_id": null
+     },
+     {
+      "name": "Rock",
+      "norm_name": "rock",
+      "isloc": false,
+      "loc_id": null
+     },
+     {
+      "name": "britrock",
+      "norm_name": "britrock",
+      "isloc": false,
+      "loc_id": null
+     },
+     {
+      "name": "indie",
+      "norm_name": "indie",
+      "isloc": false,
+      "loc_id": null
+     },
+     {
+      "name": "London",
+      "norm_name": "london",
+      "isloc": true,
+      "loc_id": 3866452997,
+      "geoname": {
+       "id": 2643744,
+       "name": "City of London",
+       "fullname": "City of London, England"
+      }
+     }
+    ],
+    "art_ids": [
+     470322543,
+     402916090,
+     786240296,
+     197355462
+    ],
+    "discover_url": "http://bandcamp.com/discover/indie"
+   }
+  ],
+  "oldest_story_date": 1796589541,
+  "newest_story_date": 1796589722,
+  "feed_timestamp": null
+ },
+ "fan_info": {}
+}

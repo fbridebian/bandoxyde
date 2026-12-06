@@ -7,14 +7,14 @@ use crate::prelude::*;
 /// par exemple en lançant un album, et sans effet aux résultats suivants (connexion ou déconnexion manuelle).
 fn pick_start_tab(ui: &Ui, connected: bool) {
     if ui.start_tab_pending.replace(false) {
-        ui.view_stack.set_visible_child_name(if connected { TAB_COLLECTION } else { TAB_EXPLORER });
+        ui.pages.view_stack.set_visible_child_name(if connected { TAB_COLLECTION } else { TAB_EXPLORER });
     }
 }
 
 /// Affiche (connecté) ou masque (déconnecté) les onglets Flux, Collection et Souhaits. À la déconnexion, si l'un d'eux est affiché,
 /// on bascule d'abord sur Explorer. À appeler avant `pick_start_tab`, qui peut viser l'onglet Collection.
 fn set_account_tabs(ui: &Ui, connected: bool) {
-    let Ui { view_stack, feed_view, col_view, wish_view, .. } = ui;
+    let Ui { pages: PageViews { view_stack, feed_view, col_view, wish_view, .. }, .. } = ui;
     let children = [feed_view.root.clone().upcast::<gtk::Widget>(), col_view.root.clone().upcast(), wish_view.root.clone().upcast()];
     if !connected {
         let current = view_stack.visible_child();
@@ -29,7 +29,7 @@ fn set_account_tabs(ui: &Ui, connected: bool) {
 
 /// Connexion, déconnexion et vérification de la session.
 pub(super) fn on_account(ui: &Ui, act: &Actions, ev: Event) {
-    let Ui { toasts, state, col_view, wish_view, pl_view, feed_view, view_stack, window, tx, ev_tx, .. } = ui;
+    let Ui { toasts, state, window, tx, ev_tx, pages: PageViews { col_view, wish_view, pl_view, feed_view, view_stack, .. }, .. } = ui;
     let HeaderMenu { account_btn, account_item_label, account_status, .. } = ui.menu.as_ref();
     let Actions { request, request_playlists, request_feed, .. } = act;
     match ev {

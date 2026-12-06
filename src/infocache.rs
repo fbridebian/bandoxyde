@@ -10,6 +10,7 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 /// Âge au-delà duquel une entrée est périmée (servie tout de suite, puis rafraîchie en arrière-plan).
@@ -90,14 +91,48 @@ impl Drop for InFlight {
     }
 }
 
+/// Nombre maximal de chargements d'infos d'album lancés en arrière-plan à la fois (`prefetch`, `refresh`). Au-delà, la demande est
+/// abandonnée : ces chargements sont facultatifs (`album_info` recharge au besoin), et ils ne doivent pas s'empiler quand Bandcamp
+/// ralentit ou limite les requêtes (pause après un 429).
+const MAX_BACKGROUND_LOADS: usize = 4;
+
+/// Chargements en arrière-plan en cours (compteur, pas un verrou : voir `THREADS.md`).
+static ACTIVE_LOADS: AtomicUsize = AtomicUsize::new(0);
+
+/// Place prise parmi les `MAX_BACKGROUND_LOADS` ; rendue à la destruction, même si le thread panique.
+struct Slot<'a>(&'a AtomicUsize);
+
+impl Drop for Slot<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// Prend une place dans `counter` si moins de `max` sont prises ; `None` sinon.
+fn take_slot_in(counter: &AtomicUsize, max: usize) -> Option<Slot<'_>> {
+    // Comparaison-échange en boucle, et non `fetch_update` (obsolète, renommé `try_update` dans un Rust plus récent que `rust-version`).
+    let mut n = counter.load(Ordering::SeqCst);
+    loop {
+        if n >= max {
+            return None;
+        }
+        match counter.compare_exchange_weak(n, n + 1, Ordering::SeqCst, Ordering::SeqCst) {
+            Ok(_) => return Some(Slot(counter)),
+            Err(actual) => n = actual,
+        }
+    }
+}
+
 fn refresh(url: &str, identity: Option<&str>) {
     let Some(token) = begin(url) else { return };
+    let Some(slot) = take_slot_in(&ACTIVE_LOADS, MAX_BACKGROUND_LOADS) else { return };
     let url = url.to_string();
     let id = identity.map(str::to_string);
+    let generation = crate::library::generation(); // déconnexion pendant le chargement : l'écriture est abandonnée
     std::thread::spawn(move || {
-        let _token = token;
+        let (_token, _slot) = (token, slot);
         if let Ok(info) = bandcamp::fetch_album_info_auth(&url, id.as_deref()) {
-            let _ = write(&url, &info);
+            let _ = crate::library::write_if_current(generation, || write(&url, &info));
         }
     });
 }
@@ -122,23 +157,40 @@ pub fn cached(url: &str) -> bool {
     base().is_some_and(|b| path_in(&b, url).is_file())
 }
 
+/// Charge les infos de `url` et les met en cache, sauf si elles y sont déjà ou si `clear` est passé depuis que `generation` a été relevée.
+fn fill(url: &str, identity: Option<&str>, generation: u64) {
+    if read(url).is_some() {
+        return;
+    }
+    if let Ok(info) = bandcamp::fetch_album_info_auth(url, identity) {
+        let _ = crate::library::write_if_current(generation, || write(url, &info));
+    }
+}
+
 /// Pré-chargement en arrière-plan des infos d'album (si absentes du cache).
 ///
 /// Ne bloque jamais l'appelant (souvent le fil de l'interface) : même la lecture du cache sur
-/// disque se fait dans le thread de fond. Un chargement déjà en cours pour cette URL est ignoré.
+/// disque se fait dans le thread de fond. Un chargement déjà en cours pour cette URL est ignoré, de même que toute demande reçue
+/// quand `MAX_BACKGROUND_LOADS` chargements tournent déjà. Un travail de fond qui enchaîne beaucoup d'adresses
+/// (`library::prefetch_offline`) utilise `prefetch_now`, pas cette fonction.
 pub fn prefetch(url: &str, identity: Option<&str>) {
     let Some(token) = begin(url) else { return };
+    let Some(slot) = take_slot_in(&ACTIVE_LOADS, MAX_BACKGROUND_LOADS) else { return };
     let url = url.to_string();
     let id = identity.map(str::to_string);
+    let generation = crate::library::generation(); // déconnexion pendant le chargement : l'écriture est abandonnée
     std::thread::spawn(move || {
-        let _token = token;
-        if read(&url).is_some() {
-            return;
-        }
-        if let Ok(info) = bandcamp::fetch_album_info_auth(&url, id.as_deref()) {
-            let _ = write(&url, &info);
-        }
+        let (_token, _slot) = (token, slot);
+        fill(&url, id.as_deref(), generation);
     });
+}
+
+/// Comme `prefetch`, mais dans le thread de l'appelant, qui rend la main une fois le chargement fait. Pour un travail de fond qui
+/// tourne déjà dans son propre thread et enchaîne beaucoup d'adresses : il garde ainsi la cadence (une requête à la fois, retenue par la
+/// pause après un 429) au lieu de lancer un fil par adresse. Ne l'appelle jamais depuis le fil de l'interface.
+pub fn prefetch_now(url: &str, identity: Option<&str>) {
+    let Some(_token) = begin(url) else { return };
+    fill(url, identity, crate::library::generation());
 }
 
 #[cfg(test)]
@@ -157,6 +209,17 @@ mod tests {
         assert!(begin(b).is_some(), "une autre URL reste possible");
         drop(first);
         assert!(begin(a).is_some(), "libérée quand le jeton est détruit");
+    }
+
+    #[test]
+    fn places_de_chargement_bornees_et_rendues_a_la_destruction() {
+        // Compteur propre au test : `ACTIVE_LOADS` est partagé entre tests parallèles.
+        let n = AtomicUsize::new(0);
+        let a = take_slot_in(&n, 2).expect("première place");
+        let _b = take_slot_in(&n, 2).expect("seconde place");
+        assert!(take_slot_in(&n, 2).is_none(), "plafond atteint : refusé");
+        drop(a);
+        assert!(take_slot_in(&n, 2).is_some(), "une place rendue peut être reprise");
     }
 
     #[test]

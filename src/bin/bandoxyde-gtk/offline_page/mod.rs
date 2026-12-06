@@ -119,8 +119,7 @@ pub(crate) fn build_offline_page(
         .subtitle(glib::markup_escape_text(&dir.borrow().display().to_string()))
         .subtitle_selectable(true)
         .build();
-    let change_btn = gtk::Button::with_label("Changer…");
-    change_btn.add_css_class("flat");
+    let change_btn = flat_label_button("Changer…");
     change_btn.set_valign(gtk::Align::Center);
     change_btn.set_tooltip_text(Some("Choisir un autre dossier pour les prochains téléchargements"));
     let open_btn = flat_icon_button("folder-open-symbolic", "Ouvrir le dossier de téléchargement dans le gestionnaire de fichiers");

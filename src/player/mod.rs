@@ -14,6 +14,7 @@ use anyhow::{anyhow, Context, Result};
 use rodio::cpal::traits::{DeviceTrait, HostTrait};
 use rodio::{cpal, Decoder, OutputStream, OutputStreamHandle, Sink, Source};
 use std::io::Cursor;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{mpsc, Arc};
 use std::time::Duration;
 
@@ -66,6 +67,8 @@ pub struct Player {
     gapless: bool,
     /// Demandes de lecture : la demande en attente d'un chargement, les pistes sautées (voir `requests.rs`).
     requests: Requests,
+    /// Numéro de la demande vivante (`Requests::live_ticket`) : un fil de chargement le compare à son `ticket` avant de toucher au réseau.
+    live_ticket: Arc<AtomicU64>,
     /// Canal par lequel les fils de chargement rendent leur résultat (lu par `poll_load`).
     loaded_tx: mpsc::Sender<Loaded>,
     loaded_rx: mpsc::Receiver<Loaded>,
@@ -88,6 +91,8 @@ impl Player {
         let mut seq = Sequencer::new(seed);
         seq.reset(queue.len());
         let (loaded_tx, loaded_rx) = mpsc::channel();
+        let requests = Requests::default();
+        let live_ticket = requests.live_ticket();
         Ok(Self {
             _stream,
             handle,
@@ -105,7 +110,8 @@ impl Player {
             identity: None,
             appended: None,
             gapless: std::env::var_os("BANDOXYDE_NOGAPLESS").is_none(),
-            requests: Requests::default(),
+            requests,
+            live_ticket,
             loaded_tx,
             loaded_rx,
         })
@@ -334,12 +340,22 @@ impl Deck for Player {
     /// Charge `track` (fichier local ou réseau) dans un fil ; le résultat revient par `loaded_rx` (voir `poll_load`).
     fn spawn_load(&mut self, ticket: u64, track: Track) {
         let (tx, identity, prefetch) = (self.loaded_tx.clone(), self.identity.clone(), self.prefetch.clone());
+        let live = self.live_ticket.clone();
         std::thread::spawn(move || {
+            // Demande remplacée ou annulée depuis le lancement du fil : son résultat serait ignoré, autant ne pas télécharger la piste.
+            let abandoned = || live.load(Ordering::SeqCst) != ticket;
             // Une panique ne doit pas laisser la demande attendre indéfiniment : elle devient une erreur ordinaire.
-            let load = || match prefetch.take_or_wait(&track_key(&track)) {
-                // Cette piste est en cours de pré-téléchargement : on attend ce téléchargement au lieu d'en lancer un second.
-                Some(bytes) => Ok((bytes, None)),
-                None => track_bytes(&track, identity.as_deref()),
+            let load = || {
+                if abandoned() {
+                    return Err(anyhow!("demande abandonnée"));
+                }
+                match prefetch.take_or_wait(&track_key(&track)) {
+                    // Cette piste est en cours de pré-téléchargement : on attend ce téléchargement au lieu d'en lancer un second.
+                    Some(bytes) => Ok((bytes, None)),
+                    // L'attente a pu durer : on revérifie avant d'ouvrir une connexion.
+                    None if abandoned() => Err(anyhow!("demande abandonnée")),
+                    None => track_bytes(&track, identity.as_deref()),
+                }
             };
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(load))
                 .unwrap_or_else(|_| Err(anyhow!("erreur interne pendant le chargement")));

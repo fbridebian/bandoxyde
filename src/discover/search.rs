@@ -89,7 +89,10 @@ pub fn parse_artist_albums(html: &str, page_url: &str, artist: &str) -> Vec<Sear
     let mut rest = &html[gi..];
     while let Some(off) = ["<a href=\"/album/", "<a href=\"/track/"].iter().filter_map(|p| rest.find(p)).min() {
         let seg = &rest[off..];
-        let seg = &seg[..seg.find("</a>").unwrap_or(900).min(seg.len())];
+        // Sans `</a>` (page tronquée), repli sur 900 octets au plus, ramenés au début du caractère en cours : couper au milieu d'un
+        // caractère accentué ferait paniquer l'analyse.
+        let end = seg.find("</a>").unwrap_or(900).min(seg.len());
+        let seg = &seg[..(0..=end).rev().find(|&i| seg.is_char_boundary(i)).unwrap_or(0)];
         let Some(href) = bandcamp::extract_attr(seg, "href") else { break };
         let kind = if href.starts_with("/track/") { ItemKind::Track } else { ItemKind::Album };
         let url = bandcamp::join_location(page_url, &href);
@@ -145,9 +148,19 @@ mod tests {
     }
 
     #[test]
+    fn page_tronquee_coupee_au_milieu_d_un_caractere_ne_fait_pas_paniquer() {
+        // Aucun `</a>` : le repli à 900 octets tombe ici au milieu du « é » (octets 899 et 900 du segment).
+        let debut = r#"<div id="music-grid"><a href="/album/x"><p class="title">"#;
+        let segment_debut = r#"<a href="/album/x"><p class="title">"#;
+        let html = format!("{debut}{}é suite", "a".repeat(899 - segment_debut.len()));
+        let hits = parse_artist_albums(&html, "https://noah390.bandcamp.com/", "Noah");
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].url, "https://noah390.bandcamp.com/album/x");
+    }
+
+    #[test]
     #[ignore = "réseau : cargo test -- --ignored"]
     fn reseau_albums_d_un_artiste() {
-        // Réseau requis (ignoré par défaut) : .
         // Page /music normale : grille #music-grid (albums + singles).
         let hits = artist_albums("https://noah390.bandcamp.com/", "Noah").unwrap();
         assert!(!hits.is_empty());

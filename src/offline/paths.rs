@@ -1,6 +1,7 @@
 //! Chemins des téléchargements : répertoires de lecture hors ligne, noms de fichiers sûrs, dossier d'un album.
 
 use crate::bandcamp::{Album, AlbumInfo};
+use crate::fsutil::read_file_capped;
 use anyhow::{Context, Result};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -63,9 +64,13 @@ fn truncate_bytes(s: &str, max: usize) -> String {
     s[..end].trim_end().to_string()
 }
 
+/// Plafond de lecture d'un `album.json` (les infos de l'album et de ses pistes : bien moins qu'une pochette). Un dossier partagé (NAS) peut
+/// contenir n'importe quoi sous ce nom, et la lecture se fait en entier en mémoire : un fichier démesuré est refusé, pas chargé.
+pub(super) const MAX_ALBUM_JSON_BYTES: u64 = 8 << 20;
+
 /// Ce dossier contient-il déjà CET album (d'après son `album.json`) ?
 fn dir_is_album(dir: &Path, info: &AlbumInfo) -> bool {
-    let Ok(raw) = fs::read(dir.join("album.json")) else { return false };
+    let Ok(raw) = read_file_capped(&dir.join("album.json"), MAX_ALBUM_JSON_BYTES, "album.json") else { return false };
     let Ok(saved) = serde_json::from_slice::<Album>(&raw) else { return false };
     let mine = [Some(info.url.as_str()), info.page_album_url.as_deref()];
     let theirs = [Some(saved.info.url.as_str()), saved.info.page_album_url.as_deref()];

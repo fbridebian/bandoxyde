@@ -113,7 +113,7 @@ fn make_load_playlist(ui: &Ui) -> Rc<dyn Fn(String)> {
 }
 
 fn make_load_playlist_tracks(ui: &Ui) -> Rc<dyn Fn(String)> {
-    let Ui { ev_tx, state, pl_view, .. } = ui.clone();
+    let Ui { ev_tx, state, pages: PageViews { pl_view, .. }, .. } = ui.clone();
     Rc::new(move |url: String| {
         let Some(id) = identity(&state) else { return };
         // Déjà demandée (ou déjà lue) : le résultat est dans les lignes de la playlist.
@@ -182,7 +182,7 @@ fn make_rebuild_albums(ui: &Ui) -> Rc<dyn Fn()> {
 /// (voir `PlaylistView::replace_local` : playlists ouvertes mémorisées). Chaque demande ouvre une nouvelle génération : le gestionnaire
 /// écarte la lecture périmée si deux demandes se suivent de près.
 fn make_rebuild_playlists(ui: &Ui) -> Rc<dyn Fn()> {
-    let Ui { pl_view, ev_tx, .. } = ui.clone();
+    let Ui { ev_tx, pages: PageViews { pl_view, .. }, .. } = ui.clone();
     Rc::new(move || {
         let generation = pl_view.next_local_generation();
         spawn_event(&ev_tx, move || Event::LocalPlaylists {
@@ -194,7 +194,7 @@ fn make_rebuild_playlists(ui: &Ui) -> Rc<dyn Fn()> {
 
 /// Synchronise la Collection ou les Souhaits (`full` : relecture complète plutôt qu'incrémentale).
 fn make_request(ui: &Ui) -> Rc<dyn Fn(ListKind, bool)> {
-    let Ui { state, ev_tx, col_view, wish_view, .. } = ui.clone();
+    let Ui { state, ev_tx, pages: PageViews { col_view, wish_view, .. }, .. } = ui.clone();
     Rc::new(move |kind: ListKind, full: bool| {
         let lv = if kind == ListKind::Collection { &col_view } else { &wish_view };
         if lv.syncing.get() {
@@ -221,7 +221,7 @@ fn make_request(ui: &Ui) -> Rc<dyn Fn(ListKind, bool)> {
 }
 
 fn make_request_playlists(ui: &Ui) -> Rc<dyn Fn(bool)> {
-    let Ui { state, ev_tx, pl_view, .. } = ui.clone();
+    let Ui { state, ev_tx, pages: PageViews { pl_view, .. }, .. } = ui.clone();
     Rc::new(move |append: bool| {
         if pl_view.syncing.get() {
             return;
@@ -245,7 +245,7 @@ fn make_request_playlists(ui: &Ui) -> Rc<dyn Fn(bool)> {
 /// Lit une page du flux du compte dans un thread (`spawn_guarded` : `loading` est relâché même si le thread panique). Sans effet si
 /// une lecture est en cours, hors connexion, ou sans page suivante pour `append`.
 fn make_request_feed(ui: &Ui) -> Rc<dyn Fn(bool)> {
-    let Ui { state, ev_tx, feed_view, .. } = ui.clone();
+    let Ui { state, ev_tx, pages: PageViews { feed_view, .. }, .. } = ui.clone();
     Rc::new(move |append: bool| {
         if feed_view.loading.get() {
             return;
@@ -266,7 +266,7 @@ fn make_request_feed(ui: &Ui) -> Rc<dyn Fn(bool)> {
 }
 
 fn make_request_discover(ui: &Ui) -> Rc<dyn Fn(u32, bool)> {
-    let Ui { ev_tx, explorer_view, .. } = ui.clone();
+    let Ui { ev_tx, pages: PageViews { explorer_view, .. }, .. } = ui.clone();
     Rc::new(move |page: u32, append: bool| {
         let si = explorer_view.sort.selected() as usize;
         let ti = explorer_view.time.selected() as usize;
@@ -286,7 +286,7 @@ fn make_request_discover(ui: &Ui) -> Rc<dyn Fn(u32, bool)> {
 }
 
 fn make_request_search(ui: &Ui) -> Rc<dyn Fn(String)> {
-    let Ui { ev_tx, explorer_view, .. } = ui.clone();
+    let Ui { ev_tx, pages: PageViews { explorer_view, .. }, .. } = ui.clone();
     Rc::new(move |q: String| {
         // Filtre Tout / Artistes / Albums / Morceaux : demandé au serveur (plus de résultats du genre voulu
         // qu'en filtrant localement une recherche « tout »).
@@ -324,8 +324,9 @@ fn rows_from_hits(hits: Vec<discover::SearchHit>) -> (Vec<ExplorerRow>, u64) {
     (rows, total)
 }
 
-/// Charge une page de « Découvrir » (dans un thread de fond). Filtres lieu/période appliqués côté client
-/// (le serveur ignore `l=`, et `w` n'accepte que 0/90/365) : si actifs, on balaie plusieurs pages.
+/// Charge une page de « Découvrir » (dans un thread de fond). Période et lieu tapé (sans suggestion choisie)
+/// appliqués côté client (`w` n'accepte que 0/90/365 ; un lieu choisi est filtré par le serveur, `geoname_id`) : si actifs, on balaie
+/// plusieurs pages.
 fn fetch_discover(params: DiscoverParams, loc: &str, append: bool) -> Event {
     let (page, days) = (params.page, params.window_days);
     let filtering = !loc.trim().is_empty() || days > 0;

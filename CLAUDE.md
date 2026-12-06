@@ -61,23 +61,16 @@ Lance seulement `cargo fmt --check` et `bash scripts/check-docs.sh` : ni l'un ni
   pages reçoivent cette copie en paramètre (`cfg: &Config`, `Config::effective_download_dir`). Pas de `config::load()` ni de `config::download_dir()` dans un
   `build_*` ni dans un gestionnaire du fil GTK : un thread de fond les lit (`make_rebuild_albums`), le résultat revient par `Event`.
 - Erreurs : `anyhow`, affichées à l'utilisateur avec `err_text` (`common.rs`, = `format!("{e:#}")`) : `.map_err(err_text)`.
-- Travail de fond qui n'envoie qu'un événement à la fin : `spawn_event(&ev_tx, move || -> Event { … })` (`background.rs`), pas de
-  `thread::spawn` + `send_blocking` écrits à la main. Si le thread doit relâcher un verrou même en cas de panique : `spawn_guarded(&ev_tx, end, work)` (`background.rs`), ou `DoneGuard`
-  si le thread envoie d'autres événements.
-- Résultat qui ne peut pas voyager dans un `Event` (il est traité par une fermeture qui capture des widgets ou des `Rc`) :
-  `spawn_then(work, then)` (`background.rs`), pas de `thread::spawn` + `async_channel::bounded(1)` + `glib::spawn_future_local` écrits à la main.
-  Travail de fond qui envoie plusieurs événements (progression, puis résultat) sans relâcher de verrou : `spawn_events(&ev_tx, move |ev_tx| …)`
-  (`background.rs`). Un `thread::spawn` nu ne reste que pour les workers longs (`collection/workers.rs`, `downloads.rs`, pochettes, audio).
-  Toute cette règle vaut pour le **binaire GTK** (`src/bin/bandoxyde-gtk/`), dont le fil principal ne doit jamais bloquer : le noyau (`src/`) et le client
-  terminal lancent leurs threads directement par `std::thread::spawn` (`infocache.rs`, `player/mod.rs`…), avec les verrous et l'ordre de `THREADS.md`.
-  Écriture d'un réglage (ou autre travail facultatif) sans rien à rapporter : `spawn_save(move || config::set_…(…))` (`background.rs`), pas de
-  `thread::spawn` nu.
-  Une lecture dont une réponse périmée doit être écartée : un numéro de génération dans l'`Event`, comparé dans le gestionnaire
-  (`Event::LocalPlaylists`, `PlaylistView::next_local_generation`).
+- Travail de fond dans le binaire GTK : le fil principal ne bloque jamais, et chaque cas a son helper de `background.rs` (`spawn_event`,
+  `spawn_events`, `spawn_guarded` / `DoneGuard`, `spawn_then`, `spawn_save`), jamais un `thread::spawn` écrit à la main (sauf les workers longs que `THREADS.md` énumère). Le choix du helper
+  et les règles associées sont dans `THREADS.md`, section « Lancer un travail de fond dans l'interface ».
 - Fermetures GTK : capture par `glib::clone!(#[strong] a, #[strong] b, move |…| …)` (syntaxe de glib ≥ 0.20 ; l'ancienne forme
   `@strong a => …` n'existe plus), jamais par un `let (a, b) = (a.clone(), b.clone());` avant la fermeture. `#[strong]` seulement : c'est un
   clone ordinaire, alors que `#[weak]` ignorerait la fermeture une fois le widget détruit. Dans une fonction qui reçoit `ui: &Ui`, on prend
-  ce qu'il faut par `let Ui { a, b, .. } = ui.clone();`, puis `clone!` ou `move`. On ne capture que des variables possédées : pas de champ
+  ce qu'il faut par `let Ui { a, b, .. } = ui.clone();`, puis `clone!` ou `move`. Les champs de `Ui` sont regroupés par page (`ui.queue`,
+  `ui.pages`, `ui.playback`, `ui.explorer`, `ui.download`) : un champ de groupe se prend par un motif imbriqué, qui garde son nom court
+  (`let Ui { queue: QueueView { list, .. }, pages: PageViews { col_view, .. }, ev_tx, .. } = ui.clone();`), et un nouveau champ va dans le
+  groupe de sa page, pas directement dans `Ui`. On ne capture que des variables possédées : pas de champ
   (`explorer_view.loc` : lie-le d'abord à une variable) ni de référence (`ui: &Ui` : fais d'abord `let ui = ui.clone();`).
   Un paramètre reçu par référence (`&Rc<…>`) se possède donc par `let (a, b) = (a.clone(), b.clone());` avant la fermeture : c'est le seul
   cas où cette forme reste correcte (`#[strong]` sur une référence clonerait la référence, pas la valeur), avec un commentaire qui le dit.
@@ -100,19 +93,19 @@ Lance seulement `cargo fmt --check` et `bash scripts/check-docs.sh` : ni l'un ni
 | Besoin | Où |
 |---|---|
 | Boutons de l'en-tête du lecteur (♥, +, téléchargement) | `info_header.rs` : `sync_header_buttons` |
-| Widgets d'une page ou de la fenêtre | `ui.rs` (`Ui::build`, `build_*`), un module par page (`collection/`, `explorer.rs`, `feed_page.rs`, `offline_page/`, `playlists_page/`, `local_playlists.rs`) |
+| Widgets d'une page ou de la fenêtre | `ui/` (`mod.rs` : `Ui` et ses groupes `PageViews`, `PlaybackState`, `ExplorerState`, `DownloadState`, `Ui::build`, `build_pages`, `build_window` ; `header.rs`, `queue_page.rs`, `player_bar.rs` : `build_header`, `build_queue_page`, `build_player_bar`), un module par page (`collection/`, `explorer/`, `feed_page/`, `offline_page/`, `playlists_page/`, `local_playlists.rs`) |
 | Câblage des signaux, raccourcis clavier, onglets Ctrl+1…7 | `wiring/` (`wire_*`, un fichier par thème ; `shortcuts.rs` : `show_tab`, `tab_fields`) ; appels dans `main.rs` |
 | Chargement en arrière-plan déclenché par l'interface | `actions.rs` (`make_*`, `Actions::new`) |
 | Messages du thread audio ou des tâches de fond | `events.rs` (`Cmd` / `Event`) ; `handlers/` (`handle_event` aiguille) |
-| Téléchargements mp3 (album, lot, liste de la Collection ou de l'Explorer, playlist, dossier) | `downloads.rs` ; liste d'albums d'une playlist : `offline_playlists::album_urls`, `Playlist::album_urls` |
+| Téléchargements mp3 (album, lot, liste de la Collection ou de l'Explorer, playlist, dossier) | `downloads/` (`mod.rs` : points d'entrée et confirmations ; `batch.rs` : thread de fond et bilan) ; liste d'albums d'une playlist : `offline_playlists::album_urls`, `Playlist::album_urls` |
 | Menu contextuel des lignes (clic droit, ⋮), ♥ ; menu des lignes de l'onglet Téléchargés (`make_offline_menu`) | `list_menu/` (`mod.rs` : `make_row_menu`, `make_offline_menu`, `toggle_wishlist`, `Menu` ; `remote.rs` et `downloaded.rs` : entrées des menus, avec `menu.item(…)`) |
 | Onglet Playlists (playlists locales + du compte, sélecteur de sources) ; actions des playlists locales (renommer, supprimer, déplacer, retirer, ajouter à une playlist : `run_local`, `add_local_popover`) | `playlists_page/` (`mod.rs` : `PlaylistView::replace_local` / `replace_online` ; `page.rs` : construction, filtre ; `rows.rs` : lignes et actions de leurs boutons) ; `local_playlists.rs` (`handle_local_action`) ; lecture du fichier : `actions.rs` (`make_rebuild_playlists`), résultat : `Event::LocalPlaylists` |
-| Onglet Flux (flux du compte : sorties, suggestions ; lecture seule) | `feed_page.rs` (`FeedView` ; les lignes sont celles de l'Explorer : `build_result_factory`), `wiring/feed.rs`, lecture : `actions.rs` (`make_request_feed`) → `Event::Feed` ; noyau : `feed.rs` (analyse tolérante d'un point d'accès non documenté), `bandoxyde feed --raw` |
-| Filtres texte / lieu / tag ; lecture des lieux et tags en fond (Collection, Souhaits et Flux : mêmes lecteurs, même table) | `collection/filters.rs` ; `collection/workers.rs` ; Flux : `feed_page.rs` |
+| Onglet Flux (flux du compte : sorties, suggestions ; lecture seule) | `feed_page/` (`mod.rs` : `FeedView` ; `filter.rs` : filtre ; les lignes sont celles de l'Explorer : `build_result_factory`, `explorer/result_rows.rs`), `wiring/feed.rs`, lecture : `actions.rs` (`make_request_feed`) → `Event::Feed` ; noyau : `feed.rs` (analyse d'un point d'accès non documenté, testée sur `tests/fixtures/feed_suggestions.json`), `bandoxyde feed --raw` |
+| Filtres texte / lieu / tag ; lecture des lieux et tags en fond (Collection, Souhaits et Flux : mêmes lecteurs, même table) | `collection/filters.rs` ; `collection/workers.rs` ; Flux : `feed_page/filter.rs` |
 | Regroupement par artiste | `collection/tree.rs` |
 | Pochettes (textures, échecs, cache disque) | `cover_cache.rs` ; noyau : `covers.rs` |
 | Lecture, file, ordre aléatoire / répétition | `player/` (`mod.rs` : `Player` ; `playback.rs` : `Playback`, gapless ; `prefetch.rs` : pré-téléchargement), `requests.rs` (demandes de lecture, testées sans audio), `sequence.rs` (noyau) ; thread audio : `audio.rs` ; MPRIS : `mpris.rs` |
-| Réseau Bandcamp : requêtes / analyse des pages | `bandcamp/http.rs` / `bandcamp/parse.rs` |
+| Réseau Bandcamp : requêtes / analyse des pages | `bandcamp/http.rs` / `bandcamp/parse/` (`tralbum.rs`, `page_meta.rs`, `dates.rs`) |
 | Albums téléchargés (disque, index, tailles, pistes attendues) ; onglet Téléchargés (liste, tri, dossier, pastille « Incomplet ») | `offline/` ; `offline_page/` (`mod.rs` : vue et filtre ; `rows.rs` : lignes ; `folders.rs` : actions sur les dossiers) |
 | Sous-commandes du client terminal | `main.rs` (`USAGE` et aiguillage) ; `cli/` (une sous-commande par fichier ; `cli/args.rs` : `has_flag`, `flag_number`) |
 | Threads, verrous, ordre des verrous | `THREADS.md` |
@@ -123,8 +116,8 @@ Lance seulement `cargo fmt --check` et `bash scripts/check-docs.sh` : ni l'un ni
 
 ## Interface GTK, recettes, environnement : documents à part
 Ces trois sujets ont leur page, à lire **quand tu touches à ce domaine** (pas besoin de tout lire avant de commencer) :
-- `docs/INTERFACE-GTK.md` : où toucher dans l'interface (`ui.rs`, `wiring/`, `events.rs`, `handlers/`, `actions.rs`), ne jamais bloquer le fil GTK,
-  `DoneGuard`, téléchargements (`downloads.rs`), boutons de l'en-tête (`sync_header_buttons`), taille minimale de la fenêtre.
+- `docs/INTERFACE-GTK.md` : où toucher dans l'interface (`ui/`, `wiring/`, `events.rs`, `handlers/`, `actions.rs`), ne jamais bloquer le fil GTK,
+  `DoneGuard`, téléchargements (`downloads/`), boutons de l'en-tête (`sync_header_buttons`), taille minimale de la fenêtre.
 - `docs/RECETTES.md` : nouvel événement, nouvelle sous-commande du client terminal, nouveau téléchargement, nouvel onglet, nouvelle API publique du noyau.
 - `docs/ENVIRONNEMENT.md` : compiler sans `rustup` (Rust versionné des dépôts, `PATH`), durée de la première compilation, test de fumée, mesures.
 
@@ -140,6 +133,10 @@ Ces trois sujets ont leur page, à lire **quand tu touches à ce domaine** (pas 
 - Un fichier de la personne qu'on relit pour le modifier puis le réécrire (config, index) se lit par `fsutil::load_json_for_update` : un fichier
   illisible est mis de côté (`<nom>.corrupt-<date>`), jamais écrasé par un `unwrap_or_default()` suivi d'un `save`. `load_json` reste pour la
   simple consultation. Les playlists locales (`offline_playlists/`) refusent de réécrire un fichier illisible.
+- Un fichier qui peut venir d'un dossier partagé (NAS) ou d'un `album.json` : pochette locale, piste locale, `album.json` lui-même. On le lit par
+  `fsutil::read_file_in` (confiné aux dossiers connus, liens symboliques résolus) ou `fsutil::read_file_capped` (fichier ordinaire, plafonné), jamais par
+  un `std::fs::read` : un lien vers `/dev/zero` ou un tube bloquerait ou saturerait la mémoire. Une tranche d'octets sur des données externes
+  (`&b[8..12]`, `&s[..n]`) se prend par `get(..)` ou se ramène à une limite de caractère, pour ne pas paniquer.
 - Pochettes en échec : cache négatif de durée `FAILED_RETRY_DELAY` dans `cover_cache.rs`, pour ne pas les retélécharger à chaque
   défilement. Ne le contourne pas en vidant `requested` ailleurs que dans `CoverCache`.
 - Redirections HTTP : suivies à la main, adresse relative résolue par `join_location` (`bandcamp/http.rs`). Le cookie de compte n'est envoyé qu'aux domaines bandcamp.com. Les fichiers de configuration et de cache s'écrivent par

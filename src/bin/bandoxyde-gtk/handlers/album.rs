@@ -38,7 +38,7 @@ fn append_track_rows(
 
 /// Chargement d'un album ou d'une playlist dans l'onglet Lecteur.
 pub(super) fn on_album(ui: &Ui, ev: Event) {
-    let Ui { album_header, toasts, covers, header_url, current_page_url, .. } = ui;
+    let Ui { toasts, covers, queue: QueueView { album_header, .. }, playback: PlaybackState { header_url, current_page_url, .. }, .. } = ui;
     match ev {
         Event::Queue(Ok(album)) => enqueue_album(ui, album),
         Event::Queue(Err(msg)) => toasts.add_toast(toast(&msg)),
@@ -68,7 +68,13 @@ pub(super) fn on_album(ui: &Ui, ev: Event) {
 
 /// Ajoute les pistes d'un album à la fin de la file (une file vide charge l'album comme d'habitude).
 fn enqueue_album(ui: &Ui, album: Album) {
-    let Ui { toasts, header_url, tracks, rows, list, queue_search, tx, .. } = ui;
+    let Ui {
+        toasts,
+        tx,
+        playback: PlaybackState { header_url, .. },
+        queue: QueueView { tracks, rows, list, search: queue_search, .. },
+        ..
+    } = ui;
     // File vide : rien à compléter, l'album est chargé et lu comme d'habitude.
     if tracks.borrow().is_empty() {
         return load_album(ui, album);
@@ -105,7 +111,15 @@ fn enqueue_album(ui: &Ui, album: Album) {
 
 /// Remplace la file par les pistes d'un album ou d'une playlist, et met l'en-tête à jour.
 fn load_album(ui: &Ui, album: Album) {
-    let Ui { list, album_header, covers, state, start_tab_pending, tracks, rows, album_art, header_url, current_page_url, tx, .. } = ui;
+    let Ui {
+        covers,
+        state,
+        start_tab_pending,
+        tx,
+        queue: QueueView { list, album_header, tracks, rows, .. },
+        playback: PlaybackState { album_art, header_url, current_page_url, .. },
+        ..
+    } = ui;
     let now_cover = &ui.bar.now_cover;
     let Album { info, tracks: new_tracks } = album;
     set_album(album_header, &info, covers);

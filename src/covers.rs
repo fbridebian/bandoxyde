@@ -3,8 +3,8 @@
 //! (chaque lecture depuis le cache met à jour la date de modification : c'est un LRU).
 
 use crate::bandcamp;
-use crate::fsutil::{cache_base, evict_oldest, file_url_path, stable_hash, write_atomic_private, EvictCounter, EVICT_EVERY};
-use anyhow::{bail, Context, Result};
+use crate::fsutil::{cache_base, evict_oldest, file_url_path, read_file_in, save_private, stable_hash, EvictCounter, EVICT_EVERY};
+use anyhow::{bail, Result};
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -13,20 +13,23 @@ use std::time::SystemTime;
 /// Nombre maximal de pochettes gardées sur disque (~200 Ko par pochette).
 const MAX_COVER_FILES: usize = 1500;
 
-/// Taille maximale d'une pochette locale (`file://`) lue sur disque : au-delà, le fichier est refusé sans être chargé en entier.
-const MAX_LOCAL_COVER_BYTES: u64 = 16 << 20;
+/// Taille maximale d'une pochette, locale (`file://`, lue sur disque) ou distante (https) : au-delà, elle est refusée sans être chargée
+/// en entier. Bien plus bas que le plafond d'un flux audio (`MAX_DOWNLOAD_BYTES`, `bandcamp/http.rs`) : une pochette pèse quelques
+/// centaines de Ko.
+const MAX_COVER_BYTES: u64 = 16 << 20;
 
 /// Ménage du dossier : une fois toutes les `EVICT_EVERY` écritures seulement (il liste tout le dossier).
 static EVICT: EvictCounter = EvictCounter::new(EVICT_EVERY);
 
 /// Vrai si les octets ressemblent à une image — évite de mettre en cache une page d'erreur
-/// HTML à la place d'une pochette (qui resterait cassée jusqu'à l'éviction).
+/// HTML à la place d'une pochette (qui resterait cassée jusqu'à l'éviction). Des octets qui arrivent d'ailleurs (réponse distante,
+/// cache abîmé, fichier d'un dossier partagé) peuvent être très courts : `get(8..12)` rend `None` sous 12 octets, sans paniquer.
 fn looks_like_image(b: &[u8]) -> bool {
     b.len() > 8
         && (b.starts_with(&[0xFF, 0xD8, 0xFF])
             || b.starts_with(b"\x89PNG")
             || b.starts_with(b"GIF8")
-            || (b.starts_with(b"RIFF") && &b[8..12] == b"WEBP"))
+            || (b.starts_with(b"RIFF") && b.get(8..12) == Some(b"WEBP".as_slice())))
 }
 
 fn cache_dir() -> Option<PathBuf> {
@@ -79,22 +82,10 @@ pub fn is_cached(url: &str) -> bool {
 
 /// Lit la pochette locale `path` (le chemin d'une adresse `file://`, voir `fsutil::file_url_path`), à trois conditions : le fichier, une fois les liens symboliques
 /// résolus, est dans l'un des dossiers `roots` (l'`album.json` d'un dossier partagé ou d'un NAS peut désigner n'importe quel chemin) ;
-/// c'est un fichier ordinaire (ni `/dev/zero` ni tube) ; il ne dépasse pas `max` octets et ressemble à une image.
+/// c'est un fichier ordinaire (ni `/dev/zero` ni tube) ; il ne dépasse pas `max` octets et ressemble à une image. Les deux premières
+/// conditions et le plafond sont ceux de `fsutil::read_file_in`, que la lecture des pistes locales (`player/prefetch.rs`) applique aussi.
 fn read_local_in(path: impl AsRef<Path>, roots: &[PathBuf], max: u64) -> Result<Vec<u8>> {
-    let path = path.as_ref();
-    let real = fs::canonicalize(path).with_context(|| format!("pochette locale {} introuvable", path.display()))?;
-    if !roots.iter().filter_map(|r| fs::canonicalize(r).ok()).any(|r| real.starts_with(r)) {
-        bail!("pochette locale hors des dossiers de téléchargement : refusée");
-    }
-    let file = fs::File::open(&real).with_context(|| format!("lecture de {} impossible", real.display()))?;
-    if !file.metadata()?.is_file() {
-        bail!("pochette locale refusée : ce n'est pas un fichier ordinaire");
-    }
-    let mut bytes = Vec::new();
-    file.take(max + 1).read_to_end(&mut bytes)?; // un octet de plus que le plafond suffit pour savoir qu'il est dépassé
-    if bytes.len() as u64 > max {
-        bail!("pochette locale trop volumineuse (plus de {} Mo) : refusée", max >> 20);
-    }
+    let bytes = read_file_in(path.as_ref(), roots, max, "pochette locale")?;
     if !looks_like_image(&bytes) {
         bail!("pochette locale refusée : ce n'est pas une image");
     }
@@ -106,7 +97,7 @@ fn read_local_in(path: impl AsRef<Path>, roots: &[PathBuf], max: u64) -> Result<
 pub fn fetch(url: &str) -> Result<Vec<u8>> {
     // Pochette d'un album téléchargé hors ligne : fichier local.
     if let Some(p) = file_url_path(url) {
-        return read_local_in(p, &crate::offline::offline_roots(), MAX_LOCAL_COVER_BYTES);
+        return read_local_in(p, &crate::offline::offline_roots(), MAX_COVER_BYTES);
     }
     if !bandcamp::is_https(url) {
         bail!("URL de pochette non sécurisée");
@@ -116,15 +107,18 @@ pub fn fetch(url: &str) -> Result<Vec<u8>> {
     if let Some(bytes) = path.as_deref().and_then(read_cached) {
         return Ok(bytes);
     }
-    let bytes = bandcamp::download(url)?;
+    let generation = crate::library::generation(); // déconnexion pendant le téléchargement : le cache n'est pas réécrit
+    let bytes = bandcamp::download_capped(url, MAX_COVER_BYTES)?;
     if looks_like_image(&bytes) {
         if let Some(p) = &path {
             if let Some(dir) = p.parent() {
-                let _ = fs::create_dir_all(dir);
-                let _ = write_atomic_private(p, &bytes); // le cache est facultatif
-                if EVICT.tick() {
-                    evict_oldest(dir, MAX_COVER_FILES); // dépassé d'au plus EVICT_EVERY − 1 fichiers entre deux ménages
-                }
+                let _ = crate::library::write_if_current(generation, || {
+                    let _ = save_private(p, &bytes); // le cache est facultatif ; le dossier manquant est créé en 0700
+                    if EVICT.tick() {
+                        evict_oldest(dir, MAX_COVER_FILES); // dépassé d'au plus EVICT_EVERY − 1 fichiers entre deux ménages
+                    }
+                    Ok(())
+                });
             }
         }
     }
@@ -195,7 +189,7 @@ mod tests {
         let big = root.join("big.jpg");
         fs::write(&big, [JPEG, &[0u8; 100]].concat()).unwrap();
         let e = read_local_in(big.to_str().unwrap(), &roots, 64).unwrap_err();
-        assert!(format!("{e:#}").contains("trop volumineuse"), "{e:#}");
+        assert!(format!("{e:#}").contains("trop volumineux"), "{e:#}");
         assert!(read_local_in(big.to_str().unwrap(), &roots, 1024).is_ok(), "sous le plafond, elle passe");
         let html = root.join("page.jpg");
         fs::write(&html, b"<html>pas une image</html>").unwrap();
@@ -213,6 +207,19 @@ mod tests {
         assert!(looks_like_image(b"RIFF\x00\x00\x00\x00WEBPxxxx"));
         assert!(!looks_like_image(b"<html>oops</html>"));
         assert!(!looks_like_image(b"\xFF\xD8"));
+    }
+
+    #[test]
+    fn octets_trop_courts_pour_un_webp_ne_font_pas_paniquer() {
+        // `RIFF` complété de zéros, de 4 à 11 octets en tout : de 9 à 11 octets, la tranche `8..12` n'existait pas et paniquait.
+        for len in 4..12 {
+            let mut b = b"RIFF".to_vec();
+            b.resize(len, 0);
+            assert!(!looks_like_image(&b), "{len} octets");
+        }
+        assert!(!looks_like_image(b"RIFF\x00\x00\x00\x00WEB")); // 11 octets
+        assert!(!looks_like_image(b"RIFF\x00\x00\x00\x00WAVEfmt ")); // un RIFF qui n'est pas du WebP
+        assert!(looks_like_image(b"RIFF\x00\x00\x00\x00WEBP")); // 12 octets : le plus court WebP reconnu
     }
 
     #[test]

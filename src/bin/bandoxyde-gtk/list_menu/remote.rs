@@ -31,8 +31,8 @@ pub(super) fn fill_album_menu(ctx: &MenuCtx, menu: &Menu<'_>, url: String, title
     menu.add_to_local_playlist(vec![url.clone()], &url);
     if bandcamp::page_kind(&url).is_some() {
         // ♥ : ajoute aux souhaits Bandcamp, ou retire s'il y est déjà. Grisé pour un album déjà possédé.
-        let wished = ui.wish_view.has_url(&url);
-        let owned = !wished && ui.col_view.has_url(&url);
+        let wished = ui.pages.wish_view.has_url(&url);
+        let owned = !wished && ui.pages.col_view.has_url(&url);
         let label = if wished { "Retirer des souhaits" } else { "Ajouter aux souhaits" };
         let b = menu.item(
             label,

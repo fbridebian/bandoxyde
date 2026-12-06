@@ -4,7 +4,7 @@ use crate::prelude::*;
 
 /// Entrée de compte du menu (connexion / déconnexion) et vérification de la session au démarrage.
 pub(crate) fn wire_account(ui: &Ui) {
-    let Ui { state, window, ev_tx, col_view, .. } = ui.clone();
+    let Ui { state, window, ev_tx, pages: PageViews { col_view, .. }, .. } = ui.clone();
     let HeaderMenu { account_btn, account_item, .. } = ui.menu.as_ref().clone();
     // Lecteurs de fond des lieux et des tags : arrêtés dès le clic sur « Se déconnecter » (voir `Event::NoAccount`, qui les arrête aussi).
     let readers_stop = [col_view.locs.loc_read.stop.clone(), col_view.locs.tag_read.stop.clone()];
@@ -76,7 +76,7 @@ pub(crate) fn wire_account(ui: &Ui) {
 
 /// Dès que l'onglet affiché change (clic, raccourci, lecture d'un album…), l'onglet de départ n'est plus à choisir : voir `pick_start_tab`.
 pub(crate) fn wire_start_tab(ui: &Ui) {
-    let Ui { view_stack, start_tab_pending, .. } = ui.clone();
+    let Ui { start_tab_pending, pages: PageViews { view_stack, .. }, .. } = ui.clone();
     view_stack.connect_visible_child_name_notify(glib::clone!(
         #[strong]
         start_tab_pending,
@@ -113,7 +113,12 @@ pub(crate) fn wire_menu(ui: &Ui) {
 /// Téléchargement mp3 de l'album affiché et dossier de téléchargement (entrée du menu d'en-tête).
 pub(crate) fn wire_downloads(ui: &Ui) {
     let ui = ui.clone(); // valeur possédée : `glib::clone!` ne s'applique pas à une référence
-    let Ui { album_header, current_page_url, batch_banner, batch_stop, .. } = ui.clone();
+    let Ui {
+        queue: QueueView { album_header, .. },
+        playback: PlaybackState { current_page_url, .. },
+        download: DownloadState { batch_banner, batch_stop, .. },
+        ..
+    } = ui.clone();
     let HeaderMenu { account_btn, dir_item, .. } = ui.menu.as_ref().clone();
     // --- Téléchargement (album seul ou lot) : le bouton du bandeau demande l'arrêt (effectif après la piste en cours).
     batch_banner.connect_button_clicked(glib::clone!(
@@ -127,11 +132,11 @@ pub(crate) fn wire_downloads(ui: &Ui) {
     ));
     // --- Explorer : le bouton ⤓ télécharge les résultats affichés (même confirmation et même bandeau que les autres lots).
     // Deux boutons, une action : celui du discover (ligne des filtres) et celui de la recherche (ligne Tout / Albums / Morceaux).
-    for btn in [&ui.explorer_view.dl_btn, &ui.explorer_view.kind_dl_btn] {
+    for btn in [&ui.pages.explorer_view.dl_btn, &ui.pages.explorer_view.kind_dl_btn] {
         btn.connect_clicked(glib::clone!(
             #[strong]
             ui,
-            move |_| download_explorer_results(&ui, &ui.explorer_view)
+            move |_| download_explorer_results(&ui, &ui.pages.explorer_view)
         ));
     }
     // --- Téléchargement de l'album affiché en mp3 (hors ligne), dans le dossier de téléchargement

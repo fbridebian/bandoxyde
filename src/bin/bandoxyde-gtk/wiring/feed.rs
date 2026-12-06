@@ -7,7 +7,7 @@ use crate::prelude::*;
 /// Onglet Flux : tout est en lecture seule (rien n'est écrit sur le compte par le flux lui-même ; le menu des lignes garde ses actions
 /// habituelles : lire, ajouter à la file ou à une playlist locale, souhaits, télécharger).
 pub(crate) fn wire_feed(ui: &Ui, act: &Actions) {
-    let Ui { feed_view, view_stack, .. } = ui.clone();
+    let Ui { pages: PageViews { feed_view, view_stack, .. }, .. } = ui.clone();
     let Actions { load_url, request_feed, .. } = act.clone();
     *feed_view.row_menu.borrow_mut() = Some(make_row_menu(ui, act));
     // ▶ : les histoires sont des albums ou des morceaux, jamais des artistes.

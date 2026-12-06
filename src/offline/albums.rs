@@ -2,8 +2,9 @@
 //! de plusieurs albums et recherche du fichier local d'une piste.
 
 use super::index::{load_index_for_update, save_index, shared_index, title_key, IndexEntry};
+use super::paths::MAX_ALBUM_JSON_BYTES;
 use crate::bandcamp::{Album, Track};
-use crate::fsutil::file_url;
+use crate::fsutil::{file_url, read_file_capped};
 use anyhow::{bail, Context, Result};
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -17,7 +18,8 @@ pub(super) fn is_safe_relative(p: &Path) -> bool {
 
 /// Reconstruit un album depuis son dossier téléchargé (`album.json` + fichiers locaux).
 pub fn album_from_dir(dir: &Path) -> Result<Album> {
-    let raw = fs::read(dir.join("album.json")).with_context(|| format!("{} sans album.json", dir.display()))?;
+    let raw = read_file_capped(&dir.join("album.json"), MAX_ALBUM_JSON_BYTES, "album.json")
+        .with_context(|| format!("{} : album.json inutilisable", dir.display()))?;
     let mut album: Album = serde_json::from_slice(&raw).context("album.json illisible")?;
     let mut tracks = vec![];
     for mut t in album.tracks {

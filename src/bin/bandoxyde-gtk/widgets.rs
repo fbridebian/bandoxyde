@@ -20,6 +20,14 @@ pub(crate) fn flat_icon_button(icon: &str, tip: &str) -> gtk::Button {
     b
 }
 
+/// Bouton plat (sans cadre) portant le libellé `label` : « Charger plus », « Changer… », « Se connecter ». Le centrage, la visibilité de départ et
+/// l'info-bulle restent à l'appelant. Pour un bouton à icône, voir `flat_icon_button`.
+pub(crate) fn flat_label_button(label: &str) -> gtk::Button {
+    let b = gtk::Button::with_label(label);
+    b.add_css_class("flat");
+    b
+}
+
 /// Cadre d'une liste de page (Collection, Souhaits, Flux, Playlists) : fenêtre défilante qui prend la hauteur libre, avec le style `card`.
 pub(crate) fn list_frame(child: &impl IsA<gtk::Widget>) -> gtk::ScrolledWindow {
     let scrolled = gtk::ScrolledWindow::builder().vexpand(true).child(child).build();

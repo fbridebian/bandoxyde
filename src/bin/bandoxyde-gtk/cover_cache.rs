@@ -163,11 +163,13 @@ pub(crate) fn start_workers(ev_tx: &async_channel::Sender<Event>) -> Rc<CoverCac
                     let Ok(url) = guard.recv() else { break };
                     url
                 };
-                match covers::fetch(&url) {
-                    Ok(bytes) => {
+                // Une panique dans `fetch` ne doit pas tuer ce thread en silence (la ligne resterait « en chargement » et, après
+                // `COVER_WORKERS` paniques, plus aucune pochette ne serait téléchargée) : elle devient un échec ordinaire.
+                match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| covers::fetch(&url))) {
+                    Ok(Ok(bytes)) => {
                         let _ = ev_tx.send_blocking(Event::Cover(url, bytes));
                     }
-                    Err(_) => {
+                    _ => {
                         let _ = ev_tx.send_blocking(Event::CoverFailed(url));
                     }
                 }
