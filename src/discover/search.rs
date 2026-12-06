@@ -190,7 +190,6 @@ mod tests {
         let albums = search("lacunae", "a").unwrap();
         assert!(albums.iter().all(|h| h.kind == ItemKind::Album));
         let bands = search("noah", "b").unwrap();
-        eprintln!("bands for noah/b: {}", bands.len());
         assert!(bands.iter().all(|h| h.kind == ItemKind::Artist));
         assert!(!bands.is_empty());
     }

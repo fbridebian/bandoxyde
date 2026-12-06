@@ -9,7 +9,7 @@
 //! Bandcamp exige le domaine de base, l'en-tête `X-Requested-With` et une origine `bandcamp.com`.
 //! Les pages sur un domaine personnalisé d'artiste ne sont pas gérées : le cookie n'y est jamais envoyé.
 
-use crate::bandcamp::{self, ItemKind, USER_AGENT};
+use crate::bandcamp::{self, ItemKind};
 use anyhow::{bail, Context, Result};
 use serde_json::Value;
 
@@ -110,22 +110,23 @@ fn interpret(body: &str) -> Reply {
     Reply::Refused(body.trim().chars().take(200).collect())
 }
 
+/// Envoie le formulaire. Comme `Account::request_as`, le cookie ne part que vers bandcamp.com en https, et sans suivre de redirection
+/// (l'agent partagé en suivrait, avec le cookie) : une réponse 3xx est une erreur, jamais suivie.
 fn post(url: &str, fields: &[(&'static str, String)], identity: &str) -> Result<String> {
+    if !bandcamp::is_cookie_target(url) {
+        bail!("adresse refusée, le cookie n'est envoyé qu'à bandcamp.com en https : {url}");
+    }
     let pairs: Vec<(&str, &str)> = fields.iter().map(|(k, v)| (*k, v.as_str())).collect();
     let resp = bandcamp::call_with_retry(
         || {
-            bandcamp::agent()
-                .post(url)
-                .set("User-Agent", USER_AGENT)
-                .set("Accept", "application/json")
-                .set("X-Requested-With", "XMLHttpRequest")
-                .set("Origin", "https://bandcamp.com")
-                .set("Referer", "https://bandcamp.com/")
-                .set("Cookie", &format!("identity={identity}"))
-                .send_form(&pairs)
+            let req = bandcamp::with_session(bandcamp::agent_noredir().post(url), Some(identity)).set("Accept", "application/json");
+            bandcamp::with_site_form(req).send_form(&pairs)
         },
         true,
     )?;
+    if (300..400).contains(&resp.status()) {
+        bail!("redirection inattendue (HTTP {}) sur la demande à Bandcamp", resp.status());
+    }
     Ok(resp.into_string()?)
 }
 

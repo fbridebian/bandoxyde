@@ -45,6 +45,7 @@ impl PlaylistSources {
     }
 }
 
+/// Réglages persistants de l'appli, gardés dans `config.json` (voir le début du module).
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Config {
     /// Répertoire de téléchargement mp3 choisi dans l'appli (`None` = valeur par défaut).

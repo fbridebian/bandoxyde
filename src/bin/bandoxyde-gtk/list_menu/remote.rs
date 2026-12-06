@@ -214,8 +214,14 @@ pub(super) fn fill_remote_artist_menu(ctx: &MenuCtx, menu: &Menu<'_>, name: Stri
             #[strong]
             url,
             move || {
-                let (ui, artist) = (ui.clone(), name.clone());
-                with_artist_urls(name.clone(), url.clone(), ev_tx.clone(), move |urls| confirm_artist_download(&ui, &artist, urls));
+                let confirm = glib::clone!(
+                    #[strong]
+                    ui,
+                    #[strong]
+                    name,
+                    move |urls: Vec<String>| confirm_artist_download(&ui, &name, urls)
+                );
+                with_artist_urls(name.clone(), url.clone(), ev_tx.clone(), confirm);
             }
         ),
     );

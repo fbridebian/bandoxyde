@@ -6,10 +6,8 @@ use crate::prelude::*;
 /// Bouton ⋮ d'une ligne : ouvre le menu de `target` sous le bouton (voir `make_offline_menu`).
 fn more_button(menu: &OfflineMenu, target: OfflineTarget) -> gtk::Button {
     let menu = menu.clone();
-    let btn = gtk::Button::from_icon_name("view-more-symbolic");
-    btn.add_css_class("flat");
+    let btn = flat_icon_button("view-more-symbolic", "Actions (ou clic droit sur la ligne)");
     btn.set_valign(gtk::Align::Center);
-    btn.set_tooltip_text(Some("Actions (ou clic droit sur la ligne)"));
     btn.connect_clicked(move |b| {
         let open = menu.borrow().clone();
         if let Some(open) = open {
@@ -58,10 +56,8 @@ pub(super) fn build_artist_group(
     artist_img.set_pixel_size(48);
     covers.show(&artist_img, items.iter().find_map(|a| a.cover_url.as_deref()));
     row.add_prefix(&artist_img);
-    let play_all = gtk::Button::from_icon_name("media-playback-start-symbolic");
-    play_all.add_css_class("flat");
+    let play_all = flat_icon_button("media-playback-start-symbolic", "Lire tous les albums téléchargés de cet artiste");
     play_all.set_valign(gtk::Align::Center);
-    play_all.set_tooltip_text(Some("Lire tous les albums téléchargés de cet artiste"));
     let dirs: Vec<_> = items.iter().map(|a| a.dir.clone()).collect();
     play_all.connect_clicked(glib::clone!(
         #[strong]

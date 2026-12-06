@@ -1,9 +1,10 @@
 //! `bandoxyde feed` : le flux du compte (nouvelles sorties des artistes suivis, suggestions), en lecture seule.
 
-use anyhow::{anyhow, Result};
+use super::account::require_identity;
+use anyhow::Result;
 use bandoxyde::account::Account;
+use bandoxyde::bandcamp;
 use bandoxyde::feed::{describe_feed, StoryKind};
-use bandoxyde::{bandcamp, secrets};
 
 /// Texte qui dit pourquoi une histoire est dans le flux.
 fn why(kind: StoryKind, category: Option<&str>, story_type: &str) -> String {
@@ -18,7 +19,7 @@ fn why(kind: StoryKind, category: Option<&str>, story_type: &str) -> String {
 
 /// Affiche `pages` pages du flux (`raw` : la réponse brute de la première page, pour diagnostiquer un changement de format).
 pub(crate) fn feed_cmd(pages: u32, raw: bool) -> Result<()> {
-    let identity = secrets::load().ok_or_else(|| anyhow!("aucun cookie enregistré : lance d'abord `bandoxyde login`"))?;
+    let identity = require_identity()?;
     let acc = Account::new(&identity);
     let (fan, _) = acc.fan()?;
     let mut older_than = None;

@@ -29,8 +29,19 @@ fn base() -> Option<PathBuf> {
     crate::fsutil::cache_base()
 }
 
+fn dir_in(base: &std::path::Path) -> PathBuf {
+    base.join("bandoxyde").join("albums")
+}
+
 fn path_in(base: &std::path::Path, url: &str) -> PathBuf {
-    base.join("bandoxyde").join("albums").join(format!("{:016x}.json", stable_hash(url)))
+    dir_in(base).join(format!("{:016x}.json", stable_hash(url)))
+}
+
+/// Supprime tout le cache (à la déconnexion : le pré-téléchargement y a mis les albums de la collection et des souhaits).
+pub fn clear() {
+    if let Some(b) = base() {
+        let _ = std::fs::remove_dir_all(dir_in(&b));
+    }
 }
 
 fn read_in(base: &std::path::Path, url: &str) -> Option<Entry> {

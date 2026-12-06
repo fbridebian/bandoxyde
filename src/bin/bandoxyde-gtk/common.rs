@@ -8,12 +8,6 @@ pub(crate) const APP_ID: &str = "io.github.bandoxyde";
 /// Nom officiel de l'application, affiché à l'utilisateur (fenêtre, MPRIS, lanceur).
 pub(crate) const APP_NAME: &str = "Bandoxyde";
 
-/// Durée en secondes → « m:ss » (une valeur négative est ramenée à 0).
-pub(crate) fn fmt_duration(secs: f64) -> String {
-    let s = secs.max(0.0) as u64;
-    format!("{}:{:02}", s / 60, s % 60)
-}
-
 /// Taille en octets → texte lisible, en unités décimales avec virgule : « 800 o », « 54,3 Mo », « 3,2 Go ».
 pub(crate) fn fmt_size(bytes: u64) -> String {
     const UNITS: [&str; 4] = ["ko", "Mo", "Go", "To"];
@@ -45,6 +39,12 @@ pub(crate) struct State {
 /// Cookie d'identité du compte connecté (`None` hors connexion), copié pour être emporté dans un thread de fond.
 pub(crate) fn identity(state: &State) -> Option<String> {
     state.identity.borrow().clone()
+}
+
+/// Cookie d'identité et fan du compte connecté (`None` hors connexion), copiés pour être emportés dans un thread de fond :
+/// ce qu'il faut à toute requête authentifiée sur le compte.
+pub(crate) fn session(state: &State) -> Option<(String, Fan)> {
+    Some((identity(state)?, state.fan.borrow().clone()?))
 }
 
 /// Texte d'erreur affiché à l'utilisateur : le message et sa chaîne de causes (`{e:#}`). S'emploie tel quel : `.map_err(err_text)`.

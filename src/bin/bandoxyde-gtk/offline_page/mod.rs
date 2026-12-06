@@ -119,10 +119,8 @@ pub(crate) fn build_offline_page(ev_tx: &async_channel::Sender<Event>, covers: &
     change_btn.add_css_class("flat");
     change_btn.set_valign(gtk::Align::Center);
     change_btn.set_tooltip_text(Some("Choisir un autre dossier pour les prochains téléchargements"));
-    let open_btn = gtk::Button::from_icon_name("folder-open-symbolic");
-    open_btn.add_css_class("flat");
+    let open_btn = flat_icon_button("folder-open-symbolic", "Ouvrir le dossier de téléchargement dans le gestionnaire de fichiers");
     open_btn.set_valign(gtk::Align::Center);
-    open_btn.set_tooltip_text(Some("Ouvrir le dossier de téléchargement dans le gestionnaire de fichiers"));
     folder_row.add_suffix(&change_btn);
     folder_row.add_suffix(&open_btn);
     let folder_box = gtk::ListBox::new();
@@ -172,8 +170,7 @@ pub(crate) fn build_offline_page(ev_tx: &async_channel::Sender<Event>, covers: &
     col.append(&top);
     col.append(&status);
     col.append(&list);
-    let clamp =
-        adw::Clamp::builder().maximum_size(720).margin_top(12).margin_bottom(12).margin_start(12).margin_end(12).child(&col).build();
+    let clamp = page_clamp(&col);
     let page = gtk::ScrolledWindow::builder().vexpand(true).child(&clamp).build();
 
     let lv = Rc::new(OfflineView {

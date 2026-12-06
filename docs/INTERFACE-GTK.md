@@ -10,11 +10,13 @@ recettes pas à pas : `docs/RECETTES.md`).
   Ne regrossis pas `Ui::build` ni les `wire_*` : ajoute une fonction.
 - Logique pure de l'interface (filtres, regroupement) : fonctions sans GTK (`entry_matches`, `group_by_artist`), testées dans le même fichier.
 - **Ne jamais bloquer le fil GTK** (réseau, disque, trousseau D-Bus) : `spawn_event` (`background.rs`) renvoie un `Event`, qui se traite dans
-  `handlers/` ; `spawn_then` remet le résultat à une fermeture du fil GTK quand il ne peut pas voyager dans un `Event` ; `spawn_save`
+  `handlers/` (`spawn_events` en envoie plusieurs) ; `spawn_then` remet le résultat à une fermeture du fil GTK quand il ne peut pas voyager dans un `Event` ; `spawn_save`
   écrit un réglage sans rien rapporter. Depuis le fil GTK, un `Event` s'envoie par `try_send`, jamais `send_blocking`.
 - **Thread de fond qui relâche un verrou** (`downloading`, `syncing`, `busy`) : l'événement de fin doit partir même en cas de panique, sinon
-  l'interface reste bloquée jusqu'au redémarrage. Crée dans le thread une `DoneGuard` (`guard.rs`) avec l'état d'échec, remplace-le par
-  le résultat (`*garde = résultat`) et ne renvoie pas toi-même l'événement de fin : la garde l'envoie à sa destruction.
+  l'interface reste bloquée jusqu'au redémarrage. `spawn_guarded` (`background.rs`) s'en charge quand le thread n'a qu'un résultat à rendre :
+  tu lui donnes l'événement de fin et le travail. Sinon (plusieurs événements, arrêt demandé…), crée dans le thread une `DoneGuard`
+  (`guard.rs`) avec l'état d'échec, remplace-le par le résultat (`*garde = résultat`) et ne renvoie pas toi-même l'événement de fin : la
+  garde l'envoie à sa destruction.
 - Nouvel événement : variante dans `events.rs` **et** ligne dans le `match` exhaustif de `handlers::handle_event`, sinon ça ne compile pas.
 - **Taille minimale de la fenêtre** : `build_window` (`ui.rs`) la déclare par `width_request` / `height_request` (`MIN_WINDOW_WIDTH`,
   `MIN_WINDOW_HEIGHT`). Le point de rupture des onglets (`ICONS_ONLY_BELOW`) fait que libadwaita ignore le minimum du contenu : sans ces

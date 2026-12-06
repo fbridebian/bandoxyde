@@ -22,7 +22,7 @@ pub(crate) fn audio_thread(cmd_rx: mpsc::Receiver<Cmd>, ev_tx: async_channel::Se
     };
     let mut player = match Player::new(vec![]) {
         Ok(p) => p,
-        Err(e) => return send(Event::Error(format!("{e:#}"))),
+        Err(e) => return send(Event::Error(err_text(e))),
     };
 
     loop {
@@ -32,7 +32,7 @@ pub(crate) fn audio_thread(cmd_rx: mpsc::Receiver<Cmd>, ev_tx: async_channel::Se
         match cmd_rx.recv_timeout(wait) {
             Ok(cmd) => {
                 if let Err(e) = handle_cmd(&mut player, cmd, &send) {
-                    send(Event::Error(format!("{e:#}")));
+                    send(Event::Error(err_text(e)));
                 }
             }
             Err(mpsc::RecvTimeoutError::Timeout) => on_tick(&mut player, &send),
@@ -77,7 +77,7 @@ fn report(player: &mut impl Playback, step: Progress, send: &impl Fn(Event)) -> 
 fn on_load_progress(player: &mut impl Playback, send: &impl Fn(Event)) {
     let step = player.poll_load();
     if let Err(e) = report(player, step, send) {
-        send(Event::Error(format!("{e:#}")));
+        send(Event::Error(err_text(e)));
     }
 }
 
@@ -169,7 +169,7 @@ fn on_tick(player: &mut impl Playback, send: &impl Fn(Event)) {
 fn on_track_ended(player: &mut impl Playback, send: &impl Fn(Event)) {
     let step = player.request_next(true);
     if let Err(e) = report(player, step, send) {
-        send(Event::Error(format!("{e:#}")));
+        send(Event::Error(err_text(e)));
     }
 }
 

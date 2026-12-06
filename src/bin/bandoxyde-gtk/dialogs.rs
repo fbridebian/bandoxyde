@@ -132,6 +132,7 @@ fn make_login_submit(
     ev_tx: async_channel::Sender<Event>,
 ) -> Rc<dyn Fn()> {
     let LoginDialog { win, cookie_row, ephemeral, error, .. } = dlg.clone();
+    // Paramètres reçus par référence : on les possède avant la fermeture (`glib::clone!` clonerait la référence, voir `CLAUDE.md`).
     let (busy, set_busy) = (busy.clone(), set_busy.clone());
     Rc::new(move || {
         if busy.get() {

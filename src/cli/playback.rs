@@ -12,14 +12,9 @@ use std::time::Duration;
 
 const HELP: &str = "Commandes : [Entrée/p] pause  n suivant  b précédent  s aléatoire  r répéter  + / - volume  l liste  l <texte> chercher dans la liste  <numéro> aller à la piste  q quitter";
 
-fn fmt_duration(secs: f64) -> String {
-    let s = secs as u64;
-    format!("{}:{:02}", s / 60, s % 60)
-}
-
 fn announce(p: &Player) {
     if let Some(t) = p.current_track() {
-        println!("▶ [{}/{}] {} — {} ({})", p.current_index() + 1, p.queue().len(), t.artist, t.title, fmt_duration(t.duration_secs));
+        println!("▶ [{}/{}] {} — {} ({})", p.current_index() + 1, p.queue().len(), t.artist, t.title, text::fmt_duration(t.duration_secs));
     }
 }
 
@@ -187,7 +182,7 @@ fn list_queue(p: &Player, query: &str) {
         }
         let mark = if i == p.current_index() { "▶" } else { " " };
         let local = if t.local_file.is_some() { " [hors ligne]" } else { "" };
-        println!("{mark} {:>2}. {} ({}){local}", i + 1, t.title, fmt_duration(t.duration_secs));
+        println!("{mark} {:>2}. {} ({}){local}", i + 1, t.title, text::fmt_duration(t.duration_secs));
         shown += 1;
     }
     if !q.is_empty() {

@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::SystemTime;
 
+/// Entrée de l'index des téléchargements (`index.json`) : dossier de l'album sur disque, titre, artiste, date et nombre de pistes.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct IndexEntry {
     pub dir: PathBuf,

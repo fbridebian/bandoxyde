@@ -169,9 +169,7 @@ pub(crate) fn build_album_header() -> AlbumHeader {
     texts.append(&tags);
     texts.append(&link);
 
-    let add_btn = gtk::Button::from_icon_name("list-add-symbolic");
-    add_btn.add_css_class("flat");
-    add_btn.set_tooltip_text(Some("Ajouter cet album à une playlist locale"));
+    let add_btn = flat_icon_button("list-add-symbolic", "Ajouter cet album à une playlist locale");
     add_btn.set_valign(gtk::Align::Start);
     add_btn.set_sensitive(false);
     let wish_btn = gtk::Button::from_icon_name(wish_icon(false));
@@ -184,9 +182,7 @@ pub(crate) fn build_album_header() -> AlbumHeader {
     owned_icon.add_css_class("accent");
     owned_icon.set_tooltip_text(Some("Déjà dans ta collection"));
     owned_icon.set_visible(false);
-    let dl_btn = gtk::Button::from_icon_name("folder-download-symbolic");
-    dl_btn.add_css_class("flat");
-    dl_btn.set_tooltip_text(Some(DOWNLOAD_TIP));
+    let dl_btn = flat_icon_button("folder-download-symbolic", DOWNLOAD_TIP);
     dl_btn.set_valign(gtk::Align::Start);
     dl_btn.set_sensitive(false);
     set_wish_state(&wish_btn, false);

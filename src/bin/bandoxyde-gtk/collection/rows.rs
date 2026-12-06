@@ -21,10 +21,8 @@ fn target_of(item: &gtk::ListItem) -> Option<RowTarget> {
 /// ▶ des lignes d'artiste : lit tous ses albums. La ligne est relue au clic (la ligne GTK est recyclée).
 fn artist_play_button(item: &gtk::ListItem, play_artist: &PlayArtist) -> gtk::Button {
     let play_artist = play_artist.clone();
-    let btn = gtk::Button::from_icon_name("media-playback-start-symbolic");
-    btn.add_css_class("flat");
+    let btn = flat_icon_button("media-playback-start-symbolic", "Lire tous les albums de cet artiste");
     btn.set_valign(gtk::Align::Center);
-    btn.set_tooltip_text(Some("Lire tous les albums de cet artiste"));
     let weak = item.downgrade();
     btn.connect_clicked(move |_| {
         let Some(item) = weak.upgrade() else { return };
@@ -45,10 +43,8 @@ fn artist_play_button(item: &gtk::ListItem, play_artist: &PlayArtist) -> gtk::Bu
 /// ⋮ : menu contextuel (lire, ajouter à la file, playlist locale, télécharger, ouvrir sur Bandcamp).
 fn more_button(item: &gtk::ListItem, row_menu: &RowMenu) -> gtk::Button {
     let row_menu = row_menu.clone();
-    let btn = gtk::Button::from_icon_name("view-more-symbolic");
-    btn.add_css_class("flat");
+    let btn = flat_icon_button("view-more-symbolic", "Actions (ou clic droit sur la ligne)");
     btn.set_valign(gtk::Align::Center);
-    btn.set_tooltip_text(Some("Actions (ou clic droit sur la ligne)"));
     let weak = item.downgrade();
     btn.connect_clicked(move |b| {
         let Some(item) = weak.upgrade() else { return };
@@ -63,6 +59,7 @@ fn more_button(item: &gtk::ListItem, row_menu: &RowMenu) -> gtk::Button {
 
 /// Clic droit n'importe où sur la ligne : même menu que `more_btn`, ouvert au point cliqué.
 fn add_right_click_menu(expander: &gtk::TreeExpander, item: &gtk::ListItem, row_menu: &RowMenu, more_btn: &gtk::Button) {
+    // Paramètres reçus par référence : on les possède avant la fermeture (`glib::clone!` clonerait la référence, voir `CLAUDE.md`).
     let (row_menu, more_btn) = (row_menu.clone(), more_btn.clone());
     let right_click = gtk::GestureClick::builder().button(3).build();
     let weak = item.downgrade();

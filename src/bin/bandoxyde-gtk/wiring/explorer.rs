@@ -120,7 +120,7 @@ fn wire_explorer_rows(ui: &Ui, act: &Actions) {
             if page.is_empty() {
                 return;
             }
-            view_stack.set_visible_child_name("explorer");
+            view_stack.set_visible_child_name(TAB_EXPLORER);
             show_artist(&explorer_view, &artist_guard, &search_gen, &request_artist, bandcamp::origin_of(&page), name);
         }
     ));
@@ -166,7 +166,7 @@ fn wire_explorer_search(ui: &Ui, act: &Actions) {
             search_gen.set(id);
             let text = s.text().to_string();
             if !text.trim().is_empty() {
-                view_stack.set_visible_child_name("explorer");
+                view_stack.set_visible_child_name(TAB_EXPLORER);
             }
             glib::timeout_add_local_once(
                 SEARCH_DEBOUNCE,

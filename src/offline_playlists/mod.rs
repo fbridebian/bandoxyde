@@ -50,6 +50,7 @@ pub struct LocalEntry {
     pub album_url: Option<String>,
 }
 
+/// Playlist locale : un nom et ses entrées (adresses de pages d'albums ou de morceaux).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LocalPlaylist {
     pub name: String,
@@ -59,6 +60,7 @@ pub struct LocalPlaylist {
     pub created_at: u64,
 }
 
+/// Contenu du fichier des playlists locales : les playlists, dans l'ordre d'affichage.
 #[derive(Debug, Default, Serialize, Deserialize)]
 pub struct LocalDb {
     #[serde(default)]

@@ -223,7 +223,10 @@ pub(crate) fn load_json_for_update<T: DeserializeOwned + Default>(p: &Path) -> R
             let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
             let aside = p.with_file_name(format!("{name}.corrupt-{}", now_secs()));
             fs::rename(p, &aside).with_context(|| format!("{} est illisible ({e}) et n'a pas pu être mis de côté", p.display()))?;
-            eprintln!("[données] {} illisible ({e}) : mis de côté dans {}, on repart de zéro", p.display(), aside.display());
+            crate::diag::report(
+                "données",
+                format_args!("{} illisible ({e}) : mis de côté dans {}, on repart de zéro", p.display(), aside.display()),
+            );
             Ok(T::default())
         }
     }

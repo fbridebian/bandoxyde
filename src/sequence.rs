@@ -33,6 +33,7 @@ impl RepeatMode {
     }
 }
 
+/// Ordre de lecture pur, sans audio : piste courante, aléatoire « en sac » et répétition.
 #[derive(Debug, Clone)]
 pub struct Sequencer {
     n: usize,

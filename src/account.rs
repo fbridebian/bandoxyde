@@ -8,17 +8,18 @@ use crate::bandcamp::ItemKind;
 use anyhow::{anyhow, bail, Context, Result};
 use serde::{Deserialize, Serialize};
 
-const USER_AGENT: &str = "Mozilla/5.0 (X11; Linux x86_64; rv:128.0) Gecko/20100101 Firefox/128.0";
 const SUMMARY_URL: &str = "https://bandcamp.com/api/fan/2/collection_summary";
 const COLLECTION_URL: &str = "https://bandcamp.com/api/fancollection/1/collection_items";
 const WISHLIST_URL: &str = "https://bandcamp.com/api/fancollection/1/wishlist_items";
 
+/// Liste du compte : la collection (achats) ou la liste de souhaits.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ListKind {
     Collection,
     Wishlist,
 }
 
+/// Identité du fan connecté : identifiant, nom d'utilisateur et adresse de son profil.
 #[derive(Debug, Clone)]
 pub struct Fan {
     pub id: i64,
@@ -26,6 +27,7 @@ pub struct Fan {
     pub url: String,
 }
 
+/// Élément d'une liste du compte (album ou morceau de la collection ou des souhaits).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Item {
     pub title: String,
@@ -55,6 +57,7 @@ mod kind_text {
     }
 }
 
+/// Une page d'une liste du compte ; `last_token` sert à demander la suivante tant que `more_available` est vrai.
 #[derive(Debug, Default)]
 pub struct Page {
     pub items: Vec<Item>,
@@ -62,6 +65,7 @@ pub struct Page {
     pub more_available: bool,
 }
 
+/// Session Bandcamp authentifiée par le cookie `identity` : toutes les requêtes du compte passent par elle.
 pub struct Account {
     identity: String,
 }
@@ -130,7 +134,7 @@ impl Account {
     /// Comme `request`, avec le type du corps : `application/json` ou `application/x-www-form-urlencoded`. Les anciens points d'accès
     /// du site (hors `/api/`) attendent un formulaire, envoyé comme le fait le navigateur (`X-Requested-With`, `Origin`, `Referer`).
     pub(crate) fn request_as(&self, method: &str, url: &str, body: Option<String>, content_type: &str) -> Result<String> {
-        use crate::bandcamp::{agent_noredir, call_with_retry, join_location};
+        use crate::bandcamp::{agent_noredir, call_with_retry, join_location, with_session, with_site_form};
         let form = content_type.starts_with("application/x-www-form-urlencoded");
         let mut current = url.to_string();
         let method = method.to_string();
@@ -143,16 +147,10 @@ impl Account {
             // Même limiteur de débit et même reprise sur 429/503 que les autres appels bandcamp.com.
             let resp = call_with_retry(
                 || {
-                    let mut req = agent_noredir()
-                        .request(&method, &current)
-                        .set("User-Agent", USER_AGENT)
-                        .set("Accept", "application/json")
-                        .set("Cookie", &format!("identity={}", self.identity));
+                    let req = with_session(agent_noredir().request(&method, &current), Some(&self.identity));
+                    let mut req = req.set("Accept", "application/json");
                     if form {
-                        req = req
-                            .set("X-Requested-With", "XMLHttpRequest")
-                            .set("Origin", "https://bandcamp.com")
-                            .set("Referer", "https://bandcamp.com/");
+                        req = with_site_form(req);
                     }
                     match &body {
                         Some(b) => req.set("Content-Type", content_type).send_string(b),

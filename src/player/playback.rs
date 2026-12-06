@@ -4,7 +4,7 @@
 use super::prefetch::{retry_prefetch, track_bytes, track_key};
 use super::{Loaded, Player};
 use crate::bandcamp::Track;
-use crate::diag::debug_enabled;
+use crate::diag::{self, debug_enabled};
 use crate::requests::{Nav, Progress};
 use crate::sequence::RepeatMode;
 use anyhow::{anyhow, Result};
@@ -290,7 +290,7 @@ impl Playback for Player {
                 self.seq.play(i);
                 self.prefetch_next();
                 if debug_enabled() {
-                    eprintln!("[gapless] transition sans blanc vers la piste {i}");
+                    diag::report("gapless", format_args!("transition sans blanc vers la piste {i}"));
                 }
                 return Poll::Advanced(i);
             }

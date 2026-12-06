@@ -1,4 +1,5 @@
-//! Petits widgets et icônes partagés : bouton rond, icônes du thème (avec repli), étiquette de temps, notification, feuille de style.
+//! Petits widgets et icônes partagés : boutons à icône (ronds ou plats), cadre de liste, conteneur de page, icônes du thème (avec repli),
+//! étiquette de temps, notification, feuille de style.
 
 use crate::prelude::*;
 
@@ -8,6 +9,31 @@ pub(crate) fn icon_button(icon: &str) -> gtk::Button {
     b.add_css_class("flat");
     b.add_css_class("circular");
     b
+}
+
+/// Bouton plat (sans cadre, pas rond) portant l'icône `icon`, avec l'info-bulle `tip` : les boutons d'action des barres de page et des
+/// lignes. Pour un bouton rond (barre de lecture), voir `icon_button`.
+pub(crate) fn flat_icon_button(icon: &str, tip: &str) -> gtk::Button {
+    let b = gtk::Button::from_icon_name(icon);
+    b.add_css_class("flat");
+    b.set_tooltip_text(Some(tip));
+    b
+}
+
+/// Cadre d'une liste de page (Collection, Souhaits, Flux, Playlists) : fenêtre défilante qui prend la hauteur libre, avec le style `card`.
+pub(crate) fn list_frame(child: &impl IsA<gtk::Widget>) -> gtk::ScrolledWindow {
+    let scrolled = gtk::ScrolledWindow::builder().vexpand(true).child(child).build();
+    scrolled.add_css_class("card");
+    scrolled
+}
+
+/// Largeur maximale du contenu d'une page (voir `page_clamp`).
+const PAGE_MAX_WIDTH: i32 = 720;
+
+/// Conteneur du contenu d'un onglet : `child` centré, de largeur limitée à `PAGE_MAX_WIDTH`, avec des marges de 12 px. Commun à tous
+/// les onglets, pour que leurs listes aient la même largeur de lecture.
+pub(crate) fn page_clamp(child: &impl IsA<gtk::Widget>) -> adw::Clamp {
+    adw::Clamp::builder().maximum_size(PAGE_MAX_WIDTH).margin_top(12).margin_bottom(12).margin_start(12).margin_end(12).child(child).build()
 }
 
 /// Premier nom d'icône de `candidates` présent dans le thème courant, sinon `fallback`.

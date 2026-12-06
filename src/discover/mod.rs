@@ -81,6 +81,7 @@ fn urlencode(s: &str) -> String {
     out
 }
 
+/// Paramètres d'une recherche discover : genre, tri, page, tag, fenêtre de dates et lieu.
 #[derive(Debug, Clone)]
 pub struct DiscoverParams {
     /// Slug de genre ("all" = tous).
@@ -113,6 +114,7 @@ pub struct DiscoverItem {
     pub genre: Option<String>,
 }
 
+/// Une page de résultats discover : les items, le total annoncé par Bandcamp et le numéro de page.
 #[derive(Debug, Clone)]
 pub struct DiscoverPage {
     pub items: Vec<DiscoverItem>,

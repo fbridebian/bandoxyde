@@ -16,6 +16,7 @@ pub mod infocache;
 pub mod library;
 pub mod locations;
 mod lock;
+pub use lock::lock_or_recover;
 pub mod offline;
 pub mod offline_playlists;
 pub mod player;

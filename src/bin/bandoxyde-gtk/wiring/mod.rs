@@ -10,7 +10,7 @@
 //! - `feed.rs` : onglet Flux (`wire_feed`) ;
 //! - `window.rs` : compte, onglet de départ, menu d'en-tête, téléchargement de l'album affiché (`wire_account`, `wire_start_tab`,
 //!   `wire_menu`, `wire_downloads`) ;
-//! - `shortcuts.rs` : raccourcis clavier et onglets Ctrl+1…7 (`wire_shortcuts`, `TABS`, `tab_fields`).
+//! - `shortcuts.rs` : raccourcis clavier et onglets Ctrl+1…7 (`wire_shortcuts`, `show_tab`, `tab_fields`).
 
 mod controls;
 mod explorer;

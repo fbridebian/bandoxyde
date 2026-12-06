@@ -109,8 +109,8 @@ fn build_filter(q: &Rc<FeedQueries>, meta: &Rc<RefCell<MetaTable>>, locs: &Rc<Lo
 
 /// Onglet « Flux ».
 pub(crate) struct FeedView {
-    /// « login » (connexion requise) ou « content ».
-    pub(crate) root: gtk::Stack,
+    /// Racine de la page (l'onglet n'est affiché que connecté : voir `set_account_tabs`).
+    pub(crate) root: adw::Clamp,
     pub(crate) refresh_btn: gtk::Button,
     pub(crate) more_btn: gtk::Button,
     pub(crate) status: gtk::Label,
@@ -354,10 +354,9 @@ impl FeedView {
     }
 }
 
-/// Construit la page : recherche, filtres (tag, lieu) et ↻ en haut, type et état, liste des histoires, « Charger plus », et la page
-/// « connexion requise » (`on_login` est appelé par son bouton). `locs` : lieux et tags de Collection et Souhaits, partagés.
-pub(crate) fn build_feed_page(covers: Rc<CoverCache>, locs: Rc<LocFilter>, on_login: impl Fn() + 'static) -> Rc<FeedView> {
-    let login_page = build_login_page("Connecte-toi à Bandcamp pour afficher ton flux : nouvelles sorties et suggestions.", on_login);
+/// Construit la page : recherche, filtres (tag, lieu) et ↻ en haut, type et état, liste des histoires, « Charger plus ».
+/// `locs` : lieux et tags de Collection et Souhaits, partagés.
+pub(crate) fn build_feed_page(covers: Rc<CoverCache>, locs: Rc<LocFilter>) -> Rc<FeedView> {
     let row_menu: RowMenu = Rc::new(RefCell::new(None));
     let play_row: PlayRow = Rc::new(RefCell::new(None));
     // Modèle : store (toutes les histoires) → filtre (type, recherche, lieu, tag) → liste.
@@ -384,17 +383,9 @@ pub(crate) fn build_feed_page(covers: Rc<CoverCache>, locs: Rc<LocFilter>, on_lo
     let filter_btns = vec![(FeedFilter::All, all_btn), (FeedFilter::Releases, releases_btn), (FeedFilter::Suggestions, suggestions_btn)];
 
     // Recherche, tag et lieu comme dans Collection et Souhaits : la barre garde la recherche + ↻, le bouton de filtres ouvre un popover.
-    let search = gtk::SearchEntry::builder().placeholder_text("Rechercher dans le flux…").hexpand(true).build();
-    let loc = gtk::Entry::builder().placeholder_text("Lieu…").hexpand(true).build();
-    loc.set_tooltip_text(Some(
-        "Filtrer par lieu de l'artiste (ex. « France », « Berlin »). Les lieux sont lus sur la page de chaque artiste.",
-    ));
-    let tag = gtk::Entry::builder().placeholder_text("Tag…").hexpand(true).build();
-    tag.set_tooltip_text(Some("Filtrer par tag de l'album (ex. « ambient », « jazz »). Les tags sont lus sur la page de chaque album : c'est long la première fois."));
+    let (search, loc, tag) = build_filter_fields("Rechercher dans le flux…");
     let filter_box = build_filter_button(&tag, &loc, None);
-    let refresh_btn = gtk::Button::from_icon_name("view-refresh-symbolic");
-    refresh_btn.add_css_class("flat");
-    refresh_btn.set_tooltip_text(Some("Relire le flux depuis Bandcamp"));
+    let refresh_btn = flat_icon_button("view-refresh-symbolic", "Relire le flux depuis Bandcamp");
     let status = gtk::Label::builder().xalign(0.0).hexpand(true).ellipsize(gtk::pango::EllipsizeMode::End).build();
     status.add_css_class("dim-label");
     status.add_css_class("caption");
@@ -409,20 +400,13 @@ pub(crate) fn build_feed_page(covers: Rc<CoverCache>, locs: Rc<LocFilter>, on_lo
     more_btn.add_css_class("flat");
     more_btn.set_halign(gtk::Align::Center);
     more_btn.set_visible(false);
-    let scrolled = gtk::ScrolledWindow::builder().vexpand(true).child(&view).build();
-    scrolled.add_css_class("card");
+    let scrolled = list_frame(&view);
     let col = gtk::Box::new(gtk::Orientation::Vertical, 8);
     col.append(&top);
     col.append(&kinds);
     col.append(&scrolled);
     col.append(&more_btn);
-    let clamp =
-        adw::Clamp::builder().maximum_size(720).margin_top(12).margin_bottom(12).margin_start(12).margin_end(12).child(&col).build();
-
-    let root = gtk::Stack::new();
-    root.add_named(&login_page, Some("login"));
-    root.add_named(&clamp, Some("content"));
-    root.set_visible_child_name("login");
+    let root = page_clamp(&col);
     let fv = Rc::new(FeedView {
         root,
         refresh_btn,

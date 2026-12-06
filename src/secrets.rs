@@ -4,7 +4,7 @@
 //! S'il n'est pas disponible, repli sur un fichier en lecture seule pour l'utilisateur
 //! (`~/.config/bandoxyde/identity`, droits 0600).
 
-use anyhow::{Context, Result};
+use anyhow::{bail, Context, Result};
 use std::fs;
 use std::path::PathBuf;
 
@@ -59,13 +59,32 @@ pub fn load() -> Option<String> {
     (!s.is_empty()).then_some(s)
 }
 
-/// Supprime le secret partout où il pourrait être.
-pub fn delete() {
-    if let Ok(e) = keyring::Entry::new(SERVICE, USER) {
-        let _ = e.delete_credential();
+/// Supprime le secret partout où il pourrait être (fichier de repli, puis trousseau). `Err` si une copie n'a pas pu être effacée : le
+/// cookie peut alors revenir au prochain lancement, et l'appelant doit le dire à la personne. Rien à effacer n'est pas une erreur.
+pub fn delete() -> Result<()> {
+    let mut errors: Vec<String> = vec![];
+    let file_removed = match file_path() {
+        Ok(p) => match fs::remove_file(&p) {
+            Ok(()) => true,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+            Err(e) => {
+                errors.push(format!("{} : {e}", p.display()));
+                false
+            }
+        },
+        Err(_) => false, // HOME non défini : aucun fichier de repli possible
+    };
+    match keyring::Entry::new(SERVICE, USER).and_then(|e| e.delete_credential()) {
+        Ok(()) | Err(keyring::Error::NoEntry) => {}
+        // `save` supprime le fichier de repli dès que le trousseau convient : un fichier qui existait prouve que le cookie n'était
+        // pas dans le trousseau, absent ou verrouillé. Ce n'est pas un échec de la déconnexion.
+        Err(_) if file_removed => {}
+        Err(e) => errors.push(format!("trousseau : {e}")),
     }
-    if let Ok(p) = file_path() {
-        let _ = fs::remove_file(p);
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        bail!("le cookie n'a pas pu être supprimé ({})", errors.join(" ; "))
     }
 }
 

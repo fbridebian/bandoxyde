@@ -166,12 +166,8 @@ fn build_queue_page() -> QueuePage {
     let album_header = build_album_header();
     let queue_search = gtk::SearchEntry::builder().placeholder_text("Rechercher dans la file…").hexpand(true).build();
     // Icône « playlist » (celle de l'onglet Playlists) : « document-save » ressemblait trop au ⤓ de téléchargement.
-    let save_btn = gtk::Button::from_icon_name(playlists_tab_icon());
-    save_btn.add_css_class("flat");
-    save_btn.set_tooltip_text(Some("Enregistrer la file comme playlist locale"));
-    let clear_btn = gtk::Button::from_icon_name("edit-clear-all-symbolic");
-    clear_btn.add_css_class("flat");
-    clear_btn.set_tooltip_text(Some("Vider la file"));
+    let save_btn = flat_icon_button(playlists_tab_icon(), "Enregistrer la file comme playlist locale");
+    let clear_btn = flat_icon_button("edit-clear-all-symbolic", "Vider la file");
     // Sensibles tant que la file n'est pas vide : voir `sync_queue_buttons`.
     save_btn.set_sensitive(false);
     clear_btn.set_sensitive(false);
@@ -183,14 +179,13 @@ fn build_queue_page() -> QueuePage {
     page_col.append(&album_header.root);
     page_col.append(&queue_tools);
     page_col.append(&list);
-    let clamp =
-        adw::Clamp::builder().maximum_size(720).margin_top(12).margin_bottom(12).margin_start(12).margin_end(12).child(&page_col).build();
+    let clamp = page_clamp(&page_col);
     let page = gtk::ScrolledWindow::builder().vexpand(true).child(&clamp).build();
     QueuePage { page, list, album_header, queue_search, save_btn, clear_btn }
 }
 
-/// Fonction « Se connecter » passée aux pages qui exigent un compte (Collection, Souhaits, Flux) ou le proposent (Playlists : bouton visible
-/// tant qu'aucun compte n'est connecté, les playlists locales restant affichées).
+/// Fonction « Se connecter » passée à la page Playlists : son bouton est visible tant qu'aucun compte n'est connecté, les playlists locales
+/// restant affichées. Collection, Souhaits et Flux n'en ont pas : leurs onglets sont masqués hors connexion (`set_account_tabs`).
 fn login_requester(ev_tx: &async_channel::Sender<Event>) -> impl Fn() + 'static {
     let ev_tx = ev_tx.clone();
     move || {
@@ -265,7 +260,7 @@ fn build_player_bar(view_stack: &adw::ViewStack) -> PlayerBarParts {
     now_btn.set_tooltip_text(Some("Afficher la lecture en cours"));
     now_btn.connect_clicked({
         let view_stack = view_stack.clone();
-        move |_| view_stack.set_visible_child_name("player")
+        move |_| view_stack.set_visible_child_name(TAB_PLAYER)
     });
 
     let prev_btn = icon_button("media-skip-backward-symbolic");
@@ -366,20 +361,24 @@ fn build_pages(
     covers: &Rc<CoverCache>,
 ) -> Pages {
     let locs = LocFilter::load(); // lieux d'artistes et tags (cache disque), partagés par Collection, Souhaits et Flux
-    let col_view = build_list_page(ListKind::Collection, covers.clone(), locs.clone(), login_requester(ev_tx));
-    let wish_view = build_list_page(ListKind::Wishlist, covers.clone(), locs.clone(), login_requester(ev_tx));
+    let col_view = build_list_page(ListKind::Collection, covers.clone(), locs.clone());
+    let wish_view = build_list_page(ListKind::Wishlist, covers.clone(), locs.clone());
     let pl_view = build_playlist_page(covers.clone(), login_requester(ev_tx));
     let offline_view = build_offline_page(ev_tx, covers);
     let explorer_view = build_explorer_page(covers.clone(), search);
-    let feed_view = build_feed_page(covers.clone(), locs.clone(), login_requester(ev_tx));
+    let feed_view = build_feed_page(covers.clone(), locs.clone());
     let view_stack = adw::ViewStack::new();
-    view_stack.add_titled_with_icon(player_page, Some("player"), "Lecteur", "media-playback-start-symbolic");
-    view_stack.add_titled_with_icon(&feed_view.root, Some("feed"), "Flux", feed_tab_icon());
-    view_stack.add_titled_with_icon(&col_view.root, Some("collection"), "Collection", collection_tab_icon());
-    view_stack.add_titled_with_icon(&wish_view.root, Some("wishlist"), "Souhaits", wish_icon(true));
-    view_stack.add_titled_with_icon(&pl_view.root, Some("playlists"), "Playlists", playlists_tab_icon());
-    view_stack.add_titled_with_icon(&offline_view.page, Some("offline"), "Téléchargés", "folder-download-symbolic");
-    view_stack.add_titled_with_icon(&explorer_view.page, Some("explorer"), "Explorer", "system-search-symbolic");
+    view_stack.add_titled_with_icon(player_page, Some(TAB_PLAYER), "Lecteur", "media-playback-start-symbolic");
+    view_stack.add_titled_with_icon(&feed_view.root, Some(TAB_FEED), "Flux", feed_tab_icon());
+    view_stack.add_titled_with_icon(&col_view.root, Some(TAB_COLLECTION), "Collection", collection_tab_icon());
+    view_stack.add_titled_with_icon(&wish_view.root, Some(TAB_WISHLIST), "Souhaits", wish_icon(true));
+    view_stack.add_titled_with_icon(&pl_view.root, Some(TAB_PLAYLISTS), "Playlists", playlists_tab_icon());
+    view_stack.add_titled_with_icon(&offline_view.page, Some(TAB_OFFLINE), "Téléchargés", "folder-download-symbolic");
+    view_stack.add_titled_with_icon(&explorer_view.page, Some(TAB_EXPLORER), "Explorer", "system-search-symbolic");
+    // Flux, Collection et Souhaits exigent un compte : masqués tant que la session n'est pas validée (voir `set_account_tabs`).
+    for child in [&feed_view.root, &col_view.root, &wish_view.root] {
+        view_stack.page(child).set_visible(false);
+    }
     let TabSwitcher { root: switcher, labels: tab_labels } = build_tab_switcher(&view_stack);
     let switcher_box = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     switcher_box.set_halign(gtk::Align::Center);
@@ -445,6 +444,7 @@ impl Ui {
     /// Construit la fenêtre et tous ses widgets (aucun câblage : voir `wiring`). Les widgets viennent des `build_*` ci-dessus ;
     /// les états partagés sont initialisés en place dans le littéral : n'ajoute pas de logique ici, ajoute une fonction.
     pub(crate) fn build(app: &adw::Application, cmd_tx: &Sender<Cmd>, ev_tx: &async_channel::Sender<Event>, covers: Rc<CoverCache>) -> Ui {
+        // Paramètres reçus par référence : on les possède avant la fermeture (`glib::clone!` clonerait la référence, voir `CLAUDE.md`).
         let (cmd_tx, ev_tx) = (cmd_tx.clone(), ev_tx.clone());
         let HeaderParts { bar: header, search, menu } = build_header();
         let QueuePage { page: player_page, list, album_header, queue_search, save_btn: queue_save_btn, clear_btn: queue_clear_btn } =

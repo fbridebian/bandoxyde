@@ -7,7 +7,23 @@ use crate::prelude::*;
 /// par exemple en lançant un album, et sans effet aux résultats suivants (connexion ou déconnexion manuelle).
 fn pick_start_tab(ui: &Ui, connected: bool) {
     if ui.start_tab_pending.replace(false) {
-        ui.view_stack.set_visible_child_name(if connected { "collection" } else { "explorer" });
+        ui.view_stack.set_visible_child_name(if connected { TAB_COLLECTION } else { TAB_EXPLORER });
+    }
+}
+
+/// Affiche (connecté) ou masque (déconnecté) les onglets Flux, Collection et Souhaits. À la déconnexion, si l'un d'eux est affiché,
+/// on bascule d'abord sur Explorer. À appeler avant `pick_start_tab`, qui peut viser l'onglet Collection.
+fn set_account_tabs(ui: &Ui, connected: bool) {
+    let Ui { view_stack, feed_view, col_view, wish_view, .. } = ui;
+    let children = [feed_view.root.clone().upcast::<gtk::Widget>(), col_view.root.clone().upcast(), wish_view.root.clone().upcast()];
+    if !connected {
+        let current = view_stack.visible_child();
+        if current.is_some_and(|c| children.contains(&c)) {
+            view_stack.set_visible_child_name(TAB_EXPLORER);
+        }
+    }
+    for child in &children {
+        view_stack.page(child).set_visible(connected);
     }
 }
 
@@ -19,6 +35,7 @@ pub(super) fn on_account(ui: &Ui, act: &Actions, ev: Event) {
     match ev {
         Event::ShowLogin => show_login(window, ev_tx.clone()),
         Event::NoAccount => {
+            set_account_tabs(ui, false);
             pick_start_tab(ui, false);
             let _ = tx.send(Cmd::Identity(None));
             *state.identity.borrow_mut() = None;
@@ -33,11 +50,9 @@ pub(super) fn on_account(ui: &Ui, act: &Actions, ev: Event) {
             for lv in [&col_view, &wish_view] {
                 lv.clear();
                 lv.syncing.set(false);
-                lv.root.set_visible_child_name("login");
                 update_status(lv);
             }
             feed_view.clear();
-            feed_view.root.set_visible_child_name("login");
             pl_view.clear_online(); // les playlists locales restent affichées
             pl_view.syncing.set(false);
             *pl_view.next_cursor.borrow_mut() = None;
@@ -48,6 +63,7 @@ pub(super) fn on_account(ui: &Ui, act: &Actions, ev: Event) {
             account_status.set_visible(false);
         }
         Event::Account(Ok((fan, id, _persist))) => {
+            set_account_tabs(ui, true);
             pick_start_tab(ui, true);
             let _ = tx.send(Cmd::Identity(Some(id.clone())));
             account_btn.set_tooltip_text(Some(&format!("Menu · connecté : {}", fan.username)));
@@ -59,7 +75,6 @@ pub(super) fn on_account(ui: &Ui, act: &Actions, ev: Event) {
             *state.fan.borrow_mut() = Some(fan);
             for lv in [&col_view, &wish_view] {
                 lv.clear();
-                lv.root.set_visible_child_name("content");
                 request(lv.kind, false);
             }
             pl_view.clear_online();
@@ -67,8 +82,7 @@ pub(super) fn on_account(ui: &Ui, act: &Actions, ev: Event) {
             request_playlists(false);
             // Le flux n'est lu qu'à l'ouverture de l'onglet (voir `wire_feed`), sauf s'il est déjà affiché (connexion depuis cet onglet).
             feed_view.clear();
-            feed_view.root.set_visible_child_name("content");
-            if view_stack.visible_child_name().is_some_and(|n| n.as_str() == "feed") {
+            if view_stack.visible_child_name().is_some_and(|n| n.as_str() == TAB_FEED) {
                 request_feed(false);
             }
         }

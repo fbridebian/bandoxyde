@@ -100,6 +100,9 @@ Commandes du client terminal (tape puis Entrée) : `p` pause · `n` suivant · `
   | **Ctrl+S** / **Ctrl+R** | aléatoire / répétition |
 - **Onglet de départ** : Collection quand la session Bandcamp est valide, Explorer sinon (le Lecteur est vide au lancement). Le choix se fait
   au résultat de la vérification de session, et seulement si tu n'as pas déjà changé d'onglet (ou lancé un album) entre-temps.
+- **Onglets réservés au compte** : Flux, Collection et Souhaits n'apparaissent dans le sélecteur que lorsque la session Bandcamp est valide ;
+  sans connexion (et au lancement, avant la fin de la vérification), ils sont masqués et Ctrl+2 à Ctrl+4 sont sans effet. Si tu te déconnectes
+  depuis l'un d'eux, l'appli passe sur Explorer.
 - **Lancer un album** (depuis n'importe quel onglet) ne change pas d'onglet : la barre du bas montre ce qui joue, et un clic sur son titre
   ouvre le Lecteur.
 - **Chargement** : pendant qu'un album, un artiste ou une playlist se charge (depuis une ligne ou le menu), une fine barre animée
@@ -220,7 +223,7 @@ Test MPRIS : `playerctl -p io.github.bandoxyde status` · `playerctl -p io.githu
   sont listés dans `SUGGESTION_TYPES` (`feed.rs`). **Point d'accès non documenté** (`fan_dash_feed_updates`, celui du site) : si Bandcamp en change le
   format, le texte d'état signale les entrées non reconnues ; `bandoxyde feed --raw` affiche la réponse brute (relis-la avant de la partager : elle
   contient des informations de ton compte) pour ajuster l'analyse (`feed.rs`).
-- **Collection** et **Souhaits** : visibles une fois connecté (menu en haut à gauche, entrée « Se connecter », ou bouton « Se connecter » dans l'onglet).
+- **Collection** et **Souhaits** : onglets visibles une fois connecté (menu en haut à gauche, entrée « Se connecter »).
   - Les listes sont gardées sur disque (`~/.cache/bandoxyde/library/`, droits 0600) : affichage instantané au lancement,
     puis seules les nouveautés sont récupérées (pages de `PAGE_SIZE`, repli automatique sur `FALLBACK_PAGE_SIZE` si Bandcamp refuse, voir `library.rs`).
   - Resynchronisation complète automatique après `COLLECTION_MAX_AGE_SECS` (collection) ou `WISHLIST_MAX_AGE_SECS` (souhaits, qui perdent des éléments
@@ -269,7 +272,12 @@ Test MPRIS : `playerctl -p io.github.bandoxyde status` · `playerctl -p io.githu
   - **Bouton ⤓ de la barre** (Collection uniquement) : télécharge en mp3 **la liste affichée** — toute la collection si aucun filtre,
     sinon seulement les éléments retenus par la recherche, le lieu et le tag — après confirmation (nombre d'éléments), dans le
     **dossier de téléchargement**. Même mécanisme que *Télécharger tous les albums* d'un artiste (voir « Hors ligne »).
-  - La déconnexion supprime aussi les listes en cache.
+  - La déconnexion (menu de l'interface ou `bandoxyde logout`) supprime le cookie **et** tout ce que le compte a laissé en cache : listes,
+    tags, lieux, infos d'album (`~/.cache/bandoxyde/albums/`, alimentées par le pré-téléchargement) et pochettes (`covers/`) ; les
+    albums téléchargés et les playlists locales ne sont pas touchés. Une lecture de fond (tags, lieux, synchro) encore en cours ne peut pas
+    réécrire un cache effacé. Si le cookie n'a pas pu être supprimé (trousseau verrouillé ou illisible…), l'interface l'indique (« Déconnecté,
+    mais le cookie n'a pas pu être supprimé… ») et `bandoxyde logout` se termine en erreur au lieu d'annoncer un succès : le cookie reviendrait
+    au prochain lancement.
 - Le cookie n'est envoyé qu'aux domaines bandcamp.com (jamais aux domaines personnels d'artistes, redirections comprises).
   Pour les pages d'album, la meilleure qualité de flux proposée est retenue (`BANDOXYDE_DEBUG=1` l'affiche).
 
@@ -296,7 +304,7 @@ Test MPRIS : `playerctl -p io.github.bandoxyde status` · `playerctl -p io.githu
   interrompu n'est pas écrit). Le bandeau est **le même pour un album seul** (« Téléchargement : Artiste – Album (piste 3/9) ») : un album et
   un lot suivent le même chemin. Règles :
   - un album déjà présent dans le dossier (index des téléchargements) est **ignoré**, donc on peut relancer un lot interrompu pour le
-    reprendre là où il s'était arrêté ; un album n'est jamais laissé tronqué (écriture dans un dossier `.part`, mise en place à la fin) ;
+    reprendre là où il s'était arrêté ; un album n'est jamais laissé tronqué (écriture dans un dossier caché voisin `.<album>.part`, mise en place à la fin ; le point de tête garantit qu'il ne peut jamais être le dossier d'un autre album) ;
   - un seul téléchargement à la fois (album seul ou lot) : tant qu'un téléchargement tourne, un autre est refusé (message dans l'interface) ;
   - pause `bulk_pause` entre deux albums (`bandcamp/http.rs` ; en plus de la limitation de débit habituelle, voir « Anti-429 ») ;
   - une page définitivement inaccessible (album retiré, 404…) est comptée « en échec » mais **n'interrompt pas** le lot ; après
@@ -323,7 +331,7 @@ Test MPRIS : `playerctl -p io.github.bandoxyde status` · `playerctl -p io.githu
     bandoxyde account          # nom du compte + derniers éléments de la collection et des souhaits (`DEFAULT_ACCOUNT_COUNT` dans `main.rs`)
     bandoxyde account --count N   # idem avec N éléments par liste
     bandoxyde account --debug  # idem, avec un extrait des réponses brutes (pour diagnostic)
-    bandoxyde logout           # supprime le cookie
+    bandoxyde logout           # supprime le cookie et les caches du compte (listes, tags, lieux, infos d'album, pochettes)
     bandoxyde --help           # rappel de toutes les commandes
     bandoxyde info <url>       # infos détectées sur une page (diagnostic : affiche les noms de champs, jamais les valeurs privées)
     bandoxyde playlists [--count N]   # playlists du compte connecté (privées + publiques), `DEFAULT_PLAYLISTS_COUNT` par défaut (`main.rs`)

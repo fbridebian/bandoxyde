@@ -37,13 +37,13 @@ const USAGE: &str = "usage :
   bandoxyde local rename <old> <new>       renommer une playlist locale
   bandoxyde local move <nom> <url|n°> <haut|bas>   déplacer une entrée dans la playlist
   bandoxyde local move-pl <nom> <haut|bas>         déplacer une playlist dans la liste
-  bandoxyde download <url> [dossier]       télécharger un album en mp3 (dossier par défaut : ~/.local/share/bandoxyde/music)
+  bandoxyde download <url> [dossier]       télécharger un album en mp3 (dossier par défaut : voir `bandoxyde download-dir`)
   bandoxyde download-dir [dossier]         voir / définir le dossier de téléchargement mp3 par défaut
   bandoxyde offline [--max N]              pré-télécharger pochettes + infos de la collection (hors ligne)
   bandoxyde search <texte> [a|t|b]         recherche globale Bandcamp (albums/morceaux/artistes)
   bandoxyde artist <url-artiste> [nom]     albums et morceaux d'un artiste (sa page Bandcamp)
   bandoxyde discover [genre] [--sort new|top] [--tag x] [--loc texte] [--days N] [--page N] [--raw|--legacy]
-  bandoxyde logout                        supprimer le cookie enregistré
+  bandoxyde logout                        supprimer le cookie enregistré et les caches du compte
   bandoxyde info <url>                    infos détectées sur une page (diagnostic)
   bandoxyde location <url>                lieu lu sur la page de l'artiste + extraits du balisage (diagnostic du filtre « Lieu »)";
 
@@ -64,8 +64,13 @@ fn main() -> Result<()> {
         }
         Some("login") => login(has_flag(&args, &["--force"])),
         Some("logout") => {
-            secrets::delete();
-            println!("Cookie supprimé.");
+            let cookie = secrets::delete();
+            library::clear(); // même nettoyage que l'interface : listes, tags, lieux, infos d'album et pochettes du compte
+            if let Err(e) = cookie {
+                println!("Caches du compte effacés.");
+                return Err(e); // le cookie, lui, est peut-être resté : ne pas annoncer une déconnexion réussie
+            }
+            println!("Cookie supprimé ; caches du compte effacés.");
             Ok(())
         }
         Some("account") => account_cmd(has_flag(&args, &["--debug"]), flag_number(&args, &["--count"]).unwrap_or(DEFAULT_ACCOUNT_COUNT)),
@@ -85,6 +90,8 @@ fn main() -> Result<()> {
         Some("discover") => discover_cmd(&args[1..]),
         Some("artist") => artist_cmd(&args[1..]),
         Some("offline") => offline_cmd(flag_number(&args, &["--max", "--count"]).unwrap_or(library::DEFAULT_PREFETCH_MAX)),
-        Some(url) => play(url.to_string()),
+        // Une adresse (http ou https) se lit comme un album ; tout autre mot est une commande inconnue (faute de frappe).
+        Some(url) if url.starts_with("https://") || url.starts_with("http://") => play(url.to_string()),
+        Some(other) => bail!("commande inconnue : « {other} »\n\n{USAGE}"),
     }
 }

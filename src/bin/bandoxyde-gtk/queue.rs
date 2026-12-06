@@ -11,7 +11,7 @@ const SCROLL_MARGIN: f64 = 12.0;
 /// Fait défiler l'onglet Lecteur jusqu'à la piste en cours si sa ligne n'est pas entièrement visible.
 /// Sans effet quand l'onglet n'est pas affiché ou que la ligne est masquée par la recherche dans la file.
 pub(crate) fn scroll_to_current(ui: &Ui) {
-    let (rows, now_idx, list) = (ui.rows.clone(), ui.now_idx.clone(), ui.list.clone());
+    let Ui { rows, now_idx, list, .. } = ui.clone();
     glib::timeout_add_local_once(SCROLL_DELAY, move || {
         let Some(row) = rows.borrow().get(now_idx.get()).map(|(row, _)| row.clone()) else { return };
         if !row.is_mapped() {
@@ -39,7 +39,7 @@ pub(crate) fn wire_queue_scroll(ui: &Ui) {
         #[strong]
         ui,
         move |stack| {
-            if stack.visible_child_name().as_deref() == Some("player") {
+            if stack.visible_child_name().as_deref() == Some(TAB_PLAYER) {
                 scroll_to_current(&ui);
             }
         }

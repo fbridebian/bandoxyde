@@ -55,13 +55,13 @@ pub(crate) fn wire_feed(ui: &Ui, act: &Actions) {
         request_feed,
         move |_| request_feed(true)
     ));
-    // Première ouverture de l'onglet : lecture du flux. Sans session, `request_feed` ne fait rien (la page de connexion est affichée) ;
+    // Première ouverture de l'onglet : lecture du flux. Sans session, `request_feed` ne fait rien (l'onglet est alors masqué) ;
     // après une erreur, rouvrir l'onglet réessaie.
     view_stack.connect_visible_child_name_notify(glib::clone!(
         #[strong]
         feed_view,
         move |stack| {
-            if stack.visible_child_name().is_some_and(|n| n.as_str() == "feed") && !feed_view.loaded.get() {
+            if stack.visible_child_name().is_some_and(|n| n.as_str() == TAB_FEED) && !feed_view.loaded.get() {
                 request_feed(false);
             }
         }

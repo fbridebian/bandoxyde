@@ -168,9 +168,10 @@ struct FilterWidgets {
 
 /// Bouton ⤓ des résultats de l'Explorer. Il prend l'espace libre de sa rangée et se cale à droite.
 fn new_download_button() -> gtk::Button {
-    let btn = gtk::Button::from_icon_name("folder-download-symbolic");
-    btn.add_css_class("flat");
-    btn.set_tooltip_text(Some("Télécharger en mp3 les albums et morceaux affichés (hors artistes), dans le dossier de téléchargement"));
+    let btn = flat_icon_button(
+        "folder-download-symbolic",
+        "Télécharger en mp3 les albums et morceaux affichés (hors artistes), dans le dossier de téléchargement",
+    );
     btn.set_hexpand(true);
     btn.set_halign(gtk::Align::End);
     btn
@@ -218,9 +219,7 @@ fn build_filter_widgets() -> FilterWidgets {
         }
     });
     loc.add_controller(esc);
-    let refresh_btn = gtk::Button::from_icon_name("view-refresh-symbolic");
-    refresh_btn.add_css_class("flat");
-    refresh_btn.set_tooltip_text(Some("Relancer la recherche discover"));
+    let refresh_btn = flat_icon_button("view-refresh-symbolic", "Relancer la recherche discover");
     let dl_btn = new_download_button();
     let row2 = gtk::Box::new(gtk::Orientation::Horizontal, 6);
     row2.append(&tag);
@@ -328,10 +327,8 @@ fn build_result_row(item: &gtk::ListItem, row_menu: &RowMenu, play_row: &PlayRow
     row.append(&play_btn);
     // ⋮ : menu contextuel (lire, ajouter à la file, playlist locale, télécharger, ouvrir sur Bandcamp ;
     // pour un artiste, tous ses albums).
-    let more_btn = gtk::Button::from_icon_name("view-more-symbolic");
-    more_btn.add_css_class("flat");
+    let more_btn = flat_icon_button("view-more-symbolic", "Actions (ou clic droit sur la ligne)");
     more_btn.set_valign(gtk::Align::Center);
-    more_btn.set_tooltip_text(Some("Actions (ou clic droit sur la ligne)"));
     let weak = item.downgrade();
     more_btn.connect_clicked(glib::clone!(
         #[strong]
@@ -445,8 +442,7 @@ pub(crate) fn build_explorer_page(covers: Rc<CoverCache>, search: gtk::SearchEnt
     col.append(&status);
     col.append(&more_btn);
     col.append(&scrolled);
-    let clamp =
-        adw::Clamp::builder().maximum_size(720).margin_top(12).margin_bottom(12).margin_start(12).margin_end(12).child(&col).build();
+    let clamp = page_clamp(&col);
     let page = gtk::ScrolledWindow::builder().vexpand(true).child(&clamp).build();
     for (m, btn) in &kind_btns {
         let m = *m;

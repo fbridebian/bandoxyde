@@ -9,10 +9,10 @@ use std::sync::{Mutex, MutexGuard};
 /// On reprend donc les données telles quelles, on lève l'empoisonnement (pour ne le signaler qu'une fois) et on le journalise
 /// sur stderr avec l'endroit de l'appel. Pour changer de politique (ignorer en silence, ou renoncer), c'est ici et nulle part ailleurs.
 #[track_caller]
-pub(crate) fn lock_or_recover<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+pub fn lock_or_recover<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     let at = std::panic::Location::caller(); // hors de la fermeture : `track_caller` ne s'y propage pas
     m.lock().unwrap_or_else(|poisoned| {
-        eprintln!("[verrou] empoisonné ({at}) : un thread a paniqué en le tenant, reprise des données");
+        crate::diag::report("verrou", format_args!("empoisonné ({at}) : un thread a paniqué en le tenant, reprise des données"));
         m.clear_poison();
         poisoned.into_inner()
     })

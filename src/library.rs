@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::fs;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Taille de page demandée (repli à 20 si Bandcamp la refuse).
 const PAGE_SIZE: u32 = 100;
@@ -43,6 +44,7 @@ impl Fetch for Account {
     }
 }
 
+/// Contenu du cache disque d'une liste du compte : les éléments et la date de la dernière synchronisation complète.
 #[derive(Serialize, Deserialize)]
 pub struct Cached {
     /// Date (secondes Unix) de la dernière synchronisation *complète*.
@@ -80,8 +82,14 @@ fn kind_name(kind: ListKind) -> &'static str {
     }
 }
 
+/// Dossier des caches de l'appli (`$XDG_CACHE_HOME/bandoxyde`, sinon `~/.cache/bandoxyde`), pour l'afficher à la personne ;
+/// `None` si ni `XDG_CACHE_HOME` ni `HOME` ne sont définis.
+pub fn cache_dir() -> Option<PathBuf> {
+    Some(crate::fsutil::cache_base()?.join("bandoxyde"))
+}
+
 fn dir() -> Option<PathBuf> {
-    Some(crate::fsutil::cache_base()?.join("bandoxyde").join("library"))
+    Some(cache_dir()?.join("library"))
 }
 
 fn path(kind: ListKind, fan_id: i64) -> Option<PathBuf> {
@@ -146,13 +154,53 @@ pub fn remove_cached(kind: ListKind, fan_id: i64, url: &str) -> Result<bool> {
     Ok(changed)
 }
 
-/// Supprime les listes en cache (à la déconnexion).
-pub fn clear() {
-    if let Some(d) = dir() {
-        let _ = fs::remove_dir_all(d);
+/// Génération des caches du compte : `clear` l'incrémente. Un thread de fond qui réécrit une table entière (listes, tags, lieux) relève la
+/// génération en démarrant et n'écrit que si elle n'a pas changé (`write_if_current`) : un cache effacé à la déconnexion ne peut pas
+/// réapparaître sous la plume d'un thread encore en cours.
+static GENERATION: AtomicU64 = AtomicU64::new(0);
+
+/// Génération actuelle des caches du compte, à relever au lancement d'un travail de fond (avant de lire la moindre donnée) puis à
+/// passer à `write_if_current`.
+pub fn generation() -> u64 {
+    GENERATION.load(Ordering::SeqCst)
+}
+
+/// Exécute `write` (écriture d'un cache du compte) si `clear` n'a pas été appelé depuis que `expected` a été relevé par `generation` ;
+/// sinon n'écrit rien et renvoie `Ok`. La vérification et l'écriture se font sous `store_lock`, comme l'effacement de `clear` : l'écriture
+/// a donc lieu avant l'effacement (qui l'emporte) ou n'a pas lieu. `write` ne prend pas `store_lock` (non réentrant) et ne fait pas de réseau.
+pub fn write_if_current(expected: u64, write: impl FnOnce() -> Result<()>) -> Result<()> {
+    write_if(&GENERATION, expected, write)
+}
+
+fn write_if(epoch: &AtomicU64, expected: u64, write: impl FnOnce() -> Result<()>) -> Result<()> {
+    let _guard = crate::fsutil::store_lock();
+    if epoch.load(Ordering::SeqCst) != expected {
+        return Ok(());
     }
-    crate::locations::clear(); // le cache des lieux révèle les artistes suivis
-    crate::tags::clear(); // celui des tags révèle le contenu de la collection
+    write()
+}
+
+/// Supprime tout ce que le compte a laissé en cache (à la déconnexion) : listes, tags (ils révèlent le contenu de la collection), lieux
+/// (les artistes suivis), infos d'album (`infocache`, alimentées par le pré-téléchargement) et pochettes. Les écritures de fond encore en
+/// cours sont neutralisées par la génération (`write_if_current`) ; les infos d'album et les pochettes, écrites fichier par fichier, ne
+/// sont pas gardées : un fichier arrivé pendant l'effacement peut rester, sans rien révéler de plus qu'une pochette ou un album.
+pub fn clear() {
+    {
+        let _guard = crate::fsutil::store_lock();
+        GENERATION.fetch_add(1, Ordering::SeqCst);
+        if let Some(d) = dir() {
+            let _ = fs::remove_dir_all(d);
+        }
+        crate::locations::clear();
+        crate::tags::clear();
+    }
+    crate::infocache::clear();
+    crate::covers::clear();
+}
+
+/// `save`, sauf si `clear` est passé depuis que `generation` a été relevée (voir `write_if_current`).
+fn save_if_current(generation: u64, kind: ListKind, fan_id: i64, cached: &Cached) -> Result<()> {
+    write_if_current(generation, || save(kind, fan_id, cached))
 }
 
 fn fetch_page(f: &dyn Fetch, kind: ListKind, fan: i64, token: Option<&str>, size: &mut u32) -> Result<Page> {
@@ -172,6 +220,7 @@ fn keys(items: &[Item]) -> Vec<String> {
 /// Synchronise une liste. `emit` reçoit les mises à jour à appliquer à l'affichage, au fil de l'eau.
 /// `now` = secondes Unix. Les pages se suivent à la cadence minimale des requêtes (`bandcamp/http.rs`), sans pause de plus.
 pub fn sync(f: &dyn Fetch, kind: ListKind, fan_id: i64, full_refresh: bool, now: u64, emit: &mut dyn FnMut(Msg)) -> Result<()> {
+    let generation = generation(); // relevée avant de lire le cache : une déconnexion en cours de synchro empêche l'écriture finale
     let cached = load(kind, fan_id);
     if let Some(c) = &cached {
         emit(Msg::Replace(c.items.clone())); // affichage immédiat
@@ -214,7 +263,7 @@ pub fn sync(f: &dyn Fetch, kind: ListKind, fan_id: i64, full_refresh: bool, now:
             }
             if !new_items.is_empty() {
                 new_items.extend(c.items);
-                save(kind, fan_id, &Cached { full_at: c.full_at, items: new_items })?;
+                save_if_current(generation, kind, fan_id, &Cached { full_at: c.full_at, items: new_items })?;
             }
         }
         // --- Complète : première fois, cache périodé ou demande explicite.
@@ -240,7 +289,7 @@ pub fn sync(f: &dyn Fetch, kind: ListKind, fan_id: i64, full_refresh: bool, now:
             if !first_time && keys(&all) != old_keys {
                 emit(Msg::Replace(all.clone()));
             }
-            save(kind, fan_id, &Cached { full_at: now, items: all })?;
+            save_if_current(generation, kind, fan_id, &Cached { full_at: now, items: all })?;
         }
     }
     Ok(())
@@ -303,6 +352,53 @@ mod tests {
         let mut out = vec![];
         sync(m, ListKind::Collection, 7, full, now, &mut |x| out.push(x)).unwrap();
         out
+    }
+
+    #[test]
+    fn write_if_skips_the_write_once_the_generation_has_changed() {
+        let epoch = AtomicU64::new(0);
+        let written = Cell::new(0);
+        let current = epoch.load(Ordering::SeqCst);
+        write_if(&epoch, current, || {
+            written.set(written.get() + 1);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(written.get(), 1, "génération inchangée : on écrit");
+        epoch.fetch_add(1, Ordering::SeqCst); // ce que fait `clear`
+        write_if(&epoch, current, || {
+            written.set(written.get() + 1);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(written.get(), 1, "cache effacé depuis : rien n'est écrit");
+        assert!(write_if(&epoch, epoch.load(Ordering::SeqCst), || anyhow::bail!("échec")).is_err(), "l'erreur d'écriture est rendue");
+    }
+
+    #[test]
+    fn clear_removes_everything_the_account_left_in_the_cache_and_stops_a_stale_sync_from_rewriting_it() {
+        with_cache_dir("clear", || {
+            let base = crate::fsutil::cache_base().unwrap().join("bandoxyde");
+            let m = Mock { items: RefCell::new((0..3).map(item).collect()), cap: 10, calls: Cell::new(0), fail_above: None };
+            run(&m, true, 1); // écrit library/collection-7.json
+            crate::tags::save(&[("https://a.bandcamp.com/album/1".to_string(), vec!["ambient".to_string()])].into()).unwrap();
+            crate::locations::save(&[("https://a.bandcamp.com".to_string(), "Lille".to_string())].into()).unwrap();
+            for sub in ["albums", "covers"] {
+                fs::create_dir_all(base.join(sub)).unwrap();
+                fs::write(base.join(sub).join("x"), b"x").unwrap();
+            }
+            let before = generation();
+            clear();
+            for gone in ["library", "tags.json", "locations.json", "albums", "covers"] {
+                assert!(!base.join(gone).exists(), "{gone} doit avoir disparu");
+            }
+            // Une écriture décidée avant `clear` (génération périmée) ne ressuscite rien.
+            save_if_current(before, ListKind::Collection, 7, &Cached { full_at: 1, items: vec![item(0)] }).unwrap();
+            assert!(!base.join("library").exists(), "l'écriture d'avant la déconnexion est écartée");
+            // Une écriture décidée après (nouvelle connexion) passe.
+            save_if_current(generation(), ListKind::Collection, 7, &Cached { full_at: 1, items: vec![item(0)] }).unwrap();
+            assert!(load(ListKind::Collection, 7).is_some());
+        });
     }
 
     #[test]

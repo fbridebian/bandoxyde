@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
+/// Piste jouable : titre, artiste, durée, adresse du flux audio (`stream_url`) ou fichier local pour un album téléchargé.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Track {
     pub number: u32,
@@ -167,6 +168,7 @@ pub struct AlbumInfo {
     pub duration_secs: f64,
 }
 
+/// Album chargé : ses informations (`AlbumInfo`) et ses pistes jouables.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Album {
     pub info: AlbumInfo,

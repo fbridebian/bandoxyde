@@ -10,7 +10,8 @@ use crate::prelude::*;
 /// les lignes visibles sont construites (`ListView`), même avec des milliers d'éléments.
 pub(crate) struct ListView {
     pub(crate) kind: ListKind,
-    pub(crate) root: gtk::Stack, // "login" | "content"
+    /// Racine de la page (l'onglet n'est affiché que connecté : voir `set_account_tabs`).
+    pub(crate) root: adw::Clamp,
     pub(crate) store: gtk::gio::ListStore,
     /// Adresses des éléments de `store`, tenues à jour par `replace_items` / `insert_items` / `remove_url` / `clear`
     /// (seuls points d'écriture du store) : `has_url` répond en O(1) au lieu de parcourir toute la liste.
@@ -138,27 +139,8 @@ pub(crate) fn update_status(lv: &ListView) {
     lv.status.set_label(&if lv.syncing.get() { format!("{base} · synchronisation…") } else { base });
 }
 
-/// Page « connexion requise » (affichée tant que le compte n'est pas connecté) ; `description` dit ce que la connexion donne.
-/// Partagée avec l'onglet Flux (`feed_page.rs`).
-pub(crate) fn build_login_page(description: &str, on_login: impl Fn() + 'static) -> adw::StatusPage {
-    let login_btn = gtk::Button::with_label("Se connecter");
-    login_btn.add_css_class("suggested-action");
-    login_btn.add_css_class("pill");
-    login_btn.set_halign(gtk::Align::Center);
-    login_btn.connect_clicked(move |_| on_login());
-    adw::StatusPage::builder()
-        .icon_name("avatar-default-symbolic")
-        .title("Connexion requise")
-        .description(description)
-        .child(&login_btn)
-        .build()
-}
-
-/// Construit la page d'une liste (Collection ou Souhaits selon `kind`) : barre, filtres, liste virtualisée et page de connexion
-/// (`on_login` est appelé par son bouton).
-pub(crate) fn build_list_page(kind: ListKind, covers: Rc<CoverCache>, locs: Rc<LocFilter>, on_login: impl Fn() + 'static) -> Rc<ListView> {
-    let login_page = build_login_page("Connecte-toi à Bandcamp pour afficher ta collection et ta liste de souhaits.", on_login);
-
+/// Construit la page d'une liste (Collection ou Souhaits selon `kind`) : barre, filtres et liste virtualisée.
+pub(crate) fn build_list_page(kind: ListKind, covers: Rc<CoverCache>, locs: Rc<LocFilter>) -> Rc<ListView> {
     // Modèle : store → filtre (recherche sur TOUS les éléments) → sélection → vue
     let query = Rc::new(RefCell::new(String::new()));
     let loc_query = Rc::new(RefCell::new(String::new()));
@@ -184,22 +166,15 @@ pub(crate) fn build_list_page(kind: ListKind, covers: Rc<CoverCache>, locs: Rc<L
     view.set_show_separators(true);
 
     // Page : filtre + actualiser, état, liste
-    let search = gtk::SearchEntry::builder().placeholder_text("Rechercher dans toute la liste…").hexpand(true).build();
-    let loc = gtk::Entry::builder().placeholder_text("Lieu…").hexpand(true).build();
-    loc.set_tooltip_text(Some("Filtrer par lieu de l'artiste (ex. « France », « Berlin »)"));
-    let tag = gtk::Entry::builder().placeholder_text("Tag…").hexpand(true).build();
-    tag.set_tooltip_text(Some("Filtrer par tag de l'album (ex. « ambient », « jazz »). Les tags sont lus sur la page de chaque album : c'est long la première fois."));
+    let (search, loc, tag) = build_filter_fields("Rechercher dans toute la liste…");
     let sort_dd = gtk::DropDown::from_strings(&["Dernier ajout", "A → Z"]);
     sort_dd.set_selected(u32::from(sort_az));
     sort_dd.set_tooltip_text(Some("Ordre des artistes"));
-    let refresh_btn = gtk::Button::from_icon_name("view-refresh-symbolic");
-    refresh_btn.add_css_class("flat");
-    refresh_btn.set_tooltip_text(Some("Resynchroniser toute la liste avec Bandcamp"));
-    let dl_btn = gtk::Button::from_icon_name("folder-download-symbolic");
-    dl_btn.add_css_class("flat");
-    dl_btn.set_tooltip_text(Some(
+    let refresh_btn = flat_icon_button("view-refresh-symbolic", "Resynchroniser toute la liste avec Bandcamp");
+    let dl_btn = flat_icon_button(
+        "folder-download-symbolic",
         "Télécharger en mp3 les albums affichés (toute la collection sans filtre), dans le dossier de téléchargement",
-    ));
+    );
     dl_btn.set_visible(kind == ListKind::Collection);
     // Tag, lieu et ordre des artistes vivent dans un popover (bouton entonnoir) : la barre ne garde que recherche + ↻.
     let filter_box = build_filter_button(&tag, &loc, Some(&sort_dd));
@@ -211,19 +186,12 @@ pub(crate) fn build_list_page(kind: ListKind, covers: Rc<CoverCache>, locs: Rc<L
     let status = gtk::Label::builder().xalign(0.0).build();
     status.add_css_class("dim-label");
     status.add_css_class("caption");
-    let scrolled = gtk::ScrolledWindow::builder().vexpand(true).child(&view).build();
-    scrolled.add_css_class("card");
+    let scrolled = list_frame(&view);
     let col = gtk::Box::new(gtk::Orientation::Vertical, 8);
     col.append(&top);
     col.append(&status);
     col.append(&scrolled);
-    let clamp =
-        adw::Clamp::builder().maximum_size(720).margin_top(12).margin_bottom(12).margin_start(12).margin_end(12).child(&col).build();
-
-    let root = gtk::Stack::new();
-    root.add_named(&login_page, Some("login"));
-    root.add_named(&clamp, Some("content"));
-    root.set_visible_child_name("login");
+    let root = page_clamp(&col);
 
     let lv = Rc::new(ListView {
         kind,

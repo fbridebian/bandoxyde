@@ -158,7 +158,8 @@ pub(crate) fn start_workers(ev_tx: &async_channel::Sender<Event>) -> Rc<CoverCac
                 // Le verrou n'est tenu que le temps d'attendre une URL : s'il restait pris pendant `covers::fetch`,
                 // les threads se relaieraient et un seul téléchargerait à la fois.
                 let url = {
-                    let Ok(guard) = cover_rx.lock() else { break };
+                    // `lock_or_recover` (voir `THREADS.md`) : un verrou empoisonné ne doit pas arrêter ce thread en silence.
+                    let guard = lock_or_recover(&cover_rx);
                     let Ok(url) = guard.recv() else { break };
                     url
                 };

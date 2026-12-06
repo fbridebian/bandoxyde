@@ -220,7 +220,7 @@ fn start_download(urls: Vec<String>, force: bool, root: PathBuf, ui: &Ui) {
     ui.batch_banner.set_button_label(Some("Annuler"));
     ui.batch_banner.set_revealed(true);
     let identity = identity(&ui.state);
-    let (stop, ev_tx) = (ui.batch_stop.clone(), ui.ev_tx.clone());
+    let Ui { batch_stop: stop, ev_tx, .. } = ui.clone();
     thread::spawn(move || run_batch(urls, identity, root, stop, force, ev_tx));
 }
 

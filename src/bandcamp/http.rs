@@ -7,9 +7,24 @@ use std::io::Read;
 use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
-pub(crate) const USER_AGENT: &str = "Mozilla/5.0 (X11; Linux x86_64; rv:128.0) Gecko/20100101 Firefox/128.0";
+const USER_AGENT: &str = "Mozilla/5.0 (X11; Linux x86_64; rv:128.0) Gecko/20100101 Firefox/128.0";
 
 static AGENT: OnceLock<ureq::Agent> = OnceLock::new();
+
+/// En-têtes de toute requête vers Bandcamp : le `User-Agent` d'un navigateur et, si `identity` est donné, le cookie de session.
+/// L'appelant ne donne `identity` que pour une adresse qui passe `is_cookie_target` : le cookie ne part jamais ailleurs.
+pub(crate) fn with_session(req: ureq::Request, identity: Option<&str>) -> ureq::Request {
+    let req = req.set("User-Agent", USER_AGENT);
+    match identity {
+        Some(id) => req.set("Cookie", &format!("identity={id}")),
+        None => req,
+    }
+}
+
+/// En-têtes d'un appel de formulaire du site (hors `/api/`), comme le fait le navigateur : `X-Requested-With`, `Origin`, `Referer`.
+pub(crate) fn with_site_form(req: ureq::Request) -> ureq::Request {
+    req.set("X-Requested-With", "XMLHttpRequest").set("Origin", "https://bandcamp.com").set("Referer", "https://bandcamp.com/")
+}
 
 /// Intervalle minimal entre deux requêtes vers bandcamp.com (évite les 429 de rate-limiting).
 const MIN_REQ_INTERVAL: Duration = Duration::from_millis(300);
@@ -150,7 +165,7 @@ pub(crate) fn call_with_retry(
                 if attempt > if code == 429 { MAX_429_RETRIES } else { MAX_503_RETRIES } {
                     bail!("trop de requêtes (HTTP {code}), réessaie plus tard");
                 }
-                eprintln!("[http] {code} reçu, nouvelle tentative dans {wait:?}");
+                crate::diag::report("http", format_args!("{code} reçu, nouvelle tentative dans {wait:?}"));
                 std::thread::sleep(wait);
             }
             Err(ureq::Error::Status(code, resp)) => {
@@ -264,18 +279,7 @@ pub fn fetch_page(url: &str, identity: Option<&str>) -> Result<String> {
     let mut current = url.to_string();
     for _ in 0..6 {
         // La requête est reconstruite à chaque essai (retry 429) : `call()` la consomme.
-        let resp = call_with_retry(
-            || {
-                let mut r = agent.get(&current).set("User-Agent", USER_AGENT);
-                if let Some(id) = identity {
-                    if is_cookie_target(&current) {
-                        r = r.set("Cookie", &format!("identity={id}"));
-                    }
-                }
-                r.call()
-            },
-            true,
-        )?;
+        let resp = call_with_retry(|| with_session(agent.get(&current), identity.filter(|_| is_cookie_target(&current))).call(), true)?;
         if (300..400).contains(&resp.status()) {
             let loc = resp.header("Location").context("redirection sans destination")?.to_string();
             current = join_location(&current, &loc);
@@ -288,7 +292,7 @@ pub fn fetch_page(url: &str, identity: Option<&str>) -> Result<String> {
 
 /// GET JSON vers une API bandcamp.com (sans cookie ; ex. discover). Pool + timeout de l'agent partagé.
 pub fn get_json(url: &str) -> Result<String> {
-    let resp = call_with_retry(|| agent().get(url).set("User-Agent", USER_AGENT).set("Accept", "application/json").call(), true)?;
+    let resp = call_with_retry(|| with_session(agent().get(url), None).set("Accept", "application/json").call(), true)?;
     Ok(resp.into_string()?)
 }
 
@@ -296,9 +300,7 @@ pub fn get_json(url: &str) -> Result<String> {
 pub fn post_json(url: &str, body: &str) -> Result<String> {
     let resp = call_with_retry(
         || {
-            agent()
-                .post(url)
-                .set("User-Agent", USER_AGENT)
+            with_session(agent().post(url), None)
                 .set("Accept", "application/json")
                 .set("Content-Type", "application/json")
                 .send_string(body)
@@ -328,8 +330,8 @@ fn read_capped(r: impl Read, max: u64, capacity_hint: usize) -> Result<Vec<u8>> 
 
 /// Télécharge un flux audio en mémoire (mp3 128k : quelques Mo), dans la limite de `MAX_DOWNLOAD_BYTES`.
 pub fn download(url: &str) -> Result<Vec<u8>> {
-    let resp = call_with_retry(|| agent_stream().get(url).set("User-Agent", USER_AGENT).call(), false)
-        .with_context(|| "téléchargement du flux échoué")?;
+    let resp =
+        call_with_retry(|| with_session(agent_stream().get(url), None).call(), false).with_context(|| "téléchargement du flux échoué")?;
     // Taille annoncée : sert à réserver le tampon (borné par `PREALLOC_MAX_BYTES`).
     let declared = resp.header("Content-Length").and_then(|v| v.trim().parse::<u64>().ok());
     if declared.is_some_and(|n| n > MAX_DOWNLOAD_BYTES) {
@@ -342,6 +344,24 @@ pub fn download(url: &str) -> Result<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn session_headers_carry_the_cookie_only_when_given() {
+        let with = with_session(ureq::get("https://bandcamp.com/"), Some("abc"));
+        assert_eq!(with.header("User-Agent"), Some(USER_AGENT));
+        assert_eq!(with.header("Cookie"), Some("identity=abc"));
+        let without = with_session(ureq::get("https://bandcamp.com/"), None);
+        assert_eq!(without.header("User-Agent"), Some(USER_AGENT));
+        assert_eq!(without.header("Cookie"), None);
+    }
+
+    #[test]
+    fn site_form_headers_are_the_browsers() {
+        let req = with_site_form(ureq::post("https://bandcamp.com/x"));
+        assert_eq!(req.header("X-Requested-With"), Some("XMLHttpRequest"));
+        assert_eq!(req.header("Origin"), Some("https://bandcamp.com"));
+        assert_eq!(req.header("Referer"), Some("https://bandcamp.com/"));
+    }
 
     #[test]
     fn retry_wait_429_rate_limit_wait_minimum() {

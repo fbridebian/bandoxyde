@@ -5,7 +5,7 @@ use bandoxyde::{bandcamp, config, offline, secrets};
 use std::path::PathBuf;
 
 /// Télécharge un album en mp3 : `bandoxyde download <url> [dossier]`
-/// (dossier par défaut : répertoire configuré, sinon ~/.local/share/bandoxyde/music).
+/// (dossier par défaut : `config::download_dir()`, que `download-dir` affiche : le répertoire configuré, sinon celui de l'appli).
 pub(crate) fn download_cmd(url: &str, dest: Option<&str>) -> Result<()> {
     let identity = secrets::load();
     println!("Chargement de {url} …");

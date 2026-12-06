@@ -2,7 +2,7 @@
 //! remplacement atomique et suppression.
 
 use super::albums::is_safe_relative;
-use super::download::swap_into_place;
+use super::download::{sibling_for, swap_into_place};
 use super::index::{load_index_for_update, save_index};
 use super::paths::MAX_NAME_BYTES;
 use super::*;
@@ -339,21 +339,36 @@ fn different_albums_never_share_a_directory() {
 fn swap_replaces_old_album_only_when_new_one_is_in_place() {
     let root = tmp("swap");
     let dir = root.join("Artiste").join("Album");
-    let staging = root.join("Artiste").join("Album.part");
+    let staging = sibling_for(&dir, "part");
     fake_downloaded(&dir, "https://x.bandcamp.com/album/a", "Artiste", "Album");
     fs::create_dir_all(&staging).unwrap();
     fs::write(staging.join("nouveau.txt"), b"neuf").unwrap();
     swap_into_place(&staging, &dir).unwrap();
     assert!(dir.join("nouveau.txt").exists(), "le nouvel album est en place");
     assert!(!dir.join("album.json").exists(), "l'ancien contenu a été remplacé");
-    assert!(!staging.exists() && !root.join("Artiste").join("Album.old").exists(), "pas de reste");
+    assert!(!staging.exists() && !sibling_for(&dir, "old").exists(), "pas de reste");
 
     // Échec de la mise en place (le dossier temporaire n'existe pas) : l'ancien album est intact.
     fake_downloaded(&root.join("B").join("Album"), "https://y.bandcamp.com/album/b", "B", "Album");
-    let missing = root.join("B").join("Album.part");
+    let missing = sibling_for(&root.join("B").join("Album"), "part");
     assert!(swap_into_place(&missing, &root.join("B").join("Album")).is_err());
     assert!(root.join("B").join("Album").join("album.json").exists(), "l'ancien album est conservé");
     assert!(root.join("B").join("Album").join("01 - x.mp3").exists());
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn staging_and_backup_folders_never_collide_with_an_album_folder() {
+    let root = tmp("siblings");
+    // L'album « Foo » écrit dans `.Foo.part` et sauvegarde dans `.Foo.old` ; « Foo.part » et « Foo.old » sont d'autres albums.
+    let foo = album_dir_for(&info("https://x.bandcamp.com/album/foo", "Artiste", "Foo"), &root);
+    for (title, suffix) in [("Foo.part", "part"), ("Foo.old", "old")] {
+        let other = album_dir_for(&info("https://x.bandcamp.com/album/autre", "Artiste", title), &root);
+        assert_ne!(sibling_for(&foo, suffix), other, "« {title} » ne doit pas être le dossier temporaire de « Foo »");
+        // Quel que soit le titre, aucun dossier d'album ne commence par un point : le nom réservé est hors de portée.
+        assert!(!other.file_name().unwrap().to_string_lossy().starts_with('.'));
+    }
+    assert!(sibling_for(&foo, "part").file_name().unwrap().to_string_lossy().starts_with('.'));
     let _ = fs::remove_dir_all(&root);
 }
 

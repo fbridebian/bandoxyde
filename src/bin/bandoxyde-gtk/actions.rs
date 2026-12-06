@@ -83,8 +83,7 @@ fn make_load_artist(ui: &Ui) -> Rc<dyn Fn(String, Vec<String>)> {
     Rc::new(move |name: String, urls: Vec<String>| {
         ui.set_loading(true);
         let identity = identity(&ui.state);
-        let ev_tx = ui.ev_tx.clone();
-        thread::spawn(move || fetch_albums(&name, &urls, identity.as_deref(), &ev_tx, Event::Tracks));
+        spawn_events(&ui.ev_tx, move |ev_tx| fetch_albums(&name, &urls, identity.as_deref(), ev_tx, Event::Tracks));
     })
 }
 
@@ -93,8 +92,7 @@ fn make_enqueue(ui: &Ui) -> Rc<dyn Fn(String, Vec<String>)> {
     let Ui { ev_tx, state, .. } = ui.clone();
     Rc::new(move |name: String, urls: Vec<String>| {
         let identity = identity(&state);
-        let ev_tx = ev_tx.clone();
-        thread::spawn(move || fetch_albums(&name, &urls, identity.as_deref(), &ev_tx, Event::Queue));
+        spawn_events(&ev_tx, move |ev_tx| fetch_albums(&name, &urls, identity.as_deref(), ev_tx, Event::Queue));
     })
 }
 
@@ -202,22 +200,23 @@ fn make_request(ui: &Ui) -> Rc<dyn Fn(ListKind, bool)> {
         if lv.syncing.get() {
             return;
         }
-        let (Some(id), Some(fan)) = (identity(&state), state.fan.borrow().clone()) else { return };
+        let Some((id, fan)) = session(&state) else { return };
         lv.syncing.set(true);
         lv.refresh_btn.set_sensitive(false);
         update_status(lv);
-        let ev_tx = ev_tx.clone();
-        thread::spawn(move || {
-            // Relâche `syncing` et le bouton d'actualisation même si le thread panique (voir `guard`).
-            let mut done = DoneGuard::new(&ev_tx, Err(INTERNAL_ERROR.to_string()), move |result| Event::SyncDone { kind, result });
-            let now = now_secs();
-            let acc = Account::new(&id);
-            let ev2 = ev_tx.clone();
-            let result = library::sync(&acc, kind, fan.id, full, now, &mut |msg| {
-                let _ = ev2.send_blocking(Event::ListMsg { kind, msg });
-            });
-            *done = result.map_err(err_text);
-        });
+        let progress_tx = ev_tx.clone();
+        // Relâche `syncing` et le bouton d'actualisation même si le thread panique (voir `spawn_guarded`).
+        spawn_guarded(
+            &ev_tx,
+            move |result| Event::SyncDone { kind, result },
+            move || {
+                let acc = Account::new(&id);
+                library::sync(&acc, kind, fan.id, full, now_secs(), &mut |msg| {
+                    let _ = progress_tx.send_blocking(Event::ListMsg { kind, msg });
+                })
+                .map_err(err_text)
+            },
+        );
     })
 }
 
@@ -227,7 +226,7 @@ fn make_request_playlists(ui: &Ui) -> Rc<dyn Fn(bool)> {
         if pl_view.syncing.get() {
             return;
         }
-        let (Some(id), Some(fan)) = (identity(&state), state.fan.borrow().clone()) else { return };
+        let Some((id, fan)) = session(&state) else { return };
         let cursor = if append { pl_view.next_cursor.borrow().clone() } else { None };
         if append && cursor.is_none() {
             return;
@@ -235,35 +234,34 @@ fn make_request_playlists(ui: &Ui) -> Rc<dyn Fn(bool)> {
         pl_view.syncing.set(true);
         pl_view.refresh_btn.set_sensitive(false);
         update_playlist_status(&pl_view);
-        let ev_tx = ev_tx.clone();
-        thread::spawn(move || {
-            let mut done = DoneGuard::new(&ev_tx, Err(INTERNAL_ERROR.to_string()), move |page| Event::Playlists { page, append });
-            let acc = Account::new(&id);
-            *done = acc.playlists(fan.id, cursor.as_deref(), 50).map(|(p, _)| p).map_err(err_text);
-        });
+        spawn_guarded(
+            &ev_tx,
+            move |page| Event::Playlists { page, append },
+            move || Account::new(&id).playlists(fan.id, cursor.as_deref(), 50).map(|(p, _)| p).map_err(err_text),
+        );
     })
 }
 
-/// Lit une page du flux du compte dans un thread (`DoneGuard` : `loading` est relâché même si le thread panique). Sans effet si une lecture
-/// est en cours, hors connexion, ou sans page suivante pour `append`.
+/// Lit une page du flux du compte dans un thread (`spawn_guarded` : `loading` est relâché même si le thread panique). Sans effet si
+/// une lecture est en cours, hors connexion, ou sans page suivante pour `append`.
 fn make_request_feed(ui: &Ui) -> Rc<dyn Fn(bool)> {
     let Ui { state, ev_tx, feed_view, .. } = ui.clone();
     Rc::new(move |append: bool| {
         if feed_view.loading.get() {
             return;
         }
-        let (Some(id), Some(fan)) = (identity(&state), state.fan.borrow().clone()) else { return };
+        let Some((id, fan)) = session(&state) else { return };
         let older_than = feed_view.next_token().filter(|_| append);
         if append && older_than.is_none() {
             return; // pas de page suivante
         }
         let generation = feed_view.generation.get();
         feed_view.set_loading(true);
-        let ev_tx = ev_tx.clone();
-        thread::spawn(move || {
-            let mut done = DoneGuard::new(&ev_tx, Err(INTERNAL_ERROR.to_string()), move |page| Event::Feed { generation, page, append });
-            *done = Account::new(&id).feed(fan.id, older_than).map(|(page, _)| page).map_err(err_text);
-        });
+        spawn_guarded(
+            &ev_tx,
+            move |page| Event::Feed { generation, page, append },
+            move || Account::new(&id).feed(fan.id, older_than).map(|(page, _)| page).map_err(err_text),
+        );
     })
 }
 

@@ -111,6 +111,7 @@ fn connect_source_toggle(pv: &Rc<PlaylistView>, button: &gtk::ToggleButton, sour
 
 /// Filtre : la recherche et les sources affichées ne portent que sur les playlists, les pistes et entrées suivent leur playlist.
 fn build_filter(query: &Rc<RefCell<String>>, show_local: &Rc<Cell<bool>>, show_online: &Rc<Cell<bool>>) -> gtk::CustomFilter {
+    // Paramètres reçus par référence : on les possède avant la fermeture (`glib::clone!` clonerait la référence, voir `CLAUDE.md`).
     let (query, show_local, show_online) = (query.clone(), show_local.clone(), show_online.clone());
     gtk::CustomFilter::new(move |obj| {
         let Some(o) = obj.downcast_ref::<glib::BoxedAnyObject>() else { return true };
@@ -127,6 +128,7 @@ fn build_filter(query: &Rc<RefCell<String>>, show_local: &Rc<Cell<bool>>, show_o
 /// d'abord « Chargement… », dont l'affichage lance la lecture de ses pistes ; pour une playlist locale, ses entrées. `create_func`
 /// sert aussi à savoir si une ligne a des enfants : elle ne doit donc rien lancer elle-même.
 fn build_tree_model(filtered: &gtk::FilterListModel, children: &PlChildren, local_children: &PlChildren) -> gtk::TreeListModel {
+    // Paramètres reçus par référence : on les possède avant la fermeture (`glib::clone!` clonerait la référence, voir `CLAUDE.md`).
     let (children, local_children) = (children.clone(), local_children.clone());
     gtk::TreeListModel::new(filtered.clone(), false, false, move |obj| {
         let boxed = obj.downcast_ref::<glib::BoxedAnyObject>()?;
@@ -241,9 +243,7 @@ fn build_controls(
     let search = gtk::SearchEntry::builder().placeholder_text("Rechercher dans les playlists…").hexpand(true).build();
     let (create_menu, new_entry, create_btn) = build_create_menu();
     let (sources_bar, all_btn, local_btn, online_btn) = build_source_toggle(show_local, show_online);
-    let refresh_btn = gtk::Button::from_icon_name("view-refresh-symbolic");
-    refresh_btn.add_css_class("flat");
-    refresh_btn.set_tooltip_text(Some("Recharger la liste des playlists du compte depuis Bandcamp"));
+    let refresh_btn = flat_icon_button("view-refresh-symbolic", "Recharger la liste des playlists du compte depuis Bandcamp");
     refresh_btn.set_sensitive(false); // actif une fois connecté : `PlaylistView::set_session`
     let more_btn = gtk::Button::with_label("Charger plus");
     more_btn.add_css_class("flat");
@@ -265,14 +265,12 @@ fn build_controls(
     let filter_row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
     filter_row.append(&sources_bar);
     filter_row.append(&status);
-    let scrolled = gtk::ScrolledWindow::builder().vexpand(true).child(view).build();
-    scrolled.add_css_class("card");
+    let scrolled = list_frame(view);
     let col = gtk::Box::new(gtk::Orientation::Vertical, 8);
     col.append(&top);
     col.append(&filter_row);
     col.append(&scrolled);
-    let content =
-        adw::Clamp::builder().maximum_size(720).margin_top(12).margin_bottom(12).margin_start(12).margin_end(12).child(&col).build();
+    let content = page_clamp(&col);
     PlaylistControls {
         content,
         search,

@@ -3,6 +3,7 @@
 
 use super::{discover, text, url_from_hints, DiscoverItem, DiscoverPage, DiscoverParams};
 use crate::bandcamp;
+use crate::diag;
 use crate::lock::lock_or_recover;
 use crate::playlists::art_url_from_id;
 use anyhow::{anyhow, Context, Result};
@@ -159,7 +160,7 @@ pub fn discover_auto(p: &DiscoverParams) -> Result<DiscoverPage> {
                 // L'ancienne API ne sait pas filtrer par lieu : mieux vaut une erreur que des résultats hors sujet.
                 return Err(e.context("discover_web indisponible : le filtre de lieu n'existe pas avec l'ancienne API"));
             }
-            eprintln!("[discover] discover_web indisponible ({e:#}) : repli sur l'ancienne API");
+            diag::report("discover", format_args!("discover_web indisponible ({e:#}) : repli sur l'ancienne API"));
             discover(p)
         }
         Err(e) => Err(e),

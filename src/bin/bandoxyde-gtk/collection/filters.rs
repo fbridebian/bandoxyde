@@ -152,9 +152,22 @@ fn filter_icon_name() -> &'static str {
     }
 }
 
+/// Champs de filtre communs à Collection, Souhaits et Flux, avec leurs info-bulles : `(recherche, lieu, tag)`. `placeholder` dit ce que la
+/// recherche parcourt. Lieu et tag se placent dans `build_filter_button`, la recherche reste dans la barre de la page.
+pub(crate) fn build_filter_fields(placeholder: &str) -> (gtk::SearchEntry, gtk::Entry, gtk::Entry) {
+    let search = gtk::SearchEntry::builder().placeholder_text(placeholder).hexpand(true).build();
+    let loc = gtk::Entry::builder().placeholder_text("Lieu…").hexpand(true).build();
+    loc.set_tooltip_text(Some(
+        "Filtrer par lieu de l'artiste (ex. « France », « Berlin »). Les lieux sont lus sur la page de chaque artiste.",
+    ));
+    let tag = gtk::Entry::builder().placeholder_text("Tag…").hexpand(true).build();
+    tag.set_tooltip_text(Some("Filtrer par tag de l'album (ex. « ambient », « jazz »). Les tags sont lus sur la page de chaque album : c'est long la première fois."));
+    (search, loc, tag)
+}
+
 /// Bouton entonnoir + popover (Tag, Lieu, et l'ordre des artistes si `sort_dd` est donné : le Flux n'en a pas). Un point s'affiche
 /// sur le bouton tant qu'un filtre (tag ou lieu) est actif. Renvoie le conteneur à placer dans la barre (bouton + point).
-/// Les champs restent les mêmes objets qu'avant : leurs gestionnaires (`build_list_page`, `wire_lists`, `build_feed_page`) n'ont pas changé.
+/// Les champs viennent de `build_filter_fields` : le popover les reçoit en paramètres, sans les créer.
 pub(crate) fn build_filter_button(tag: &gtk::Entry, loc: &gtk::Entry, sort_dd: Option<&gtk::DropDown>) -> gtk::Overlay {
     let idle_tip = if sort_dd.is_some() { "Filtres : tag, lieu, ordre des artistes" } else { "Filtres : tag, lieu" };
     let label = |text: &str| {

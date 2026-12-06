@@ -4,8 +4,10 @@ use crate::prelude::*;
 
 /// Entrée de compte du menu (connexion / déconnexion) et vérification de la session au démarrage.
 pub(crate) fn wire_account(ui: &Ui) {
-    let Ui { state, window, ev_tx, .. } = ui.clone();
+    let Ui { state, window, ev_tx, col_view, .. } = ui.clone();
     let HeaderMenu { account_btn, account_item, .. } = ui.menu.as_ref().clone();
+    // Lecteurs de fond des lieux et des tags : arrêtés dès le clic sur « Se déconnecter » (voir `Event::NoAccount`, qui les arrête aussi).
+    let readers_stop = [col_view.locs.loc_read.stop.clone(), col_view.locs.tag_read.stop.clone()];
     // --- Compte : entrée du menu d'en-tête (connexion / déconnexion) et vérification au démarrage
     account_item.connect_clicked(glib::clone!(
         #[strong]
@@ -14,6 +16,8 @@ pub(crate) fn wire_account(ui: &Ui) {
         window,
         #[strong]
         ev_tx,
+        #[strong]
+        readers_stop,
         move |_| {
             account_btn.popdown();
             if state.identity.borrow().is_none() {
@@ -23,7 +27,10 @@ pub(crate) fn wire_account(ui: &Ui) {
             let d = adw::MessageDialog::builder()
                 .transient_for(&window)
                 .heading(format!("Connecté en tant que « {who} »"))
-                .body("Se déconnecter supprime le cookie enregistré sur cet ordinateur.")
+                .body(concat!(
+                    "Se déconnecter supprime le cookie enregistré sur cet ordinateur, ",
+                    "ainsi que les listes, tags, lieux, infos d'album et pochettes gardés en cache."
+                ))
                 .build();
             d.add_responses(&[("cancel", "Annuler"), ("logout", "Se déconnecter")]);
             d.set_response_appearance("logout", adw::ResponseAppearance::Destructive);
@@ -33,14 +40,23 @@ pub(crate) fn wire_account(ui: &Ui) {
                 glib::clone!(
                     #[strong]
                     ev_tx,
+                    #[strong]
+                    readers_stop,
                     move |_, r| {
                         if r == "logout" {
-                            // Trousseau (D-Bus : peut attendre un déverrouillage) et suppression du cache
-                            // de listes : jamais dans le fil de l'interface, sous peine de geler la fenêtre.
-                            spawn_event(&ev_tx, || {
-                                secrets::delete();
+                            for stop in &readers_stop {
+                                stop.store(true, std::sync::atomic::Ordering::Relaxed);
+                            }
+                            // Trousseau (D-Bus : peut attendre un déverrouillage) et suppression des caches du compte :
+                            // jamais dans le fil de l'interface, sous peine de geler la fenêtre. Un cookie qui n'a pas pu être
+                            // supprimé est signalé (il reviendrait au prochain lancement) ; la session, elle, se termine quand même.
+                            spawn_events(&ev_tx, |ev_tx| {
+                                let cookie = secrets::delete();
                                 library::clear();
-                                Event::NoAccount
+                                if let Err(e) = cookie {
+                                    let _ = ev_tx.send_blocking(Event::Info(format!("Déconnecté, mais {}", err_text(e))));
+                                }
+                                let _ = ev_tx.send_blocking(Event::NoAccount);
                             });
                         }
                     }

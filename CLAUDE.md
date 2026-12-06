@@ -49,15 +49,20 @@ Lance seulement `cargo fmt --check` et `bash scripts/check-docs.sh` : ni l'un ni
   `grep -rn "fn nom\b" src/bin/bandoxyde-gtk` (les modules de `collection/` sont décrits dans `collection/mod.rs`).
 - Dans le binaire GTK : `pub(crate)`, et `use crate::prelude::*;` (`prelude.rs` est la liste unique des imports communs). Un nouveau
   module = `mod x;` dans `main.rs` + `pub(crate) use crate::x::*;` dans `prelude.rs`, dans l'ordre alphabétique (rustfmt les trie).
-- Identité du compte (cookie) : `identity(&state)` (`common.rs`) plutôt que `state.identity.borrow().clone()` écrit à la main. Heure Unix : `now_secs()`
+- Identité du compte (cookie) : `identity(&state)` (`common.rs`) plutôt que `state.identity.borrow().clone()` écrit à la main ; cookie et fan
+  ensemble (requête authentifiée) : `session(&state)`, pas un `(identity(&state), state.fan.borrow().clone())` écrit à la main. Heure Unix : `now_secs()`
   (noyau, `fsutil.rs`), pas de `SystemTime::now().duration_since(UNIX_EPOCH)` écrit à la main (seule exception : la graine aléatoire de
   `Player::new`, qui veut des nanosecondes).
 - Erreurs : `anyhow`, affichées à l'utilisateur avec `err_text` (`common.rs`, = `format!("{e:#}")`) : `.map_err(err_text)`.
 - Travail de fond qui n'envoie qu'un événement à la fin : `spawn_event(&ev_tx, move || -> Event { … })` (`background.rs`), pas de
-  `thread::spawn` + `send_blocking` écrits à la main. Si le thread doit relâcher un verrou même en cas de panique : `DoneGuard`.
+  `thread::spawn` + `send_blocking` écrits à la main. Si le thread doit relâcher un verrou même en cas de panique : `spawn_guarded(&ev_tx, end, work)` (`background.rs`), ou `DoneGuard`
+  si le thread envoie d'autres événements.
 - Résultat qui ne peut pas voyager dans un `Event` (il est traité par une fermeture qui capture des widgets ou des `Rc`) :
   `spawn_then(work, then)` (`background.rs`), pas de `thread::spawn` + `async_channel::bounded(1)` + `glib::spawn_future_local` écrits à la main.
-  Écriture d'un réglage sans rien à rapporter : `spawn_save(move || config::set_…(…))` (`background.rs`), pas de `thread::spawn` nu.
+  Travail de fond qui envoie plusieurs événements (progression, puis résultat) sans relâcher de verrou : `spawn_events(&ev_tx, move |ev_tx| …)`
+  (`background.rs`). Un `thread::spawn` nu ne reste que pour les workers longs (`collection/workers.rs`, `downloads.rs`, pochettes, audio).
+  Écriture d'un réglage (ou autre travail facultatif) sans rien à rapporter : `spawn_save(move || config::set_…(…))` (`background.rs`), pas de
+  `thread::spawn` nu.
   Une lecture dont une réponse périmée doit être écartée : un numéro de génération dans l'`Event`, comparé dans le gestionnaire
   (`Event::LocalPlaylists`, `PlaylistView::next_local_generation`).
 - Fermetures GTK : capture par `glib::clone!(#[strong] a, #[strong] b, move |…| …)` (syntaxe de glib ≥ 0.20 ; l'ancienne forme
@@ -65,10 +70,13 @@ Lance seulement `cargo fmt --check` et `bash scripts/check-docs.sh` : ni l'un ni
   clone ordinaire, alors que `#[weak]` ignorerait la fermeture une fois le widget détruit. Dans une fonction qui reçoit `ui: &Ui`, on prend
   ce qu'il faut par `let Ui { a, b, .. } = ui.clone();`, puis `clone!` ou `move`. On ne capture que des variables possédées : pas de champ
   (`explorer_view.loc` : lie-le d'abord à une variable) ni de référence (`ui: &Ui` : fais d'abord `let ui = ui.clone();`).
+  Un paramètre reçu par référence (`&Rc<…>`) se possède donc par `let (a, b) = (a.clone(), b.clone());` avant la fermeture : c'est le seul
+  cas où cette forme reste correcte (`#[strong]` sur une référence clonerait la référence, pas la valeur), avec un commentaire qui le dit.
   Les widgets de la barre du bas et du menu d'en-tête sont regroupés dans `ui.bar` (`PlayerBar`) et `ui.menu` (`HeaderMenu`) : on les prend
   de la même façon, `let PlayerBar { play_btn, .. } = ui.bar.as_ref().clone();` (variables possédées).
 - `BANDOXYDE_DEBUG=1` active des traces de diagnostic (lecteur) : on les garde derrière `diag::debug_enabled()`. Tout message de diagnostic
-  commence par son domaine entre crochets (`[audio]`, `[http]`, `[données]`…), voir `diag.rs`.
+  commence par son domaine entre crochets (`[audio]`, `[http]`, `[données]`…), voir `diag.rs`. Le noyau n'écrit sur stderr que par
+  `diag::report("domaine", format_args!(…))` (pas d'`eprintln!` dans `src/` hors `cli/` et interface) : le préfixe est ajouté pour toi.
 - Valeurs réglables (délais, plafonds, nombres de tentatives, tailles de cache) : une constante nommée dans le code, **jamais** recopiée en
   chiffres dans le README, `CLAUDE.md`, `ARCHITECTURE.md` ni dans un commentaire d'un autre endroit. Écris « voir `NOM` dans `fichier.rs` » :
   si la valeur change, la doc ne ment pas. Un chiffre qui découle d'une mesure (par exemple « ≈100 pages avant 429 ») reste permis, avec sa source.
@@ -84,7 +92,7 @@ Lance seulement `cargo fmt --check` et `bash scripts/check-docs.sh` : ni l'un ni
 |---|---|
 | Boutons de l'en-tête du lecteur (♥, +, téléchargement) | `info_header.rs` : `sync_header_buttons` |
 | Widgets d'une page ou de la fenêtre | `ui.rs` (`Ui::build`, `build_*`), un module par page (`collection/`, `explorer.rs`, `feed_page.rs`, `offline_page/`, `playlists_page/`, `local_playlists.rs`) |
-| Câblage des signaux, raccourcis clavier, onglets Ctrl+1…7 | `wiring/` (`wire_*`, un fichier par thème ; `shortcuts.rs` : `TABS`, `tab_fields`) ; appels dans `main.rs` |
+| Câblage des signaux, raccourcis clavier, onglets Ctrl+1…7 | `wiring/` (`wire_*`, un fichier par thème ; `shortcuts.rs` : `show_tab`, `tab_fields`) ; appels dans `main.rs` |
 | Chargement en arrière-plan déclenché par l'interface | `actions.rs` (`make_*`, `Actions::new`) |
 | Messages du thread audio ou des tâches de fond | `events.rs` (`Cmd` / `Event`) ; `handlers/` (`handle_event` aiguille) |
 | Téléchargements mp3 (album, lot, liste de la Collection ou de l'Explorer, playlist, dossier) | `downloads.rs` ; liste d'albums d'une playlist : `offline_playlists::album_urls`, `Playlist::album_urls` |

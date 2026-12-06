@@ -10,7 +10,8 @@ pub(crate) use bandoxyde::offline;
 pub(crate) use bandoxyde::offline_playlists;
 pub(crate) use bandoxyde::player::{Playback, Player, Poll, Progress, RepeatMode};
 pub(crate) use bandoxyde::playlists::{PlaylistPage, PlaylistSummary};
-pub(crate) use bandoxyde::{covers, infocache, locations, now_secs, secrets, tags, text};
+pub(crate) use bandoxyde::text::{self, fmt_duration};
+pub(crate) use bandoxyde::{covers, infocache, locations, lock_or_recover, now_secs, secrets, tags};
 pub(crate) use gtk::glib;
 pub(crate) use mpris_server::{LoopStatus, Metadata, PlaybackStatus, Player as MprisPlayer, Time, TrackId};
 pub(crate) use std::cell::{Cell, RefCell};
@@ -23,9 +24,9 @@ pub(crate) use std::time::Duration;
 
 pub(crate) use crate::actions::*; // Actions (chargements en arrière-plan, `make_*`)
 pub(crate) use crate::audio::*; // audio_thread
-pub(crate) use crate::background::*; // spawn_event, spawn_then, spawn_save
+pub(crate) use crate::background::*; // spawn_event, spawn_events, spawn_guarded, spawn_then, spawn_save
 pub(crate) use crate::collection::*; // ListView, ListEntry, LocFilter, Debounce, build_list_page… (détail : `collection/mod.rs`)
-pub(crate) use crate::common::*; // State, identity, err_text, fmt_duration, fmt_size, APP_ID…
+pub(crate) use crate::common::*; // State, identity, err_text, fmt_size, APP_ID…
 pub(crate) use crate::cover_cache::*; // CoverCache
 pub(crate) use crate::dialogs::*; // show_login
 pub(crate) use crate::downloads::*; // download_page, confirm_artist_download, download_displayed, download_explorer_results, download_playlist_albums…
@@ -39,6 +40,6 @@ pub(crate) use crate::local_playlists::*; // LocalAction, handle_local_action (a
 pub(crate) use crate::offline_page::*; // OfflineView, build_offline_page (onglet Téléchargés), play_dirs, enqueue_dirs, open_folder, confirm_delete_*
 pub(crate) use crate::playlists_page::*; // PlaylistView, PlNode, PlayTarget, build_playlist_page (playlists locales et du compte)
 pub(crate) use crate::queue::*; // scroll_to_current, sync_queue_buttons (file de lecture)
-pub(crate) use crate::tabs::*; // TabSwitcher, build_tab_switcher (sélecteur d'onglets, libellés masqués si la fenêtre est étroite)
+pub(crate) use crate::tabs::*; // TabSwitcher, build_tab_switcher (sélecteur d'onglets, libellés masqués si la fenêtre est étroite), TAB_* (noms des pages)
 pub(crate) use crate::ui::*; // Ui, PlayerBar, HeaderMenu
-pub(crate) use crate::widgets::*; // toast, icon_button, time_label, row_text, load_css, icônes du thème (playlists_tab_icon, volume_icon…)
+pub(crate) use crate::widgets::*; // toast, icon_button, page_clamp, time_label, row_text, load_css, icônes du thème (playlists_tab_icon, volume_icon…)

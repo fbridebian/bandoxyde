@@ -102,13 +102,14 @@ impl Menu<'_> {
 
     /// « Ajouter à une playlist locale… » : `urls` sont les pages à ajouter, `label` le texte du popover qui s'ouvre.
     fn add_to_local_playlist(&self, urls: Vec<String>, label: &str) {
-        let (more, ev_tx, state, label) = (self.more.clone(), self.ui.ev_tx.clone(), self.ui.state.clone(), label.to_string());
+        let Ui { ev_tx, state, .. } = self.ui.clone();
+        let (more, label) = (self.more.clone(), label.to_string());
         self.item("Ajouter à une playlist locale…", move || show_add_popover(&more, urls.clone(), &label, &ev_tx, &state));
     }
 
     /// « Ouvrir sur Bandcamp » : ouvre `uri` dans le navigateur par défaut.
     fn open_on_bandcamp(&self, uri: String) {
-        let (window, ev_tx) = (self.ui.window.clone(), self.ui.ev_tx.clone());
+        let Ui { window, ev_tx, .. } = self.ui.clone();
         self.item("Ouvrir sur Bandcamp", move || open_in_browser(&window, &uri, &ev_tx));
     }
 }
@@ -121,7 +122,7 @@ pub(crate) fn toggle_wishlist(ui: &Ui, url: String, title: String) -> bool {
         return false;
     }
     let ev_tx = ui.ev_tx.clone();
-    let (Some(identity), Some(fan)) = (identity(&ui.state), ui.state.fan.borrow().clone()) else {
+    let Some((identity, fan)) = session(&ui.state) else {
         let _ = ev_tx.try_send(Event::Info("Connecte-toi à Bandcamp pour gérer tes souhaits.".into()));
         return false;
     };

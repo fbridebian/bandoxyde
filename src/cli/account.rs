@@ -6,7 +6,7 @@ use bandoxyde::{library, secrets};
 use std::io::IsTerminal;
 
 /// Cookie du compte enregistré, ou une erreur qui indique comment s'identifier.
-fn require_identity() -> Result<String> {
+pub(crate) fn require_identity() -> Result<String> {
     secrets::load().ok_or_else(|| anyhow!("aucun cookie enregistré : lance d'abord `bandoxyde login`"))
 }
 
@@ -17,7 +17,10 @@ pub(crate) fn offline_cmd(max: usize) -> Result<()> {
     let (fan, _) = acc.fan()?;
     println!("Pré-téléchargement hors ligne pour {} (max {max} éléments par liste) …", fan.username);
     let n = library::prefetch_offline(Some(&identity), fan.id, max)?;
-    println!("{n} élément(s) parcourus ; caches dans ~/.cache/bandoxyde (albums/, covers/).");
+    match library::cache_dir() {
+        Some(dir) => println!("{n} élément(s) parcourus ; caches dans {} (albums/, covers/).", dir.display()),
+        None => println!("{n} élément(s) parcourus."),
+    }
     println!("Sans connexion, les onglets Collection/Souhaits restent consultables.");
     Ok(())
 }

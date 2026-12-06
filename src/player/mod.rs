@@ -7,7 +7,7 @@
 //! - `prefetch.rs` : `AudioBytes`, le pré-téléchargement de la piste suivante (`Prefetch`) et la lecture d'une piste (`track_bytes`).
 
 use crate::bandcamp::Track;
-use crate::diag::debug_enabled;
+use crate::diag::{self, debug_enabled};
 use crate::requests::{Deck, Nav, Requests};
 use crate::sequence::Sequencer;
 use anyhow::{anyhow, Context, Result};
@@ -33,6 +33,8 @@ struct Loaded {
     result: Result<(AudioBytes, Option<String>)>,
 }
 
+/// Lecteur audio (rodio) : sortie, file d'attente, piste en cours et volume.
+/// Il vit dans le thread audio (il n'est pas `Send`, voir `THREADS.md`).
 pub struct Player {
     // `_stream` doit rester en vie, sinon le son s'arrête.
     _stream: OutputStream,
@@ -208,7 +210,7 @@ impl Player {
         }
         if debug_enabled() {
             let q = self.current_track().map(|t| t.quality.clone()).unwrap_or_default();
-            eprintln!("[audio] {q} · piste {rate} Hz, sortie {} Hz", self.stream_rate);
+            diag::report("audio", format_args!("{q} · piste {rate} Hz, sortie {} Hz", self.stream_rate));
         }
 
         let sink = Sink::try_new(&self.handle)?;
@@ -302,7 +304,7 @@ impl Player {
         let Some(sink) = self.sink.as_ref() else { return };
         sink.append(src);
         if debug_enabled() {
-            eprintln!("[gapless] piste {idx} ajoutee a la suite dans le sink courant");
+            diag::report("gapless", format_args!("piste {idx} ajoutée à la suite dans le sink courant"));
         }
         self.prefetch.take_for(&key); // les octets sont désormais dans le sink
         self.appended = Some((idx, bytes));

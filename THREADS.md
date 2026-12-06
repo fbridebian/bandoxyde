@@ -10,7 +10,7 @@ Page de référence : qui possède quoi, qui parle à qui, et quels verrous ne j
 | **Fil GTK** (boucle principale) | Tous les widgets, l'état `Rc<RefCell<…>>` / `Rc<Cell<…>>` de l'interface (dont les verrous logiques `downloading`, `syncing`, `busy`), MPRIS (`glib::spawn_future_local`) | Bloquer : réseau, disque, trousseau D-Bus. Tout passe par un thread de fond |
 | **Thread audio** (`audio.rs`) | Le `Player` (rodio n'est pas `Send`), la file, l'ordre de lecture (`Sequencer`), le moteur des demandes de lecture (`requests.rs`) | Faire du réseau ou lire un fichier : `Player::request_*` lance le chargement dans un fil et rend la main |
 | **Fils de chargement de piste** (un par demande, `Player::spawn_load`) | Rien : ils renvoient leurs octets au `Player` par un canal (`loaded_tx` → `poll_load`) | Toucher au `Player` |
-| **Fils d'action** (`spawn_event`, `spawn_then`, `spawn_save` de `background.rs` ; `thread::spawn` des modules `actions`, `downloads`…) | Un travail ponctuel (requête, lecture ou écriture de fichiers) | Toucher aux widgets : le résultat revient par `Event` |
+| **Fils d'action** (`spawn_event`, `spawn_events`, `spawn_guarded`, `spawn_then`, `spawn_save` de `background.rs` ; `thread::spawn` du module `downloads`…) | Un travail ponctuel (requête, lecture ou écriture de fichiers) | Toucher aux widgets : le résultat revient par `Event` |
 | **Fils de pochettes** (`cover_cache.rs`, `COVER_WORKERS`) | Le récepteur partagé des URLs (`Arc<Mutex<Receiver>>`) | Tenir ce verrou pendant `covers::fetch` : un seul fil téléchargerait à la fois |
 | **Fils de lecture de fond** (`collection/workers.rs`, téléchargements `run_batch` : album seul ou lot) | Un travail long, entrecoupé de `bandcamp::bulk_pause()` | Enchaîner des requêtes sans pause |
 
@@ -22,7 +22,7 @@ Page de référence : qui possède quoi, qui parle à qui, et quels verrous ne j
 - **Bouton « Annuler » du bandeau → fil de téléchargement** : `Arc<AtomicBool>` (`Ui::batch_stop`), lu entre deux pistes (`download_album_with`).
 - **Fils de chargement → `Player`** : un canal `mpsc` interne. Chaque demande de lecture porte un numéro (`ticket`) ; le résultat d'une
   demande abandonnée (nouvelle demande, arrêt, nouvelle file) est ignoré à son arrivée.
-- **Fin de fil de fond qui relâche un verrou logique** : `DoneGuard` (`guard.rs`), pour que l'événement de fin parte même si le fil
+- **Fin de fil de fond qui relâche un verrou logique** : `spawn_guarded` (`background.rs`) quand le fil n'envoie que l'événement de fin, sinon `DoneGuard` (`guard.rs`) directement, pour que l'événement de fin parte même si le fil
   panique. Sans lui, l'interface reste bloquée jusqu'au redémarrage.
 
 ## Verrous et état global du noyau
@@ -32,7 +32,8 @@ données protégées sont des caches, des compteurs ou des fichiers écrits de f
 
 | Verrou | Protège | Où |
 |---|---|---|
-| `STORE_LOCK` + verrou de fichier `store.lock` (`store_lock()`) | Les cycles lire → modifier → réécrire de `offline_playlists/` (playlists), de `offline` (`index.json`) et de `config.rs` (`config.json`, via `update`), entre threads **et** entre processus | `fsutil.rs` |
+| `STORE_LOCK` + verrou de fichier `store.lock` (`store_lock()`) | Les cycles lire → modifier → réécrire de `offline_playlists/` (playlists), de `offline` (`index.json`) et de `config.rs` (`config.json`, via `update`), entre threads **et** entre processus ; aussi l'écriture des caches du compte (listes, tags, lieux) par rapport à `library::clear` (voir `GENERATION`) | `fsutil.rs` |
+| `GENERATION` (`AtomicU64`, pas un verrou) | Génération des caches du compte, incrémentée par `library::clear` **sous `store_lock`** ; un thread de fond la relève au départ (`library::generation`) et écrit par `library::write_if_current`, qui la compare sous `store_lock` et n'écrit rien si elle a changé | `library.rs` |
 | `INDEX_CACHE` | Copie en mémoire de `index.json` (`shared_index`) | `offline/index.rs` |
 | `PACING` | Cadence minimale des requêtes et pause après un 429 | `bandcamp/http.rs` |
 | `RATE_LIMIT_HOOK` | Rappel « Bandcamp limite les requêtes » (toast) | `bandcamp/http.rs` |
@@ -54,7 +55,7 @@ données protégées sont des caches, des compteurs ou des fichiers écrits de f
 5. **Le `Prefetch` ne prend qu'un verrou à la fois** (`slot`, `fails` ou `inflight`) : ne pas les imbriquer. `take_or_wait` attend un
    pré-téléchargement en cours par sondage (sommeil entre deux essais, aucun verrou tenu) ; le fil de pré-téléchargement dépose ses octets
    (`put`) AVANT de lever sa réservation (`end`), et lève toujours celle-ci, même sur panique.
-6. **Un nouveau thread qui parle à l'interface passe par `Event`** (`spawn_event`, ou `DoneGuard` s'il relâche un verrou logique), ou par
+6. **Un nouveau thread qui parle à l'interface passe par `Event`** (`spawn_event` ou `spawn_events`, ou `spawn_guarded` / `DoneGuard` s'il relâche un verrou logique), ou par
    `spawn_then` quand le résultat doit atteindre une fermeture du fil GTK (le thread ne reçoit que `work`, la fermeture `then` reste sur le
    fil GTK). Le thread ne capture ni widget ni `Rc` (non `Send`).
 7. **Un nouveau `static` ou `Mutex` global** s'ajoute à la table ci-dessus, avec son ordre vis-à-vis des autres verrous.

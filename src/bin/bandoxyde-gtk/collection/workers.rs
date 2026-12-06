@@ -138,7 +138,8 @@ pub(crate) fn sync_locations(col: &ListView, wish: &ListView, feed: &FeedView, e
         |key| locs.map.borrow().contains_key(key),
         |todo, stop| {
             let ev_tx = ev_tx.clone();
-            thread::spawn(move || run_location_worker(todo, stop, ev_tx));
+            let generation = library::generation(); // relevée sur le fil GTK, avant tout `clear` : voir `write_if_current`
+            thread::spawn(move || run_location_worker(todo, stop, generation, ev_tx));
         },
     );
 }
@@ -179,7 +180,8 @@ pub(crate) fn sync_tags(col: &ListView, wish: &ListView, feed: &FeedView, ev_tx:
         |key| locs.tags.borrow().contains_key(key),
         |todo, stop| {
             let ev_tx = ev_tx.clone();
-            thread::spawn(move || run_tag_worker(todo, stop, ev_tx));
+            let generation = library::generation(); // relevée sur le fil GTK, avant tout `clear` : voir `write_if_current`
+            thread::spawn(move || run_tag_worker(todo, stop, generation, ev_tx));
         },
     );
 }
@@ -196,7 +198,8 @@ pub(crate) fn is_permanent_page_error(msg: &str) -> bool {
 /// `counts_as_failure` est faux (page définitivement inaccessible) n'est pas une panne. Une pause de `bandcamp::bulk_pause` sépare deux
 /// lectures, pour rester discret avec Bandcamp. Renvoie (arrêt sur échecs, dernière erreur comptée).
 ///
-/// Arrêt demandé (champ vidé, déconnexion) : pas d'écriture finale, un cache ne doit pas réapparaître après la déconnexion.
+/// Arrêt demandé (champ vidé, déconnexion) : pas d'écriture finale. Les écritures périodiques et la finale passent par
+/// `library::write_if_current` (les appelants), qui les écarte si la déconnexion a effacé le cache entre-temps.
 #[allow(clippy::too_many_arguments)]
 fn run_bg_worker<T, V>(
     todo: Vec<String>,
@@ -229,7 +232,7 @@ fn run_bg_worker<T, V>(
                 let _ = ev_tx.send_blocking(item_event(key, Ok(t)));
             }
             Err(e) => {
-                let msg = format!("{e:#}");
+                let msg = err_text(e);
                 if let Some(label) = log_label {
                     eprintln!("[{label}] {key} : {msg}");
                 }
@@ -255,7 +258,7 @@ fn run_bg_worker<T, V>(
 /// Thread de fond : lit les tags de chaque élément, les envoie à l'interface et les garde sur disque.
 /// Une page définitivement inaccessible (404, album retiré…) est simplement ignorée : elle ne compte pas
 /// comme une panne, sinon quelques albums supprimés suffisaient à interrompre toute la lecture.
-fn run_tag_worker(todo: Vec<String>, stop: Arc<AtomicBool>, ev_tx: async_channel::Sender<Event>) {
+fn run_tag_worker(todo: Vec<String>, stop: Arc<AtomicBool>, generation: u64, ev_tx: async_channel::Sender<Event>) {
     // Relâche `tag_read.busy` même si le thread panique (voir `guard`) : arrêt « sur échecs », avec la cause interne.
     let mut done =
         DoneGuard::new(&ev_tx, (true, Some(INTERNAL_ERROR.to_string())), |(aborted, last_error)| Event::TagsDone { aborted, last_error });
@@ -266,7 +269,7 @@ fn run_tag_worker(todo: Vec<String>, stop: Arc<AtomicBool>, ev_tx: async_channel
         &ev_tx,
         tags::fetch,
         |t: &Vec<String>| t.clone(),
-        tags::save,
+        |map| library::write_if_current(generation, || tags::save(map)),
         Event::Tags,
         |msg| !is_permanent_page_error(msg),
         Some("tags"),
@@ -275,7 +278,7 @@ fn run_tag_worker(todo: Vec<String>, stop: Arc<AtomicBool>, ev_tx: async_channel
 }
 
 /// Thread de fond : lit le lieu de chaque artiste, l'envoie à l'interface et le garde sur disque.
-fn run_location_worker(todo: Vec<String>, stop: Arc<AtomicBool>, ev_tx: async_channel::Sender<Event>) {
+fn run_location_worker(todo: Vec<String>, stop: Arc<AtomicBool>, generation: u64, ev_tx: async_channel::Sender<Event>) {
     // Relâche `loc_read.busy` même si le thread panique (voir `guard`).
     let mut done = DoneGuard::new(&ev_tx, true, |aborted| Event::LocationsDone { aborted });
     let (aborted, _) = run_bg_worker(
@@ -285,7 +288,7 @@ fn run_location_worker(todo: Vec<String>, stop: Arc<AtomicBool>, ev_tx: async_ch
         &ev_tx,
         locations::fetch,
         |loc: &Option<String>| loc.clone().unwrap_or_default(),
-        locations::save,
+        |map| library::write_if_current(generation, || locations::save(map)),
         Event::Location,
         |_| true,
         None,

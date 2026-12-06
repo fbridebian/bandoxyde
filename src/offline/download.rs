@@ -4,6 +4,7 @@ use super::albums::album_from_dir;
 use super::index::{load_index_for_update, save_index, IndexEntry};
 use super::paths::{album_dir_for, sanitize};
 use crate::bandcamp::{self, Album, Track};
+use crate::diag;
 use crate::fsutil::now_secs as now;
 use anyhow::{bail, Context, Result};
 use std::fs;
@@ -32,6 +33,14 @@ impl std::fmt::Display for DownloadCancelled {
 
 impl std::error::Error for DownloadCancelled {}
 
+/// Dossier voisin de `dir` réservé à l'écriture ou à la sauvegarde (`.{nom}.part`, `.{nom}.old`). Le point de tête est ce qui le met à
+/// l'abri des collisions : `sanitize` retire les points de tête, aucun album ne peut donc porter ce nom (un album « Foo.part » a pour
+/// dossier `Foo.part`, jamais `.Foo.part`), alors que `Foo.part` collisionnerait avec le dossier temporaire de l'album « Foo ».
+pub(super) fn sibling_for(dir: &Path, suffix: &str) -> PathBuf {
+    let name = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    dir.with_file_name(format!(".{name}.{suffix}"))
+}
+
 /// Remplace `dir` par `staging` (le nouvel album complet). L'ancien contenu n'est supprimé qu'une fois le
 /// nouveau en place ; si la mise en place échoue, l'ancien album est remis tel quel.
 pub(super) fn swap_into_place(staging: &Path, dir: &Path) -> Result<()> {
@@ -41,8 +50,7 @@ pub(super) fn swap_into_place(staging: &Path, dir: &Path) -> Result<()> {
     if !dir.exists() {
         return fs::rename(staging, dir).with_context(|| format!("mise en place de {} impossible", dir.display()));
     }
-    let name = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    let backup = dir.with_file_name(format!("{name}.old"));
+    let backup = sibling_for(dir, "old");
     let _ = fs::remove_dir_all(&backup); // reste d'un échange interrompu
     fs::rename(dir, &backup).with_context(|| format!("{} n'a pas pu être mis de côté", dir.display()))?;
     if let Err(e) = fs::rename(staging, dir) {
@@ -68,8 +76,7 @@ pub fn download_album_with(album: &Album, root: &Path, progress: &mut dyn FnMut(
     // Tout est écrit dans un dossier temporaire voisin, puis mis en place d'un coup : une interruption
     // (disque plein, coupure) ne laisse jamais un album tronqué, et un album déjà téléchargé n'est
     // jamais touché tant que le nouveau n'est pas complet.
-    let name = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    let staging = dir.with_file_name(format!("{name}.part"));
+    let staging = sibling_for(&dir, "part");
     let _ = fs::remove_dir_all(&staging); // reste d'un téléchargement interrompu : on repart de zéro
     fs::create_dir_all(&staging).with_context(|| format!("création de {} impossible", staging.display()))?;
 
@@ -156,7 +163,7 @@ pub fn download_album_with(album: &Album, root: &Path, progress: &mut dyn FnMut(
     save_index(root, &idx)?;
 
     if !errors.is_empty() {
-        eprintln!("[téléchargement] {} piste(s) en échec : {}", errors.len(), errors.join(" ; "));
+        diag::report("téléchargement", format_args!("{} piste(s) en échec : {}", errors.len(), errors.join(" ; ")));
     }
     Ok(DownloadedAlbum { dir, saved: ok, failed: errors })
 }

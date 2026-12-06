@@ -26,6 +26,7 @@ pub struct PlaylistSummary {
     pub is_private: bool,
 }
 
+/// Une page de la liste des playlists du compte, avec le curseur de la page suivante.
 #[derive(Debug, Default)]
 pub struct PlaylistPage {
     pub items: Vec<PlaylistSummary>,

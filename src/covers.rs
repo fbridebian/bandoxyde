@@ -26,9 +26,19 @@ fn looks_like_image(b: &[u8]) -> bool {
             || (b.starts_with(b"RIFF") && &b[8..12] == b"WEBP"))
 }
 
+fn cache_dir() -> Option<PathBuf> {
+    Some(cache_base()?.join("bandoxyde").join("covers"))
+}
+
 fn cache_path(url: &str) -> Option<PathBuf> {
-    let base = cache_base()?;
-    Some(base.join("bandoxyde").join("covers").join(format!("{:016x}", stable_hash(url))))
+    Some(cache_dir()?.join(format!("{:016x}", stable_hash(url))))
+}
+
+/// Supprime toutes les pochettes en cache (à la déconnexion : elles montrent ce que contiennent la collection et les souhaits).
+pub fn clear() {
+    if let Some(d) = cache_dir() {
+        let _ = fs::remove_dir_all(d);
+    }
 }
 
 /// Lit une pochette du cache et, si c'est bien une image, la marque « utilisée à l'instant » (date de

@@ -23,7 +23,7 @@ mod parse;
 pub use html::{extract_attr, extract_attr_after};
 pub(crate) use html::{inner_html, text_content};
 pub use http::{agent, bulk_pause, download, fetch_page, get_json, is_bandcamp_host, origin_of, post_json, set_rate_limit_hook};
-pub(crate) use http::{agent_noredir, call_with_retry, is_cookie_target, join_location, USER_AGENT};
+pub(crate) use http::{agent_noredir, call_with_retry, is_cookie_target, join_location, with_session, with_site_form};
 pub use kind::{page_kind, ItemKind};
 pub use parse::{
     describe_keys, page_album_url, parse_album, parse_album_info, parse_release, unique_page_urls, Album, AlbumInfo, Release, Track,
