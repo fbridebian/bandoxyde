@@ -2,7 +2,7 @@
 //! résultats de recherche, éléments des listes du compte et lignes de l'Explorer. Le code d'une lettre (`a`, `t`, `b`) est celui des
 //! API Bandcamp. `page_kind` donne le genre de la page pointée par une URL.
 
-use super::is_bandcamp_host;
+use super::{is_bandcamp_host, is_https};
 
 /// Genre d'un élément Bandcamp.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -82,7 +82,7 @@ impl ItemKind {
 
 /// Type de page Bandcamp pointé par une URL (`/track/…` → morceau, `/album/…` → album).
 pub fn page_kind(url: &str) -> Option<ItemKind> {
-    if !url.starts_with("https://") || !is_bandcamp_host(url) {
+    if !is_https(url) || !is_bandcamp_host(url) {
         return None;
     }
     let rest = url.split_once("://")?.1;

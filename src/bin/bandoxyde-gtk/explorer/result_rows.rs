@@ -8,7 +8,7 @@ use crate::prelude::*;
 fn xtarget_of(item: &gtk::ListItem) -> Option<RowTarget> {
     let obj = item.item().and_downcast::<glib::BoxedAnyObject>()?;
     let r = obj.borrow::<ExplorerRow>();
-    if !r.url.starts_with("https://") {
+    if !bandcamp::is_https(&r.url) {
         return None;
     }
     Some(if r.kind == ItemKind::Artist {
@@ -79,7 +79,7 @@ fn build_result_row(item: &gtk::ListItem, row_menu: &RowMenu, play_row: &PlayRow
                 (r.kind, r.url.clone(), r.title.clone())
             };
             let action = play_row.borrow().clone();
-            if let (Some(f), true) = (action, url.starts_with("https://")) {
+            if let (Some(f), true) = (action, bandcamp::is_https(&url)) {
                 f(kind, url, title);
             }
         }
@@ -136,7 +136,7 @@ fn bind_result_row(item: &gtk::ListItem, covers: &CoverCache) {
     let Some(sub) = title.next_sibling().and_downcast::<gtk::Label>() else { return };
     let r = obj.borrow::<ExplorerRow>();
     let Some(play_btn) = txt.next_sibling().and_downcast::<gtk::Button>() else { return };
-    let playable = r.url.starts_with("https://");
+    let playable = bandcamp::is_https(&r.url);
     play_btn.set_visible(playable);
     play_btn.set_tooltip_text(Some(if r.kind == ItemKind::Artist { "Lire tous les albums de cet artiste" } else { "Lire" }));
     if let Some(more) = play_btn.next_sibling() {

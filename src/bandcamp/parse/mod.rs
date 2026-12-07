@@ -163,7 +163,7 @@ fn parse_album_parts(html: &str, page_url: &str) -> Result<(AlbumInfo, Vec<Track
         .find_map(|s| parse_release(&s));
     let art_url = meta_content(html, "og:image")
         .or_else(|| ld.image.clone())
-        .filter(|u| u.starts_with("https://"))
+        .filter(|u| is_https(u))
         .or_else(|| art_id_of(&cur.art_id).or_else(|| art_id_of(&data.art_id)).map(|id| format!("https://f4.bcbits.com/img/a{id}_16.jpg")));
     let page_album_url = data.album_url.as_deref().and_then(|u| absolute_https(page_url, u));
     let info = AlbumInfo {

@@ -219,7 +219,8 @@ fn agent_stream() -> &'static ureq::Agent {
 
 /// Vrai si `url` est une adresse `https://` (minuscules, comme Bandcamp les écrit) : seule forme acceptée pour ce que les pages distantes
 /// fournissent (flux audio, pochettes, liens à ouvrir). Une page d'artiste peut y mettre `http://`, une adresse du réseau local ou un
-/// schéma inattendu : on les écarte à l'analyse, et `download` les refuse en dernier recours.
+/// schéma inattendu : on les écarte à l'analyse, et `download` les refuse en dernier recours. C'est le seul test « https seulement » du
+/// projet : on l'appelle partout (voir `CLAUDE.md`) plutôt que d'écrire `starts_with("https://")`.
 pub fn is_https(url: &str) -> bool {
     url.starts_with("https://")
 }
@@ -248,7 +249,7 @@ pub fn is_bandcamp_host(url: &str) -> bool {
 /// Vrai si le cookie de session peut être envoyé à cette URL : bandcamp.com (ou un sous-domaine) **en https**.
 /// Jamais en clair : le cookie donne accès au compte.
 pub(crate) fn is_cookie_target(url: &str) -> bool {
-    url.starts_with("https://") && is_bandcamp_host(url)
+    is_https(url) && is_bandcamp_host(url)
 }
 
 /// Origine d'une URL (`schéma://hôte/`) — ex. page racine du domaine d'un artiste.
@@ -283,7 +284,7 @@ pub(crate) fn join_location(current: &str, loc: &str) -> String {
 /// absolu (`/…`) ni une adresse `http…`, ou si le résultat n'est pas en `https://`. Pour les liens que la page donne à l'appli (page d'un
 /// morceau, album d'origine) : ce qui n'est pas du https est écarté.
 pub(crate) fn absolute_https(page_url: &str, link: &str) -> Option<String> {
-    (link.starts_with('/') || link.starts_with("http")).then(|| join_location(page_url, link)).filter(|u| u.starts_with("https://"))
+    (link.starts_with('/') || link.starts_with("http")).then(|| join_location(page_url, link)).filter(|u| is_https(u))
 }
 
 /// Nombre maximal de redirections suivies à la main par une requête (`fetch_page`, `Account::request_as`) : au-delà, « trop de redirections ».

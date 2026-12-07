@@ -117,7 +117,7 @@ fn index_aller_retour_et_album_depuis_un_dossier() {
     assert_eq!(loaded.tracks.len(), 2);
     assert!(loaded.tracks[0].local_file.as_ref().unwrap().is_absolute());
     assert!(loaded.tracks[0].local_file.as_ref().unwrap().exists());
-    assert!(loaded.tracks[0].stream_url.starts_with("https://")); // conservée mais inutilisée
+    assert!(bandcamp::is_https(&loaded.tracks[0].stream_url)); // conservée mais inutilisée
     assert_eq!(loaded.tracks[0].quality, "local");
     // Pochette locale en file://.
     assert!(loaded.info.art_url.as_deref().unwrap().starts_with("file://"));

@@ -233,7 +233,7 @@ pub fn parse_page(raw: &str) -> Result<Page> {
             artist: i.band_name.unwrap_or_default(),
             url: i.item_url.filter(|u| crate::bandcamp::is_https(u)), // part vers le navigateur et vers `fetch_page` : https seulement
             kind: ItemKind::from_list_type(&i.tralbum_type.or(i.item_type).unwrap_or_default()),
-            art_url: i.item_art_url.filter(|u| u.starts_with("https://")).or_else(|| {
+            art_url: i.item_art_url.filter(|u| crate::bandcamp::is_https(u)).or_else(|| {
                 let id = match i.item_art_id? {
                     serde_json::Value::Number(n) => n.to_string(),
                     serde_json::Value::String(s) if s.chars().all(|c| c.is_ascii_digit()) => s,

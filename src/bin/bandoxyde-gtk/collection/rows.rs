@@ -8,7 +8,7 @@ fn target_of(item: &gtk::ListItem) -> Option<RowTarget> {
     let tree_row = item.item().and_downcast::<gtk::TreeListRow>()?;
     let obj = tree_row.item().and_downcast::<glib::BoxedAnyObject>()?;
     let node = obj.borrow::<Node>();
-    let web = |u: &Option<String>| u.clone().filter(|u| u.starts_with("https://"));
+    let web = |u: &Option<String>| u.clone().filter(|u| bandcamp::is_https(u));
     match &*node {
         Node::Group(g) => {
             let urls: Vec<String> = g.items.iter().filter_map(|i| web(&i.url)).collect();

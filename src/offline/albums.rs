@@ -3,7 +3,7 @@
 
 use super::index::{load_index_for_update, save_index, shared_index, title_key, IndexEntry};
 use super::paths::MAX_ALBUM_JSON_BYTES;
-use crate::bandcamp::{Album, Track};
+use crate::bandcamp::{is_https, Album, Track};
 use crate::fsutil::{file_url, read_file_capped};
 use anyhow::{bail, Context, Result};
 use std::collections::{HashMap, HashSet};
@@ -225,7 +225,7 @@ pub fn combine_albums(title: &str, albums: Vec<Album>) -> Option<Album> {
     for mut a in std::iter::once(first).chain(it) {
         let page = a.info.url.clone();
         for t in &mut a.tracks {
-            if t.album_url.is_none() && page.starts_with("https://") {
+            if t.album_url.is_none() && is_https(&page) {
                 t.album_url = Some(page.clone());
             }
         }

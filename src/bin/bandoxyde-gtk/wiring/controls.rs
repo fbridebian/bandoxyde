@@ -154,8 +154,8 @@ pub(crate) fn wire_add_buttons(ui: &Ui) {
             let cp = current_page_url.borrow().clone();
             let url = t
                 .as_ref()
-                .and_then(|t| t.url.clone().filter(|u| u.starts_with("https://")))
-                .or_else(|| t.as_ref().and_then(|t| t.album_url.clone().filter(|u| u.starts_with("https://"))))
+                .and_then(|t| t.url.clone().filter(|u| bandcamp::is_https(u)))
+                .or_else(|| t.as_ref().and_then(|t| t.album_url.clone().filter(|u| bandcamp::is_https(u))))
                 .or_else(|| (!cp.is_empty()).then_some(cp))
                 .filter(|u| bandcamp::page_kind(u).is_some());
             if let Some(url) = url {

@@ -186,7 +186,7 @@ pub(crate) fn download_explorer_results(ui: &Ui, explorer_view: &ExplorerView) {
         .filter_map(|i| explorer_view.shown.item(i).and_downcast::<glib::BoxedAnyObject>())
         .filter_map(|o| {
             let r = o.borrow::<ExplorerRow>();
-            if r.kind != ItemKind::Artist && r.url.starts_with("https://") {
+            if r.kind != ItemKind::Artist && bandcamp::is_https(&r.url) {
                 Some(r.url.clone())
             } else {
                 None

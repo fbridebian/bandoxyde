@@ -42,13 +42,13 @@ pub fn parse_search(raw: &str) -> Result<Vec<SearchHit>> {
             }
             // URL absolue, ou racine + chemin relatif, ou racine seule (artistes : pas de item_url_path).
             let url = text(r, "item_url_path")
-                .filter(|u| u.starts_with("https://"))
+                .filter(|u| bandcamp::is_https(u))
                 .or_else(|| {
                     let root = text(r, "item_url_root")?;
                     let path = text(r, "item_url_path")?;
                     Some(format!("{}{}", root.trim_end_matches('/'), path))
                 })
-                .or_else(|| text(r, "item_url_root").filter(|u| u.starts_with("https://")));
+                .or_else(|| text(r, "item_url_root").filter(|u| bandcamp::is_https(u)));
             let Some(url) = url else { continue };
             out.push(SearchHit {
                 kind,
@@ -56,7 +56,7 @@ pub fn parse_search(raw: &str) -> Result<Vec<SearchHit>> {
                 band: text(r, "band_name").unwrap_or_default(),
                 url,
                 // art_id (albums/morceaux) ou img direct (artistes).
-                art_url: r.get("art_id").and_then(art_url_from_id).or_else(|| text(r, "img").filter(|u| u.starts_with("https://"))),
+                art_url: r.get("art_id").and_then(art_url_from_id).or_else(|| text(r, "img").filter(|u| bandcamp::is_https(u))),
             });
         }
     }
@@ -100,7 +100,7 @@ pub fn parse_artist_albums(html: &str, page_url: &str, artist: &str) -> Vec<Sear
         if !seen.insert(url.clone()) {
             continue;
         }
-        let art_url = bandcamp::extract_attr_after(seg, "<img", "src").filter(|s| s.starts_with("https://"));
+        let art_url = bandcamp::extract_attr_after(seg, "<img", "src").filter(|s| bandcamp::is_https(s));
         let name = seg
             .find("<p class=\"title\">")
             .map(|i| {
@@ -198,8 +198,8 @@ mod tests {
     fn reseau_recherche() {
         let hits = search("lacunae", "").unwrap();
         assert!(!hits.is_empty());
-        assert!(hits.iter().any(|h| h.kind == ItemKind::Album && h.url.starts_with("https://")));
-        assert!(hits.iter().all(|h| h.url.starts_with("https://")));
+        assert!(hits.iter().any(|h| h.kind == ItemKind::Album && bandcamp::is_https(&h.url)));
+        assert!(hits.iter().all(|h| bandcamp::is_https(&h.url)));
         let albums = search("lacunae", "a").unwrap();
         assert!(albums.iter().all(|h| h.kind == ItemKind::Album));
         let bands = search("noah", "b").unwrap();

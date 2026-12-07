@@ -115,7 +115,7 @@ pub fn parse_playlist_page(html: &str, page_url: &str) -> Result<Playlist> {
         let Some(stream_url) = text(t, "streamUrl").filter(|u| bandcamp::is_https(u)) else { continue };
         let album = t.get("album");
         let album_title = album.and_then(|a| text(a, "title")).unwrap_or_default();
-        let album_url = album.and_then(|a| text(a, "url")).filter(|u| u.starts_with("https://"));
+        let album_url = album.and_then(|a| text(a, "url")).filter(|u| bandcamp::is_https(u));
         tracks.push(Track {
             number: (i + 1) as u32,
             title: text(t, "title").unwrap_or_else(|| "(sans titre)".into()),
@@ -124,7 +124,7 @@ pub fn parse_playlist_page(html: &str, page_url: &str) -> Result<Playlist> {
             duration_secs: t.get("duration").and_then(Value::as_f64).unwrap_or(0.0),
             stream_url,
             quality: "mp3-128".to_string(),
-            url: text(t, "url").filter(|u| u.starts_with("https://")),
+            url: text(t, "url").filter(|u| bandcamp::is_https(u)),
             art_url: t.get("artId").and_then(art_url_from_id),
             album_url,
             local_file: None,
@@ -288,6 +288,6 @@ mod tests {
         let html = bandcamp::fetch_page(&p.items[0].url, None).unwrap();
         let pl = parse_playlist_page(&html, &p.items[0].url).unwrap();
         assert!(!pl.tracks.is_empty());
-        assert!(pl.tracks[0].stream_url.starts_with("https://"));
+        assert!(bandcamp::is_https(&pl.tracks[0].stream_url));
     }
 }

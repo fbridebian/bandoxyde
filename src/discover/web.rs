@@ -94,7 +94,7 @@ pub fn parse_discover_web(raw: &str, page: u32) -> Result<(DiscoverPage, Option<
         let (Some(title), Some(url)) = (non_empty(it, "title"), non_empty(it, "itemUrl")) else { continue };
         // `itemUrl` porte un `?from=discover_page` inutile : on le retire.
         let url = url.split('?').next().unwrap_or("").to_string();
-        if !url.starts_with("https://") {
+        if !bandcamp::is_https(&url) {
             continue;
         }
         items.push(DiscoverItem {
@@ -242,7 +242,7 @@ mod tests {
         let p = DiscoverParams { genre: "electronic".into(), sort: "top".into(), ..Default::default() };
         let (page, next) = discover_web(&p, "*").unwrap();
         assert!(!page.items.is_empty());
-        assert!(page.items.iter().all(|i| i.url.starts_with("https://")));
+        assert!(page.items.iter().all(|i| bandcamp::is_https(&i.url)));
         assert!(next.is_some(), "pas de curseur de page suivante : champ `cursor` mal nommé ?");
     }
 }

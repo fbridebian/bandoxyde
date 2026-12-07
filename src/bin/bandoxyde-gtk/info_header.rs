@@ -235,7 +235,7 @@ pub(crate) fn set_album(h: &AlbumHeader, info: &AlbumInfo, covers: &CoverCache) 
     show(&h.meta, &info.meta_line());
     show(&h.tags, &info.tags.join(" · "));
     covers.show(&h.cover, info.art_url.as_deref());
-    if info.url.starts_with("https://") {
+    if bandcamp::is_https(&info.url) {
         let url = glib::markup_escape_text(&info.url);
         h.link.set_markup(&format!("<a href=\"{url}\">Ouvrir sur Bandcamp</a>"));
         h.link.set_visible(true);

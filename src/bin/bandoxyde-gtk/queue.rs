@@ -65,9 +65,9 @@ fn queue_page_urls(ui: &Ui) -> Vec<String> {
         .filter_map(|t| {
             t.album_url
                 .clone()
-                .filter(|u| u.starts_with("https://"))
+                .filter(|u| bandcamp::is_https(u))
                 .or_else(|| (!shown.is_empty()).then(|| shown.clone()))
-                .or_else(|| t.url.clone().filter(|u| u.starts_with("https://")))
+                .or_else(|| t.url.clone().filter(|u| bandcamp::is_https(u)))
         })
         .filter(|u| bandcamp::page_kind(u).is_some() && seen.insert(u.clone()))
         .collect()

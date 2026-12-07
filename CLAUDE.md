@@ -57,6 +57,9 @@ Lance seulement `cargo fmt --check` et `bash scripts/check-docs.sh` : ni l'un ni
   ensemble (requête authentifiée) : `session(&state)`, pas un `(identity(&state), state.fan.borrow().clone())` écrit à la main. Heure Unix : `now_secs()`
   (noyau, `fsutil.rs`), pas de `SystemTime::now().duration_since(UNIX_EPOCH)` écrit à la main (seule exception : la graine aléatoire de
   `Player::new`, qui veut des nanosecondes).
+- Adresse « https seulement » (flux, pochettes, liens à ouvrir, pages distantes) : `bandcamp::is_https(url)` (`bandcamp/http.rs`), jamais un
+  `starts_with("https://")` écrit à la main : la règle reste cherchable (`grep -rn is_https src`) et ne change qu'à un endroit. Seuls `join_location` (adresse
+  absolue en `http://` ou `https://`) et `is_bandcamp_host` (qui lit le schéma pour en extraire l'hôte) lisent le préfixe eux-mêmes.
 - Configuration dans le binaire GTK : `config::load()` n'est appelé qu'une fois, dans `main()` avant `app.run()` (aucune fenêtre n'existe encore) ; les
   pages reçoivent cette copie en paramètre (`cfg: &Config`, `Config::effective_download_dir`). Pas de `config::load()` ni de `config::download_dir()` dans un
   `build_*` ni dans un gestionnaire du fil GTK : un thread de fond les lit (`make_rebuild_albums`), le résultat revient par `Event`.

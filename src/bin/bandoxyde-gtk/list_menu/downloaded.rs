@@ -63,7 +63,7 @@ pub(super) fn fill_offline_album_menu(menu: &Menu<'_>, album: offline::OfflineAl
             move || open_folder(Some(window.upcast_ref::<gtk::Window>()), &ev_tx, &dir)
         ),
     );
-    if page_url.starts_with("https://") {
+    if bandcamp::is_https(&page_url) {
         menu.open_on_bandcamp(page_url);
     }
     menu.separator();
@@ -126,7 +126,7 @@ pub(super) fn fill_offline_artist_menu(menu: &Menu<'_>, name: String, albums: Ve
             ),
         );
     }
-    if let Some(first) = albums.iter().map(|a| a.page_url.as_str()).find(|u| u.starts_with("https://")) {
+    if let Some(first) = albums.iter().map(|a| a.page_url.as_str()).find(|u| bandcamp::is_https(u)) {
         let page = bandcamp::origin_of(first);
         menu.open_on_bandcamp(page);
     }

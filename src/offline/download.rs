@@ -149,7 +149,7 @@ pub fn download_album_with(album: &Album, root: &Path, progress: &mut dyn FnMut(
 
     // Pochette locale (pour l'affichage hors ligne).
     if let Some(art) = &album.info.art_url {
-        if art.starts_with("https://") {
+        if bandcamp::is_https(art) {
             if let Ok(bytes) = bandcamp::download(art) {
                 let _ = fs::write(staging.path().join("cover.jpg"), bytes);
             }

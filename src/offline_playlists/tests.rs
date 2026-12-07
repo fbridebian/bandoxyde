@@ -227,7 +227,7 @@ fn reseau_chargement_d_une_playlist_locale() {
     assert!(a.tracks.len() >= 2);
     assert_eq!(a.info.title, "mix");
     assert!(a.tracks.iter().all(|t| t.album_url.is_some()));
-    assert!(a.tracks.iter().all(|t| t.stream_url.starts_with("https://")));
+    assert!(a.tracks.iter().all(|t| bandcamp::is_https(&t.stream_url)));
     let _ = fs::remove_dir_all(&base);
 }
 

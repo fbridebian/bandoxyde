@@ -168,7 +168,7 @@ pub fn parse_discover(raw: &str, page: u32) -> Result<DiscoverPage> {
                 continue;
             }
             let url = url_from_hints(it);
-            let Some(url) = url.filter(|u| u.starts_with("https://")) else { continue };
+            let Some(url) = url.filter(|u| bandcamp::is_https(u)) else { continue };
             items.push(DiscoverItem {
                 title,
                 artist: text(it, "secondary_text").unwrap_or_default(),
@@ -280,7 +280,7 @@ mod tests {
         let page = discover(&p).unwrap();
         assert!(!page.items.is_empty());
         assert!(page.total > 0);
-        assert!(page.items.iter().all(|i| i.url.starts_with("https://")));
+        assert!(page.items.iter().all(|i| bandcamp::is_https(&i.url)));
         assert!(page.items.iter().all(|i| i.art_url.is_some()));
         // page suivante
         let p2 = DiscoverParams { page: 1, ..p };

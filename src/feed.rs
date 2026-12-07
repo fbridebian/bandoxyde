@@ -7,7 +7,7 @@
 //! été vu dans une réponse réelle : il vient des tests écrits à la main.
 
 use crate::account::Account;
-use crate::bandcamp::{json_of, page_kind, ItemKind};
+use crate::bandcamp::{is_https, json_of, page_kind, ItemKind};
 use crate::fsutil::now_secs;
 use anyhow::{bail, Result};
 use serde_json::Value;
@@ -99,7 +99,7 @@ fn category_of(it: &Value) -> Option<String> {
 
 /// L'histoire que décrit `it`, ou `None` s'il lui manque le titre ou une adresse https.
 fn story_of(it: &Value) -> Option<Story> {
-    let url = str_at(it, "item_url").filter(|u| u.starts_with("https://"))?;
+    let url = str_at(it, "item_url").filter(|u| is_https(u))?;
     let title = str_at(it, "item_title")?;
     let story_type = str_at(it, "story_type").unwrap_or_default();
     let kind = kind_of(&story_type);
@@ -114,7 +114,7 @@ fn story_of(it: &Value) -> Option<Story> {
         artist: str_at(it, "band_name").unwrap_or_default(),
         url,
         item,
-        art_url: str_at(it, "item_art_url").filter(|u| u.starts_with("https://")),
+        art_url: str_at(it, "item_art_url").filter(|u| is_https(u)),
         category: if kind == StoryKind::Suggestion { category_of(it) } else { None },
         story_type,
     })
