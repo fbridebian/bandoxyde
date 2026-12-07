@@ -1,4 +1,4 @@
-//! Petits éléments partagés : constantes, formats, état de session, texte d'erreur.
+//! Petits éléments partagés : constantes, formats, état de session, texte d'erreur, boîtes de confirmation.
 
 use crate::prelude::*;
 
@@ -50,6 +50,52 @@ pub(crate) fn session(state: &State) -> Option<(String, Fan)> {
 /// Texte d'erreur affiché à l'utilisateur : le message et sa chaîne de causes (`{e:#}`). S'emploie tel quel : `.map_err(err_text)`.
 pub(crate) fn err_text(e: anyhow::Error) -> String {
     format!("{e:#}")
+}
+
+/// Identifiant de la réponse « Annuler » des boîtes d'`action_dialog` (aussi leur réponse de fermeture et leur réponse par défaut).
+pub(crate) const RESP_CANCEL: &str = "cancel";
+
+/// Identifiant de la réponse d'action (« Supprimer », « Télécharger »…) des boîtes d'`action_dialog` : un gestionnaire de
+/// `connect_response` la compare à ce nom.
+pub(crate) const RESP_CONFIRM: &str = "confirm";
+
+/// Boîte de dialogue à deux réponses, pas encore affichée : « Annuler » (`RESP_CANCEL`, réponse de fermeture et réponse par défaut)
+/// et `action` (`RESP_CONFIRM`, avec l'apparence `appearance` : `Destructive` pour une suppression, `Suggested` sinon). `body` peut
+/// être vide. L'appelant ajoute ce qu'il veut (`set_extra_child`, `connect_response`) puis appelle `present` ; sans besoin particulier,
+/// `confirm_dialog` fait tout.
+pub(crate) fn action_dialog(
+    parent: &impl IsA<gtk::Window>,
+    heading: &str,
+    body: &str,
+    action: &str,
+    appearance: adw::ResponseAppearance,
+) -> adw::MessageDialog {
+    let dialog = adw::MessageDialog::builder().transient_for(parent).heading(heading).body(body).build();
+    dialog.add_responses(&[(RESP_CANCEL, "Annuler"), (RESP_CONFIRM, action)]);
+    dialog.set_response_appearance(RESP_CONFIRM, appearance);
+    dialog.set_default_response(Some(RESP_CANCEL));
+    dialog.set_close_response(RESP_CANCEL);
+    dialog
+}
+
+/// Demande confirmation (`action_dialog`) et appelle `on_confirm` si la personne choisit l'action ; « Annuler » ou la fermeture de la
+/// boîte ne fait rien. `on_confirm` tourne sur le fil de l'interface : un travail long ou un accès disque part dans un thread
+/// de `background.rs`.
+pub(crate) fn confirm_dialog(
+    parent: &impl IsA<gtk::Window>,
+    heading: &str,
+    body: &str,
+    action: &str,
+    appearance: adw::ResponseAppearance,
+    on_confirm: impl Fn() + 'static,
+) {
+    let dialog = action_dialog(parent, heading, body, action, appearance);
+    dialog.connect_response(None, move |_, resp| {
+        if resp == RESP_CONFIRM {
+            on_confirm();
+        }
+    });
+    dialog.present();
 }
 
 #[cfg(test)]

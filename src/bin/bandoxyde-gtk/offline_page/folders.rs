@@ -40,6 +40,21 @@ pub(crate) fn enqueue_dirs(ev_tx: &async_channel::Sender<Event>, name: String, d
     load_dirs(ev_tx, name, dirs, Event::Queue);
 }
 
+/// Demande confirmation (boîte `Destructive`), puis exécute `job` dans un thread de fond : l'événement qu'il renvoie
+/// (`Event::OfflineAlbumsChanged`) affiche un message et reconstruit la liste. `job` est cloné à chaque confirmation (la boîte
+/// peut en recevoir plusieurs), d'où `Clone`.
+fn confirm_delete(
+    window: &gtk::Window,
+    ev_tx: &async_channel::Sender<Event>,
+    heading: &str,
+    body: &str,
+    action: &str,
+    job: impl Fn() -> Event + Clone + Send + 'static,
+) {
+    let ev_tx = ev_tx.clone();
+    confirm_dialog(window, heading, body, action, adw::ResponseAppearance::Destructive, move || spawn_event(&ev_tx, job.clone()));
+}
+
 /// Demande confirmation, puis supprime du disque l'album téléchargé dans `dir` (en arrière-plan).
 /// Le résultat arrive par `Event::OfflineAlbumsChanged`, qui affiche un message et reconstruit la liste.
 pub(crate) fn confirm_delete_album(window: &gtk::Window, ev_tx: &async_channel::Sender<Event>, title: &str, dir: &Path) {
@@ -47,40 +62,12 @@ pub(crate) fn confirm_delete_album(window: &gtk::Window, ev_tx: &async_channel::
         "« {title} » et ses fichiers mp3 seront effacés du disque ({}). Cette action est irréversible ; tu pourras toujours le retélécharger plus tard.",
         dir.display()
     );
-    let dialog = adw::MessageDialog::builder().transient_for(window).heading("Supprimer cet album ?").body(body).build();
-    dialog.add_responses(&[("cancel", "Annuler"), ("delete", "Supprimer")]);
-    dialog.set_response_appearance("delete", adw::ResponseAppearance::Destructive);
-    dialog.set_default_response(Some("cancel"));
-    dialog.set_close_response("cancel");
     let (title, dir) = (title.to_string(), dir.to_path_buf());
-    dialog.connect_response(
-        None,
-        glib::clone!(
-            #[strong]
-            ev_tx,
-            move |_, resp| {
-                if resp != "delete" {
-                    return;
-                }
-                spawn_event(
-                    &ev_tx,
-                    glib::clone!(
-                        #[strong]
-                        title,
-                        #[strong]
-                        dir,
-                        move || {
-                            let r = offline::delete_album(&dir, &offline::offline_roots())
-                                .map(|()| format!("« {title} » supprimé du disque."))
-                                .map_err(err_text);
-                            Event::OfflineAlbumsChanged(r)
-                        }
-                    ),
-                );
-            }
-        ),
-    );
-    dialog.present();
+    confirm_delete(window, ev_tx, "Supprimer cet album ?", &body, "Supprimer", move || {
+        let r =
+            offline::delete_album(&dir, &offline::offline_roots()).map(|()| format!("« {title} » supprimé du disque.")).map_err(err_text);
+        Event::OfflineAlbumsChanged(r)
+    });
 }
 
 /// Ouvre le dossier `dir` dans le gestionnaire de fichiers (application par défaut des dossiers). `window` : fenêtre parente.
@@ -102,42 +89,15 @@ pub(crate) fn confirm_delete_artist(window: &gtk::Window, ev_tx: &async_channel:
          Cette action est irréversible ; tu pourras toujours les retélécharger plus tard.",
         dirs.len()
     );
-    let dialog = adw::MessageDialog::builder().transient_for(window).heading("Supprimer les albums de cet artiste ?").body(body).build();
-    dialog.add_responses(&[("cancel", "Annuler"), ("delete", "Tout supprimer")]);
-    dialog.set_response_appearance("delete", adw::ResponseAppearance::Destructive);
-    dialog.set_default_response(Some("cancel"));
-    dialog.set_close_response("cancel");
     let (artist, dirs) = (artist.to_string(), dirs.to_vec());
-    dialog.connect_response(
-        None,
-        glib::clone!(
-            #[strong]
-            ev_tx,
-            move |_, resp| {
-                if resp != "delete" {
-                    return;
-                }
-                spawn_event(
-                    &ev_tx,
-                    glib::clone!(
-                        #[strong]
-                        artist,
-                        #[strong]
-                        dirs,
-                        move || {
-                            let (deleted, errors) = offline::delete_albums(&dirs, &offline::offline_roots());
-                            let r = if errors.is_empty() {
-                                Ok(format!("{deleted} album(s) de « {artist} » supprimé(s) du disque."))
-                            } else {
-                                let failed = errors.len();
-                                Err(format!("{deleted} album(s) de « {artist} » supprimé(s), {failed} en échec : {}", errors.join(" ; ")))
-                            };
-                            Event::OfflineAlbumsChanged(r)
-                        }
-                    ),
-                );
-            }
-        ),
-    );
-    dialog.present();
+    confirm_delete(window, ev_tx, "Supprimer les albums de cet artiste ?", &body, "Tout supprimer", move || {
+        let (deleted, errors) = offline::delete_albums(&dirs, &offline::offline_roots());
+        let r = if errors.is_empty() {
+            Ok(format!("{deleted} album(s) de « {artist} » supprimé(s) du disque."))
+        } else {
+            let failed = errors.len();
+            Err(format!("{deleted} album(s) de « {artist} » supprimé(s), {failed} en échec : {}", errors.join(" ; ")))
+        };
+        Event::OfflineAlbumsChanged(r)
+    });
 }

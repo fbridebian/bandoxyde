@@ -70,18 +70,18 @@ fn confirm_redownload(ui: &Ui, url: String, page: offline::DownloadedPage) {
     if page.root != current {
         body.push_str(&format!(" Il reste dans son dossier actuel, qui n'est plus le dossier de téléchargement ({}).", current.display()));
     }
-    let dialog = adw::MessageDialog::builder().transient_for(&ui.window).heading("Album déjà téléchargé").body(body.as_str()).build();
-    dialog.add_responses(&[("cancel", "Annuler"), ("download", "Télécharger à nouveau")]);
-    dialog.set_response_appearance("download", adw::ResponseAppearance::Suggested);
-    dialog.set_default_response(Some("cancel"));
-    dialog.set_close_response("cancel");
+    let window = ui.window.clone();
     let ui = ui.clone();
-    dialog.connect_response(None, move |_, resp| {
-        if resp == "download" {
+    confirm_dialog(
+        &window,
+        "Album déjà téléchargé",
+        &body,
+        "Télécharger à nouveau",
+        adw::ResponseAppearance::Suggested,
+        move || {
             start_download(vec![url.clone()], true, page.root.clone(), &ui);
-        }
-    });
-    dialog.present();
+        },
+    );
 }
 
 /// Choix du dossier de téléchargement mp3 (sélecteur de dossier) : enregistré dans ~/.config/bandoxyde/config.json.
@@ -159,19 +159,12 @@ fn confirm_batch_download(ui: &Ui, heading: &str, what: &str, urls: Vec<String>)
         return;
     }
     let body = batch_body(urls.len(), what, &ui.pages.offline_view.download_dir());
-    let dialog = adw::MessageDialog::builder().transient_for(&ui.window).heading(heading).body(body.as_str()).build();
-    dialog.add_responses(&[("cancel", "Annuler"), ("download", "Télécharger")]);
-    dialog.set_response_appearance("download", adw::ResponseAppearance::Suggested);
-    dialog.set_default_response(Some("cancel"));
-    dialog.set_close_response("cancel");
+    let window = ui.window.clone();
     let ui = ui.clone();
-    dialog.connect_response(None, move |_, resp| {
-        if resp == "download" {
-            let root = ui.pages.offline_view.download_dir();
-            start_download(urls.clone(), false, root, &ui);
-        }
+    confirm_dialog(&window, heading, &body, "Télécharger", adw::ResponseAppearance::Suggested, move || {
+        let root = ui.pages.offline_view.download_dir();
+        start_download(urls.clone(), false, root, &ui);
     });
-    dialog.present();
 }
 
 /// Télécharge, après confirmation, les albums d'un artiste (menu d'une ligne de liste ou de l'Explorer).

@@ -110,11 +110,9 @@ pub(crate) fn handle_local_action(ui: &Ui, download_local: &Rc<dyn Fn(String, Ve
 /// Boîte de dialogue « Renommer » d'une playlist locale.
 fn rename_playlist_dialog(window: &adw::ApplicationWindow, ev_tx: &async_channel::Sender<Event>, old: &str) {
     let entry = gtk::Entry::builder().placeholder_text("Nouveau nom").text(old).build();
-    let d = adw::MessageDialog::builder().transient_for(window).heading(format!("Renommer « {old} »")).extra_child(&entry).build();
-    d.add_responses(&[("cancel", "Annuler"), ("ok", "Renommer")]);
-    d.set_response_appearance("ok", adw::ResponseAppearance::Suggested);
-    d.set_default_response(Some("ok"));
-    d.set_close_response("cancel");
+    let d = action_dialog(window, &format!("Renommer « {old} »"), "", "Renommer", adw::ResponseAppearance::Suggested);
+    d.set_extra_child(Some(&entry));
+    d.set_default_response(Some(RESP_CONFIRM)); // Entrée valide le nom saisi (les autres boîtes ont « Annuler » par défaut)
     let old = old.to_string();
     d.connect_response(
         None,
@@ -122,7 +120,7 @@ fn rename_playlist_dialog(window: &adw::ApplicationWindow, ev_tx: &async_channel
             #[strong]
             ev_tx,
             move |_, r| {
-                if r != "ok" {
+                if r != RESP_CONFIRM {
                     return;
                 }
                 let new = entry.text().trim().to_string();

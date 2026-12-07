@@ -61,6 +61,9 @@ Lance seulement `cargo fmt --check` et `bash scripts/check-docs.sh` : ni l'un ni
   pages reçoivent cette copie en paramètre (`cfg: &Config`, `Config::effective_download_dir`). Pas de `config::load()` ni de `config::download_dir()` dans un
   `build_*` ni dans un gestionnaire du fil GTK : un thread de fond les lit (`make_rebuild_albums`), le résultat revient par `Event`.
 - Erreurs : `anyhow`, affichées à l'utilisateur avec `err_text` (`common.rs`, = `format!("{e:#}")`) : `.map_err(err_text)`.
+- Boîte de confirmation (« Annuler » et une action) : `confirm_dialog(parent, titre, texte, libellé, apparence, action)` (`common.rs`) ; `action_dialog`
+  quand la boîte porte un champ ou un autre gestionnaire (renommer). Pas de `adw::MessageDialog::builder()` recopié : « Annuler » y est déjà la
+  réponse par défaut et de fermeture, l'action est `Destructive` pour une suppression, `Suggested` sinon.
 - Travail de fond dans le binaire GTK : le fil principal ne bloque jamais, et chaque cas a son helper de `background.rs` (`spawn_event`,
   `spawn_events`, `spawn_guarded` / `DoneGuard`, `spawn_then`, `spawn_save`), jamais un `thread::spawn` écrit à la main (sauf les workers longs que `THREADS.md` énumère). Le choix du helper
   et les règles associées sont dans `THREADS.md`, section « Lancer un travail de fond dans l'interface ».
@@ -109,6 +112,7 @@ Lance seulement `cargo fmt --check` et `bash scripts/check-docs.sh` : ni l'un ni
 | Albums téléchargés (disque, index, tailles, pistes attendues) ; onglet Téléchargés (liste, tri, dossier, pastille « Incomplet ») | `offline/` ; `offline_page/` (`mod.rs` : vue et filtre ; `rows.rs` : lignes ; `folders.rs` : actions sur les dossiers) |
 | Sous-commandes du client terminal | `main.rs` (`USAGE` et aiguillage) ; `cli/` (une sous-commande par fichier ; `cli/args.rs` : `has_flag`, `flag_number`) |
 | Threads, verrous, ordre des verrous | `THREADS.md` |
+| Boîte de dialogue de confirmation (suppression, retéléchargement, déconnexion) ; renommage d'une playlist | `common.rs` (`confirm_dialog`, `action_dialog`) ; `local_playlists.rs` (`rename_playlist_dialog`) |
 | Ajout fréquent pas à pas (événement, sous-commande, onglet, téléchargement) | `docs/RECETTES.md` |
 | Compiler sans `rustup`, première compilation, test de fumée | `docs/ENVIRONNEMENT.md` |
 | Vérifier que la doc dit vrai (sans compiler) | `scripts/check-docs.sh` |
