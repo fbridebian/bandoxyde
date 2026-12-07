@@ -37,7 +37,8 @@ pub(super) fn new_download_button() -> gtk::Button {
 pub(super) fn build_filter_widgets() -> FilterWidgets {
     let sort = combo_of_labels(&SORTS.iter().map(|(_, l)| *l).collect::<Vec<_>>());
     sort.set_tooltip_text(Some("Tri"));
-    sort.set_selected(1); // best-sellers
+    // Tri d'emblée : celui de `DEFAULT_SORT`, retrouvé par son slug (et non par son rang dans `SORTS`).
+    sort.set_selected(SORTS.iter().position(|(slug, _)| *slug == DEFAULT_SORT).unwrap_or(0) as u32);
     let time = combo_of_labels(&TIME_WINDOWS.iter().map(|(_, l)| *l).collect::<Vec<_>>());
     time.set_tooltip_text(Some("Période"));
     // Tri / période côte à côte sur une seule ligne, à largeur égale.

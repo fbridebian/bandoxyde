@@ -11,6 +11,11 @@
 
 use crate::prelude::*;
 
+/// Intervalle du sondage périodique de la boucle audio (délai d'attente d'une commande).
+const TICK: Duration = Duration::from_millis(250);
+/// Idem tant qu'un téléchargement de piste est en cours : on reprend la main peu après sa fin, sans attendre un `TICK`.
+const LOAD_POLL: Duration = Duration::from_millis(50);
+
 /// Boucle du thread audio : elle possède le `Player` (pas `Send`), exécute les `Cmd` de l'interface et lui renvoie des `Event`.
 pub(crate) fn audio_thread(cmd_rx: mpsc::Receiver<Cmd>, ev_tx: async_channel::Sender<Event>) {
     // Une panique ici couperait la lecture sans rien dire : on prévient l'utilisateur (le thread ne redémarre pas).
@@ -73,12 +78,18 @@ fn report(player: &mut impl Playback, step: Progress, send: &impl Fn(Event)) -> 
     Ok(())
 }
 
-/// Reprend les téléchargements de pistes terminés et annonce la suite (piste démarrée, erreur, fin de file).
-fn on_load_progress(player: &mut impl Playback, send: &impl Fn(Event)) {
-    let step = player.poll_load();
+/// `report`, pour une étape que personne n'attend en retour (reprise d'un chargement, enchaînement automatique) : l'échec d'une
+/// demande est signalé ici par `Event::Error`.
+fn report_and_send_error(player: &mut impl Playback, step: Progress, send: &impl Fn(Event)) {
     if let Err(e) = report(player, step, send) {
         send(Event::Error(err_text(e)));
     }
+}
+
+/// Reprend les téléchargements de pistes terminés et annonce la suite (piste démarrée, erreur, fin de file).
+fn on_load_progress(player: &mut impl Playback, send: &impl Fn(Event)) {
+    let step = player.poll_load();
+    report_and_send_error(player, step, send);
 }
 
 /// Exécute une commande de l'interface. Une erreur du lecteur est renvoyée à l'appelant, qui la signale par `Event::Error`.
@@ -143,11 +154,6 @@ fn handle_cmd(player: &mut impl Playback, cmd: Cmd, send: &impl Fn(Event)) -> an
     Ok(())
 }
 
-/// Intervalle du sondage périodique de la boucle audio (délai d'attente d'une commande).
-const TICK: Duration = Duration::from_millis(250);
-/// Idem tant qu'un téléchargement de piste est en cours : on reprend la main peu après sa fin, sans attendre un `TICK`.
-const LOAD_POLL: Duration = Duration::from_millis(50);
-
 /// Sondage périodique (à chaque `TICK` sans commande) : piste enchaînée, fin de piste ou position à rafraîchir.
 fn on_tick(player: &mut impl Playback, send: &impl Fn(Event)) {
     match player.poll() {
@@ -168,9 +174,7 @@ fn on_tick(player: &mut impl Playback, send: &impl Fn(Event)) {
 /// Fin de piste : enchaînement automatique (repeat One = rejoue la piste), en sautant les flux illisibles ; fin de file sinon.
 fn on_track_ended(player: &mut impl Playback, send: &impl Fn(Event)) {
     let step = player.request_next(true);
-    if let Err(e) = report(player, step, send) {
-        send(Event::Error(err_text(e)));
-    }
+    report_and_send_error(player, step, send);
 }
 
 #[cfg(test)]

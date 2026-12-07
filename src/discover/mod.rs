@@ -24,7 +24,7 @@
 //! Les noms publics des sous-modules sont ré-exportés explicitement ci-dessous : un nouveau nom public doit être ajouté à la liste
 //! `pub use` correspondante, sinon il reste invisible hors du module.
 
-use crate::bandcamp::{self, Release};
+use crate::bandcamp::{self, json_text, Release};
 use crate::playlists::art_url_from_id;
 use anyhow::{anyhow, Result};
 use serde_json::Value;
@@ -41,6 +41,9 @@ pub use web::{
 
 /// Tris discover (slug, libellé). « Recommandés » (`rec`) est retiré : il ne fonctionne pas avec discover_web.
 pub const SORTS: &[(&str, &str)] = &[("new", "Nouveautés"), ("top", "Best-sellers")];
+
+/// Tri proposé d'emblée (un slug de `SORTS`) : celui de `DiscoverParams::default` et du sélecteur de l'Explorer.
+pub const DEFAULT_SORT: &str = "top";
 
 /// Fenêtres de temps proposées (jours, libellé). Le paramètre serveur `w` n'est pas fiable
 /// (seules 0/90/365 sont acceptées, les autres donnent 0 résultat) : le filtrage par
@@ -62,10 +65,6 @@ pub fn days_from_civil(y: i64, m: u32, d: u32) -> i64 {
 /// Date de sortie -> secondes epoch (approximatif, à la journée près).
 pub fn release_epoch(r: &Release) -> i64 {
     days_from_civil(r.year as i64, r.month, r.day) * 86_400
-}
-
-fn text(v: &Value, key: &str) -> Option<String> {
-    v.get(key).and_then(Value::as_str).map(str::to_string)
 }
 
 /// Percent-encoding minimal (le tag discover est un slug, mais restons sûrs).
@@ -99,7 +98,7 @@ pub struct DiscoverParams {
 
 impl Default for DiscoverParams {
     fn default() -> Self {
-        Self { genre: "all".into(), sort: "top".into(), page: 0, tag: String::new(), window_days: 0, geoname_id: 0 }
+        Self { genre: "all".into(), sort: DEFAULT_SORT.into(), page: 0, tag: String::new(), window_days: 0, geoname_id: 0 }
     }
 }
 
@@ -126,14 +125,14 @@ pub struct DiscoverPage {
 /// URL d'un item via `url_hints { subdomain, custom_domain, slug, item_type }`.
 fn url_from_hints(it: &Value) -> Option<String> {
     let h = it.get("url_hints")?;
-    let slug = text(h, "slug")?;
-    let path = match text(h, "item_type").as_deref() {
+    let slug = json_text(h, "slug")?;
+    let path = match json_text(h, "item_type").as_deref() {
         Some("t") => "track",
         _ => "album",
     };
-    let host = match text(h, "custom_domain").filter(|d| !d.is_empty()) {
+    let host = match json_text(h, "custom_domain").filter(|d| !d.is_empty()) {
         Some(d) => d,
-        None => format!("{}.bandcamp.com", text(h, "subdomain")?),
+        None => format!("{}.bandcamp.com", json_text(h, "subdomain")?),
     };
     Some(format!("https://{host}/{path}/{slug}"))
 }
@@ -163,7 +162,7 @@ pub fn parse_discover(raw: &str, page: u32) -> Result<DiscoverPage> {
     let mut items = vec![];
     if let Some(arr) = v.get("items").and_then(Value::as_array) {
         for it in arr {
-            let title = text(it, "primary_text").unwrap_or_default();
+            let title = json_text(it, "primary_text").unwrap_or_default();
             if title.is_empty() {
                 continue;
             }
@@ -171,12 +170,12 @@ pub fn parse_discover(raw: &str, page: u32) -> Result<DiscoverPage> {
             let Some(url) = url.filter(|u| bandcamp::is_https(u)) else { continue };
             items.push(DiscoverItem {
                 title,
-                artist: text(it, "secondary_text").unwrap_or_default(),
+                artist: json_text(it, "secondary_text").unwrap_or_default(),
                 url,
                 art_url: it.get("art_id").and_then(art_url_from_id),
-                location: text(it, "location_text").filter(|s| !s.is_empty()),
-                released: text(it, "publish_date").as_deref().and_then(bandcamp::parse_release),
-                genre: text(it, "genre_text").filter(|s| !s.is_empty()),
+                location: json_text(it, "location_text").filter(|s| !s.is_empty()),
+                released: json_text(it, "publish_date").as_deref().and_then(bandcamp::parse_release),
+                genre: json_text(it, "genre_text").filter(|s| !s.is_empty()),
             });
         }
     }

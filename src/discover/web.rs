@@ -1,8 +1,8 @@
 //! Discover de la page bandcamp.com/discover (`discover_web`, pagination par curseur), tags normalisés, et `discover_auto` qui l'essaie
 //! d'abord puis se replie sur l'ancienne API (`discover`).
 
-use super::{discover, text, DiscoverItem, DiscoverPage, DiscoverParams};
-use crate::bandcamp;
+use super::{discover, DiscoverItem, DiscoverPage, DiscoverParams};
+use crate::bandcamp::{self, json_text};
 use crate::diag;
 use crate::lock::lock_or_recover;
 use crate::playlists::art_url_from_id;
@@ -76,7 +76,7 @@ pub fn discover_web(p: &DiscoverParams, cursor: &str) -> Result<(DiscoverPage, O
 
 /// Texte non vide sous la clé `key` (`bandLocation` vaut `""` quand l'artiste n'a pas de lieu).
 fn non_empty(v: &Value, key: &str) -> Option<String> {
-    text(v, key).filter(|s| !s.is_empty())
+    json_text(v, key).filter(|s| !s.is_empty())
 }
 
 /// Analyse la réponse de discover_web. Ne lit que les champs vus dans une réponse réelle (`tests/fixtures/discover_web.json`) ; une réponse

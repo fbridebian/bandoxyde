@@ -1,8 +1,7 @@
 //! Recherche globale (`search`, `parse_search`) et albums d'un artiste (`artist_albums`, `parse_artist_albums`) : `SearchHit` et son
 //! genre (`ItemKind`).
 
-use super::text;
-use crate::bandcamp::{self, ItemKind};
+use crate::bandcamp::{self, json_text, ItemKind};
 use crate::playlists::art_url_from_id;
 use anyhow::Result;
 use serde_json::Value;
@@ -35,28 +34,28 @@ pub fn parse_search(raw: &str) -> Result<Vec<SearchHit>> {
     let mut out = vec![];
     if let Some(arr) = v.get("auto").and_then(|a| a.get("results")).and_then(Value::as_array) {
         for r in arr {
-            let kind = ItemKind::from_code(text(r, "type").and_then(|t| t.chars().next()).unwrap_or('a'));
-            let name = text(r, "name").unwrap_or_default();
+            let kind = ItemKind::from_code(json_text(r, "type").and_then(|t| t.chars().next()).unwrap_or('a'));
+            let name = json_text(r, "name").unwrap_or_default();
             if name.is_empty() {
                 continue;
             }
             // URL absolue, ou racine + chemin relatif, ou racine seule (artistes : pas de item_url_path).
-            let url = text(r, "item_url_path")
+            let url = json_text(r, "item_url_path")
                 .filter(|u| bandcamp::is_https(u))
                 .or_else(|| {
-                    let root = text(r, "item_url_root")?;
-                    let path = text(r, "item_url_path")?;
+                    let root = json_text(r, "item_url_root")?;
+                    let path = json_text(r, "item_url_path")?;
                     Some(format!("{}{}", root.trim_end_matches('/'), path))
                 })
-                .or_else(|| text(r, "item_url_root").filter(|u| bandcamp::is_https(u)));
+                .or_else(|| json_text(r, "item_url_root").filter(|u| bandcamp::is_https(u)));
             let Some(url) = url else { continue };
             out.push(SearchHit {
                 kind,
                 name,
-                band: text(r, "band_name").unwrap_or_default(),
+                band: json_text(r, "band_name").unwrap_or_default(),
                 url,
                 // art_id (albums/morceaux) ou img direct (artistes).
-                art_url: r.get("art_id").and_then(art_url_from_id).or_else(|| text(r, "img").filter(|u| bandcamp::is_https(u))),
+                art_url: r.get("art_id").and_then(art_url_from_id).or_else(|| json_text(r, "img").filter(|u| bandcamp::is_https(u))),
             });
         }
     }

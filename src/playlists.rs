@@ -10,7 +10,7 @@
 //! Ces points d'accès ne sont pas documentés officiellement : ils peuvent changer.
 
 use crate::account::Account;
-use crate::bandcamp::{self, Album, AlbumInfo, Track};
+use crate::bandcamp::{self, json_text, Album, AlbumInfo, Track};
 use anyhow::{anyhow, Context, Result};
 use serde_json::Value;
 
@@ -54,10 +54,6 @@ pub fn art_url_from_id(id: &serde_json::Value) -> Option<String> {
     Some(format!("https://f4.bcbits.com/img/a{id}_9.jpg"))
 }
 
-fn text(v: &Value, key: &str) -> Option<String> {
-    v.get(key).and_then(Value::as_str).map(str::to_string)
-}
-
 /// Analyse la réponse de `fan_collection/1/playlists`.
 pub fn parse_playlists_list(raw: &str) -> Result<PlaylistPage> {
     let v: Value = bandcamp::json_of(raw, "playlists")?;
@@ -67,12 +63,12 @@ pub fn parse_playlists_list(raw: &str) -> Result<PlaylistPage> {
     let mut items = vec![];
     if let Some(arr) = v.get("items").and_then(Value::as_array) {
         for it in arr {
-            let url = text(it, "itemUrl").unwrap_or_default();
+            let url = json_text(it, "itemUrl").unwrap_or_default();
             if url.is_empty() {
                 continue;
             }
             items.push(PlaylistSummary {
-                title: text(it, "title").unwrap_or_else(|| "(sans titre)".into()),
+                title: json_text(it, "title").unwrap_or_else(|| "(sans titre)".into()),
                 url,
                 art_url: it.get("imageId").and_then(art_url_from_id),
                 num_tracks: it.get("tracksSummary").and_then(|t| t.get("totalCount")).and_then(Value::as_u64).unwrap_or(0) as u32,
@@ -90,14 +86,14 @@ pub fn parse_playlist_page(html: &str, page_url: &str) -> Result<Playlist> {
         .ok_or_else(|| anyhow!("données PlaylistPage introuvables (playlist privée sans session ?)"))?;
     let v: Value = serde_json::from_str(&raw).context("JSON PlaylistPage invalide")?;
     let app = v.get("appData").context("appData absent")?;
-    let title = text(app, "title").unwrap_or_else(|| "(sans titre)".into());
+    let title = json_text(app, "title").unwrap_or_else(|| "(sans titre)".into());
     let curator = app
         .get("curator")
-        .and_then(|c| text(c, "name"))
-        .or_else(|| app.get("curator").and_then(|c| text(c, "username")))
+        .and_then(|c| json_text(c, "name"))
+        .or_else(|| app.get("curator").and_then(|c| json_text(c, "username")))
         .unwrap_or_default();
     let art_url = app.get("imageId").and_then(art_url_from_id);
-    let description = text(app, "description").filter(|s| !s.is_empty());
+    let description = json_text(app, "description").filter(|s| !s.is_empty());
 
     let tracks_val = app
         .get("tracklist")
@@ -112,19 +108,19 @@ pub fn parse_playlist_page(html: &str, page_url: &str) -> Result<Playlist> {
         // Sans streamUrl, la piste n'est pas écoutable en streaming : on la saute
         // (même comportement que pour un album dont une piste serait "achat seul").
         // Une adresse qui n'est pas en https est écartée de la même façon (voir `bandcamp::is_https`).
-        let Some(stream_url) = text(t, "streamUrl").filter(|u| bandcamp::is_https(u)) else { continue };
+        let Some(stream_url) = json_text(t, "streamUrl").filter(|u| bandcamp::is_https(u)) else { continue };
         let album = t.get("album");
-        let album_title = album.and_then(|a| text(a, "title")).unwrap_or_default();
-        let album_url = album.and_then(|a| text(a, "url")).filter(|u| bandcamp::is_https(u));
+        let album_title = album.and_then(|a| json_text(a, "title")).unwrap_or_default();
+        let album_url = album.and_then(|a| json_text(a, "url")).filter(|u| bandcamp::is_https(u));
         tracks.push(Track {
             number: (i + 1) as u32,
-            title: text(t, "title").unwrap_or_else(|| "(sans titre)".into()),
-            artist: text(t, "artistName").unwrap_or_default(),
+            title: json_text(t, "title").unwrap_or_else(|| "(sans titre)".into()),
+            artist: json_text(t, "artistName").unwrap_or_default(),
             album: if album_title.is_empty() { title.clone() } else { album_title },
             duration_secs: t.get("duration").and_then(Value::as_f64).unwrap_or(0.0),
             stream_url,
             quality: "mp3-128".to_string(),
-            url: text(t, "url").filter(|u| bandcamp::is_https(u)),
+            url: json_text(t, "url").filter(|u| bandcamp::is_https(u)),
             art_url: t.get("artId").and_then(art_url_from_id),
             album_url,
             local_file: None,

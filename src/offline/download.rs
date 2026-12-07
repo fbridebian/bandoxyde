@@ -5,7 +5,7 @@ use super::index::{load_index_for_update, save_index, IndexEntry};
 use super::paths::{album_dir_for, sanitize};
 use crate::bandcamp::{self, Album, Track};
 use crate::diag;
-use crate::fsutil::now_secs as now;
+use crate::fsutil::now_secs;
 use anyhow::{bail, Context, Result};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -171,7 +171,7 @@ pub fn download_album_with(album: &Album, root: &Path, progress: &mut dyn FnMut(
         dir: dir.clone(),
         title: album.info.title.clone(),
         artist: album.info.artist.clone(),
-        at: now(),
+        at: now_secs(),
         tracks: ok,
         expected: album.tracks.len(),
     };

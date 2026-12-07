@@ -4,7 +4,7 @@
 //! est servie tout de suite et rafraîchie en arrière-plan.
 
 use crate::bandcamp::{self, AlbumInfo};
-use crate::fsutil::{evict_oldest, load_json, now_secs as now, save_json, stable_hash, EvictCounter, EVICT_EVERY};
+use crate::fsutil::{evict_oldest, load_json, now_secs, save_json, stable_hash, EvictCounter, EVICT_EVERY};
 use crate::lock::lock_or_recover;
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
@@ -55,7 +55,7 @@ fn read(url: &str) -> Option<Entry> {
 
 fn write_in(base: &std::path::Path, url: &str, info: &AlbumInfo) -> Result<()> {
     let p = path_in(base, url);
-    let entry = Entry { at: now(), info: info.clone() };
+    let entry = Entry { at: now_secs(), info: info.clone() };
     // écriture atomique 0600 (tmp unique : deux threads de rafraîchissement peuvent viser la même URL)
     save_json(&p, &entry)?;
     if let Some(dir) = p.parent().filter(|_| EVICT.tick()) {
@@ -141,7 +141,7 @@ fn refresh(url: &str, identity: Option<&str>) {
 /// périmées), sinon téléchargées puis mises en cache.
 pub fn album_info(url: &str, identity: Option<&str>) -> Result<AlbumInfo> {
     if let Some(e) = read(url) {
-        if now().saturating_sub(e.at) >= FRESH_SECS {
+        if now_secs().saturating_sub(e.at) >= FRESH_SECS {
             refresh(url, identity);
         }
         return Ok(e.info);
@@ -259,7 +259,7 @@ mod tests {
         assert_eq!(e.info.tags, vec!["ambient", "drone"]);
         assert_eq!(e.info.art_url.as_deref(), Some("https://f4.bcbits.com/img/a123_10.jpg"));
         // entrée fraîche servie telle quelle, périmée rafraîchie : dans les deux cas on a l'info
-        assert!(now().saturating_sub(e.at) < FRESH_SECS);
+        assert!(now_secs().saturating_sub(e.at) < FRESH_SECS);
         // URL inconnue : pas de cache
         assert!(read_in(&d, "https://a.bandcamp.com/album/autre").is_none());
         let _ = fs::remove_dir_all(&d);

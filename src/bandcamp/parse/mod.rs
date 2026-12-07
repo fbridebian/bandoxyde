@@ -3,7 +3,7 @@
 //! - `tralbum.rs` : attribut `data-tralbum` (`tralbum_json`, types désérialisés, décodeurs de champs optionnels) ;
 //! - `page_meta.rs` : JSON-LD (`parse_ld`) et balises `<meta>` (`meta_content`) ;
 //! - `dates.rs` : `Release`, `parse_release` ;
-//! - ici : `Track` / `AlbumInfo` / `Album`, `parse_album`, `parse_album_info`, `describe_keys`, `unique_page_urls`, `json_of`.
+//! - ici : `Track` / `AlbumInfo` / `Album`, `parse_album`, `parse_album_info`, `describe_keys`, `unique_page_urls`, `json_of`, `json_text`.
 
 mod dates;
 mod page_meta;
@@ -25,6 +25,11 @@ use tralbum::{art_id_of, text_of, TrAlbum};
 /// Décode la réponse JSON `raw` d'un point d'accès ; si elle est illisible, l'erreur dit « réponse {what} illisible ».
 pub(crate) fn json_of<T: serde::de::DeserializeOwned>(raw: &str, what: &str) -> Result<T> {
     serde_json::from_str(raw).with_context(|| format!("réponse {what} illisible"))
+}
+
+/// Champ texte `key` d'un objet JSON (`None` s'il manque ou n'est pas une chaîne) : lecteur commun des analyses d'API (`discover`, `playlists`).
+pub(crate) fn json_text(v: &serde_json::Value, key: &str) -> Option<String> {
+    v.get(key).and_then(serde_json::Value::as_str).map(str::to_string)
 }
 
 /// Piste jouable : titre, artiste, durée, adresse du flux audio (`stream_url`) ou fichier local pour un album téléchargé.

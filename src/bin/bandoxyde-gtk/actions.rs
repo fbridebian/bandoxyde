@@ -271,7 +271,7 @@ fn make_request_discover(ui: &Ui) -> Rc<dyn Fn(u32, bool)> {
         // Lieu choisi dans les suggestions : filtré par le serveur (geoname_id). Sinon, le texte filtre côté client.
         let place = explorer_view.loc_id.get();
         let params = DiscoverParams {
-            sort: SORTS.get(si).map(|(s, _)| s.to_string()).unwrap_or_else(|| "top".into()),
+            sort: SORTS.get(si).map(|(s, _)| s.to_string()).unwrap_or_else(|| DEFAULT_SORT.into()),
             page,
             tag: explorer_view.tag.text().trim().to_string(),
             window_days: TIME_WINDOWS.get(ti).map(|(d, _)| *d).unwrap_or(0),

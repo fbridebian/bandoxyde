@@ -1,6 +1,6 @@
 //! `ItemKind` : le genre d'un élément Bandcamp (album, morceau, artiste). C'est la seule représentation du genre dans l'appli :
 //! résultats de recherche, éléments des listes du compte et lignes de l'Explorer. Le code d'une lettre (`a`, `t`, `b`) est celui des
-//! API Bandcamp. `page_kind` donne le genre de la page pointée par une URL.
+//! API Bandcamp. `page_kind` donne le genre de la page pointée par une URL (`path_kind` : d'après le seul chemin).
 
 use super::{is_bandcamp_host, is_https};
 
@@ -85,6 +85,12 @@ pub fn page_kind(url: &str) -> Option<ItemKind> {
     if !is_https(url) || !is_bandcamp_host(url) {
         return None;
     }
+    path_kind(url)
+}
+
+/// Comme `page_kind`, mais d'après le seul chemin : ni le schéma ni l'hôte ne sont contrôlés (le domaine personnel d'un artiste convient).
+/// Pour afficher une ligne ; pour décider d'ouvrir ou de charger une page, utilise `page_kind`.
+pub fn path_kind(url: &str) -> Option<ItemKind> {
     let rest = url.split_once("://")?.1;
     let path = rest.split_once('/')?.1.split(['?', '#']).next()?;
     let p = format!("/{path}");
@@ -144,5 +150,9 @@ mod tests {
         assert_eq!(page_kind("https://a.bandcamp.com/"), None);
         assert_eq!(page_kind("http://a.bandcamp.com/track/x"), None); // https exigé
         assert_eq!(page_kind("https://evil.com/track/x"), None);
+        // `path_kind` ne contrôle ni le schéma ni l'hôte : le domaine personnel d'un artiste donne son genre.
+        assert_eq!(path_kind("https://music.example.com/track/x?from=discover"), Some(ItemKind::Track));
+        assert_eq!(path_kind("https://music.example.com/album/y"), Some(ItemKind::Album));
+        assert_eq!(path_kind("https://music.example.com/"), None);
     }
 }

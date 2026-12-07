@@ -3,7 +3,7 @@
 //! modifier → écrire prend le verrou `store_lock`.
 
 use super::{clean_name, config_base, load_in, save_in, LocalEntry, LocalPlaylist};
-use crate::fsutil::now_secs as now;
+use crate::fsutil::now_secs;
 use anyhow::{bail, Context, Result};
 use std::path::Path;
 
@@ -14,7 +14,7 @@ pub(super) fn create_in(base: &Path, name: &str) -> Result<()> {
     if db.playlists.iter().any(|p| p.name == name) {
         bail!("la playlist « {name} » existe déjà");
     }
-    db.playlists.push(LocalPlaylist { name, entries: vec![], created_at: now() });
+    db.playlists.push(LocalPlaylist { name, entries: vec![], created_at: now_secs() });
     save_in(base, &db)
 }
 
@@ -31,7 +31,7 @@ pub(super) fn add_entry_in(base: &Path, name: &str, entry: LocalEntry, create_if
         if !create_if_missing {
             bail!("playlist « {name} » introuvable (crée-la d'abord)");
         }
-        db.playlists.push(LocalPlaylist { name: name.clone(), entries: vec![], created_at: now() });
+        db.playlists.push(LocalPlaylist { name: name.clone(), entries: vec![], created_at: now_secs() });
     }
     let Some(pl) = db.playlists.iter_mut().find(|p| p.name == name) else {
         bail!("playlist « {name} » introuvable"); // créée juste au-dessus si absente

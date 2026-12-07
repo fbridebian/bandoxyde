@@ -1,7 +1,6 @@
 //! Recherche de lieux (`geoname_search`) : `Place`, pour filtrer discover par localisation.
 
-use super::text;
-use crate::bandcamp;
+use crate::bandcamp::{self, json_text};
 use anyhow::{anyhow, Result};
 use serde_json::Value;
 
@@ -41,8 +40,8 @@ pub fn parse_places(raw: &str) -> Result<Vec<Place>> {
                 Value::Number(n) => n.as_u64()?,
                 _ => return None,
             };
-            let name = text(r, "name")?;
-            let fullname = text(r, "fullname").filter(|f| !f.is_empty()).unwrap_or_else(|| name.clone());
+            let name = json_text(r, "name")?;
+            let fullname = json_text(r, "fullname").filter(|f| !f.is_empty()).unwrap_or_else(|| name.clone());
             Some(Place { id, name, fullname })
         })
         .collect())

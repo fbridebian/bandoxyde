@@ -5,8 +5,8 @@ Mets cette liste à jour si tu ajoutes, renommes ou supprimes un module.
 
 - `src/bandcamp/` : accès à Bandcamp (testé : `cargo test`) — `http.rs` (agents `ureq`, en-têtes communs `with_session` / `with_site_form`, cadence des requêtes, nouvelles tentatives 429/503,
   garde-fous sur l'hôte du cookie, `MAX_REDIRECTS` : limite commune des redirections suivies à la main, téléchargements), `html.rs` (mini-outils HTML partagés : entités, attributs, contenu et texte d'un élément),
-  `parse/` (analyse des pages d'album, un fichier par rôle : `mod.rs` : `Track` / `Album` / `AlbumInfo`, assemblage, `describe_keys`, `json_of` : décodage d'une réponse JSON, message d'erreur commun ; `tralbum.rs` : `tralbum_json`, lecture unique de `data-tralbum`, et les types qu'il décode ; `page_meta.rs` : JSON-LD et balises `<meta>` ; `dates.rs` : `Release`, `parse_release` ; `tests.rs`) et `kind.rs` (`ItemKind` : album, morceau, artiste, le genre
-  partagé par la recherche, les listes du compte et l'Explorer) ;
+  `parse/` (analyse des pages d'album, un fichier par rôle : `mod.rs` : `Track` / `Album` / `AlbumInfo`, assemblage, `describe_keys`, `json_of` : décodage d'une réponse JSON, message d'erreur commun ; `json_text` : champ texte d'un objet JSON ; `tralbum.rs` : `tralbum_json`, lecture unique de `data-tralbum`, et les types qu'il décode ; `page_meta.rs` : JSON-LD et balises `<meta>` ; `dates.rs` : `Release`, `parse_release` ; `tests.rs`) et `kind.rs` (`ItemKind` : album, morceau, artiste, le genre
+  partagé par la recherche, les listes du compte et l'Explorer ; `page_kind` : genre d'une page Bandcamp, `path_kind` : le même d'après le seul chemin, pour une ligne d'affichage) ;
   `mod.rs` ré-exporte le tout (`bandcamp::fetch_page`, `bandcamp::Track`…) et assemble réseau + analyse (`fetch_album_auth`…)
 - `src/collect.rs` : ajout aux souhaits Bandcamp (`collect_item_cb`) et retrait (`uncollect_item_cb`) : identifiants de la page + crumb, testé sans réseau
 - `src/playlists.rs` : liste (`api/fan_collection/1/playlists`, cookie requis pour les privées) + détail

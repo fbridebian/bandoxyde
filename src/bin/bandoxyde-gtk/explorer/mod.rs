@@ -53,7 +53,8 @@ pub(crate) fn xrow_from_discover(it: &discover::DiscoverItem) -> ExplorerRow {
         sub,
         url: it.url.clone(),
         art: it.art_url.clone(),
-        kind: if it.url.contains("/track/") { ItemKind::Track } else { ItemKind::Album },
+        // Genre d'après le chemin seul : l'adresse peut être celle du domaine personnel de l'artiste (`page_kind` la refuserait).
+        kind: bandcamp::path_kind(&it.url).unwrap_or(ItemKind::Album),
     }
 }
 

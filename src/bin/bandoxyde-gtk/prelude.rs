@@ -3,7 +3,7 @@
 pub(crate) use adw::prelude::*;
 pub(crate) use bandoxyde::account::{Account, Fan, Item, ListKind};
 pub(crate) use bandoxyde::bandcamp::{self, Album, AlbumInfo, ItemKind, Track};
-pub(crate) use bandoxyde::discover::{self, DiscoverParams, SORTS, TIME_WINDOWS};
+pub(crate) use bandoxyde::discover::{self, DiscoverParams, DEFAULT_SORT, SORTS, TIME_WINDOWS};
 pub(crate) use bandoxyde::feed::{FeedPage, Story, StoryKind};
 pub(crate) use bandoxyde::library::{self, Msg};
 pub(crate) use bandoxyde::offline;
