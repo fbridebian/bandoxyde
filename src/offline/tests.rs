@@ -261,6 +261,39 @@ fn pages_telechargees_couvre_chaque_racine_et_la_premiere_l_emporte() {
 }
 
 #[test]
+fn album_telecharge_retrouve_dans_la_premiere_racine_qui_le_contient() {
+    let (new_root, old_root) = (tmp("load-roots-new"), tmp("load-roots-old"));
+    let (ancien, commun) = ("https://a.bandcamp.com/album/ancien", "https://a.bandcamp.com/album/commun");
+    let entry = |dir: &Path| IndexEntry { dir: dir.to_path_buf(), title: "T".into(), artist: "A".into(), at: 1, tracks: 1, expected: 0 };
+    let (dir_ancien, dir_commun_ancien, dir_commun_nouveau) = (old_root.join("x"), old_root.join("y"), new_root.join("z"));
+    fake_downloaded(&dir_ancien, ancien, "A", "Ancien");
+    fake_downloaded(&dir_commun_ancien, commun, "A", "Commun (ancien dossier)");
+    fake_downloaded(&dir_commun_nouveau, commun, "A", "Commun (nouveau dossier)");
+    let mut old = Index::default();
+    old.albums.insert(ancien.into(), entry(&dir_ancien));
+    old.albums.insert(commun.into(), entry(&dir_commun_ancien));
+    save_index(&old_root, &old).unwrap();
+    let mut new = Index::default();
+    new.albums.insert(commun.into(), entry(&dir_commun_nouveau));
+    save_index(&new_root, &new).unwrap();
+
+    let roots = vec![new_root.clone(), old_root.clone()];
+    // Un album resté dans l'ancien dossier est retrouvé, avec la racine qui l'a fourni.
+    let (album, root) = try_load_album_in_roots(ancien, &roots).unwrap();
+    assert_eq!(album.info.title, "Ancien");
+    assert_eq!(root, old_root.as_path());
+    // Présent dans les deux racines : la première l'emporte.
+    let (album, root) = try_load_album_in_roots(commun, &roots).unwrap();
+    assert_eq!(album.info.title, "Commun (nouveau dossier)");
+    assert_eq!(root, new_root.as_path());
+    // Absent partout, ou aucune racine : rien.
+    assert!(try_load_album_in_roots("https://a.bandcamp.com/album/absent", &roots).is_none());
+    assert!(try_load_album_in_roots(ancien, &[]).is_none());
+    let _ = fs::remove_dir_all(&new_root);
+    let _ = fs::remove_dir_all(&old_root);
+}
+
+#[test]
 fn find_local_track_avec_plusieurs_cles_d_index_par_album() {
     let root = tmp("several-keys");
     let dir = root.join("Noah").join("Lacunae");

@@ -76,23 +76,13 @@ pub(super) fn assemble(pl: &LocalPlaylist, resolved: &[(&LocalEntry, Result<Albu
     Ok(Album { info, tracks })
 }
 
-/// Recharge la page d'une entrée et estampille ses pistes de l'album d'origine.
-/// Si l'album a été téléchargé hors ligne, il est relu depuis le disque (pas de réseau).
+/// Recharge la page d'une entrée. Si l'album a été téléchargé hors ligne, il est relu depuis le disque (pas de réseau).
+/// L'estampille de l'album d'origine sur les pistes (`album_url`) est posée ensuite, pour toutes les entrées, par `assemble`.
 fn fetch_entry(e: &LocalEntry, identity: Option<&str>) -> Result<Album> {
-    for root in crate::offline::offline_roots() {
-        if let Some(a) = crate::offline::try_load_album(&e.url, &root) {
-            return Ok(a);
-        }
+    if let Some((a, _)) = crate::offline::try_load_album_in_roots(&e.url, &crate::offline::offline_roots()) {
+        return Ok(a);
     }
-    bandcamp::fetch_album_auth(&e.url, identity).map(|mut a| {
-        let au = e.album_url.clone().unwrap_or_else(|| e.url.clone());
-        for t in &mut a.tracks {
-            if t.album_url.is_none() {
-                t.album_url = Some(au.clone());
-            }
-        }
-        a
-    })
+    bandcamp::fetch_album_auth(&e.url, identity)
 }
 
 pub(super) fn load_as_album_in(base: &Path, name: &str, identity: Option<&str>) -> Result<Album> {

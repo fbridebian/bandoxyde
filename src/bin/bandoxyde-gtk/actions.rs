@@ -65,10 +65,8 @@ fn make_load_url(ui: &Ui) -> Rc<dyn Fn(String)> {
             // Album déjà téléchargé hors ligne ? -> lecture depuis le disque, sans réseau.
             // (Accès disque dans ce thread, pas dans celui de l'interface : un disque lent
             // ou un partage réseau ne doit pas figer la fenêtre.)
-            for root in offline::offline_roots() {
-                if let Some(album) = offline::try_load_album(&url, &root) {
-                    return Event::Tracks(Ok(album));
-                }
+            if let Some((album, _)) = offline::try_load_album_in_roots(&url, &offline::offline_roots()) {
+                return Event::Tracks(Ok(album));
             }
             // Le cookie n'est envoyé qu'aux domaines bandcamp.com (voir bandcamp::fetch_page).
             let r = bandcamp::fetch_album_auth(&url, identity.as_deref()).map_err(err_text);
@@ -377,7 +375,7 @@ fn fetch_albums(
     let roots = offline::offline_roots();
     let (mut albums, mut failed, mut last_err) = (vec![], 0_usize, None);
     for url in urls {
-        if let Some(a) = roots.iter().find_map(|r| offline::try_load_album(url, r)) {
+        if let Some((a, _)) = offline::try_load_album_in_roots(url, &roots) {
             albums.push(a);
             continue;
         }

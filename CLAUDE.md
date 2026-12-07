@@ -57,6 +57,8 @@ Lance seulement `cargo fmt --check` et `bash scripts/check-docs.sh` : ni l'un ni
   ensemble (requête authentifiée) : `session(&state)`, pas un `(identity(&state), state.fan.borrow().clone())` écrit à la main. Heure Unix : `now_secs()`
   (noyau, `fsutil.rs`), pas de `SystemTime::now().duration_since(UNIX_EPOCH)` écrit à la main (seule exception : la graine aléatoire de
   `Player::new`, qui veut des nanosecondes).
+- Album déjà téléchargé : `offline::try_load_album_in_roots(url, &offline::offline_roots())` (noyau, `offline/albums.rs` ; il rend aussi la racine qui l'a fourni), jamais
+  une boucle `for root in offline_roots()` écrite à la main : la règle « première racine qui contient l'album » reste à un seul endroit.
 - Adresse « https seulement » (flux, pochettes, liens à ouvrir, pages distantes) : `bandcamp::is_https(url)` (`bandcamp/http.rs`), jamais un
   `starts_with("https://")` écrit à la main : la règle reste cherchable (`grep -rn is_https src`) et ne change qu'à un endroit. Seuls `join_location` (adresse
   absolue en `http://` ou `https://`) et `is_bandcamp_host` (qui lit le schéma pour en extraire l'hôte) lisent le préfixe eux-mêmes.

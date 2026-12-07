@@ -57,6 +57,13 @@ pub fn try_load_album(page_url: &str, root: &Path) -> Option<Album> {
     album_from_dir(&entry.dir).ok()
 }
 
+/// Comme `try_load_album`, dans la première des `roots` (en général `offline_roots()`) qui contient `page_url` : l'album relu depuis le
+/// disque, avec la racine qui l'a fourni. Un album resté dans l'ancien dossier de téléchargement est donc retrouvé ; si deux racines
+/// le contiennent, celle passée en premier l'emporte.
+pub fn try_load_album_in_roots<'a>(page_url: &str, roots: &'a [PathBuf]) -> Option<(Album, &'a Path)> {
+    roots.iter().find_map(|root| try_load_album(page_url, root).map(|album| (album, root.as_path())))
+}
+
 /// Un album téléchargé, tel que listé dans l'onglet Téléchargés.
 #[derive(Debug, Clone)]
 pub struct OfflineAlbum {

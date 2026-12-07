@@ -20,11 +20,10 @@ fn announce(p: &Player) {
 
 pub(crate) fn play(url: String) -> Result<()> {
     // Album déjà téléchargé hors ligne ? -> lecture depuis le disque, sans réseau.
-    for root in offline::offline_roots() {
-        if let Some(album) = offline::try_load_album(&url, &root) {
-            println!("Lecture hors ligne depuis {} ({} piste(s))", root.display(), album.tracks.len());
-            return run_player(album);
-        }
+    let roots = offline::offline_roots();
+    if let Some((album, root)) = offline::try_load_album_in_roots(&url, &roots) {
+        println!("Lecture hors ligne depuis {} ({} piste(s))", root.display(), album.tracks.len());
+        return run_player(album);
     }
     println!("Chargement de {url} …");
     let identity = secrets::load();
