@@ -1,20 +1,20 @@
-//! Téléchargement hors ligne : un album est enregistré en mp3 dans un répertoire
-//! dédié (`~/.local/share/bandoxyde/music` par défaut, ou un dossier choisi), sous la forme
-//! `<root>/<Artiste>/<Album>/NN - Titre.mp3` + `cover.jpg` + `album.json` (infos complètes).
+//! Offline download: an album is saved as mp3 in a dedicated
+//! directory (`~/.local/share/bandoxyde/music` by default, or a chosen folder), in the form
+//! `<root>/<Artist>/<Album>/NN - Title.mp3` + `cover.jpg` + `album.json` (full info).
 //!
-//! Un index `<root>/index.json` associe les URL de page (album **et** chaque morceau)
-//! au dossier téléchargé : quand on sélectionne une telle URL, les pistes sont lues
-//! depuis le disque (`Track::local_file`), sans réseau.
+//! An index `<root>/index.json` maps page URLs (album **and** each track)
+//! to the downloaded folder: when such a URL is selected, the tracks are read
+//! from disk (`Track::local_file`), without network.
 //!
-//! Contenu (les noms publics sont ré-exportés explicitement ci-dessous : une nouvelle fonction ou un nouveau type public doit
-//! être ajouté à la liste `pub use` de son module ; les éléments `pub(super)` s'importent par leur chemin :
-//! `super::index::save_index`) :
-//! - `paths.rs` : dossiers (`offline_roots`, `prepare_download_dir` : chemin absolu, créé, accessible en écriture), noms sûrs
-//!   (`sanitize`), dossier d'un album (`album_dir_for`) ;
-//! - `index.rs` : `index.json` (`Index`, `IndexEntry` : dossier, pistes obtenues et attendues, `load_index`, `shared_index`, `is_downloaded`, `downloaded_dir`, `DownloadedPage`, `downloaded_pages`) ;
-//! - `download.rs` : écriture d'un album (`download_album`, qui rend un `DownloadedAlbum` : dossier, pistes obtenues, pistes en échec ; `download_album_with` ajoute un suivi piste par piste et l'annulation) ;
-//! - `albums.rs` : relecture (`album_from_dir`, `try_load_album`, `try_load_album_in_roots` : première racine qui contient l'album), liste de l'onglet Téléchargés (`OfflineAlbum` : taille, pistes attendues ;
-//!   `list_albums`, `sort_albums`), suppression (`delete_album`, `delete_albums`), file réunie (`combine_albums`), fichier local d'une piste (`find_local_track`).
+//! Contents (public names are re-exported explicitly below: a new public function or type must
+//! be added to the `pub use` list of its module; `pub(super)` items are imported by their path:
+//! `super::index::save_index`):
+//! - `paths.rs`: folders (`offline_roots`, `prepare_download_dir`: absolute path, created, writable), safe names
+//!   (`sanitize`), an album's folder (`album_dir_for`);
+//! - `index.rs`: `index.json` (`Index`, `IndexEntry`: folder, tracks obtained and expected, `load_index`, `shared_index`, `is_downloaded`, `downloaded_dir`, `DownloadedPage`, `downloaded_pages`);
+//! - `download.rs`: writing an album (`download_album`, which returns a `DownloadedAlbum`: folder, tracks obtained, failed tracks; `download_album_with` adds track-by-track progress and cancellation);
+//! - `albums.rs`: re-reading (`album_from_dir`, `try_load_album`, `try_load_album_in_roots`: first root that contains the album), Downloads tab list (`OfflineAlbum`: size, expected tracks;
+//!   `list_albums`, `sort_albums`), deletion (`delete_album`, `delete_albums`), merged queue (`combine_albums`), a track's local file (`find_local_track`).
 
 mod albums;
 mod download;

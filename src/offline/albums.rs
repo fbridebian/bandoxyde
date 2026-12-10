@@ -1,5 +1,5 @@
-//! Albums déjà téléchargés : relecture depuis le disque, liste de l'onglet Téléchargés, suppression, file réunie
-//! de plusieurs albums et recherche du fichier local d'une piste.
+//! Already downloaded albums: re-reading from disk, the Downloads tab's list, deletion, merged queue
+//! of several albums and lookup of a track's local file.
 
 use super::index::{load_index_for_update, save_index, shared_index, title_key, IndexEntry};
 use super::paths::MAX_ALBUM_JSON_BYTES;
@@ -10,21 +10,21 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// Chemin relatif qui reste à l'intérieur du dossier de l'album.
+/// Relative path that stays inside the album's folder.
 pub(super) fn is_safe_relative(p: &Path) -> bool {
     use std::path::Component;
     p.is_relative() && p.components().all(|c| matches!(c, Component::Normal(_)))
 }
 
-/// Reconstruit un album depuis son dossier téléchargé (`album.json` + fichiers locaux).
+/// Rebuilds an album from its downloaded folder (`album.json` + local files).
 pub fn album_from_dir(dir: &Path) -> Result<Album> {
     let raw = read_file_capped(&dir.join("album.json"), MAX_ALBUM_JSON_BYTES, "album.json")
-        .with_context(|| format!("{} : album.json inutilisable", dir.display()))?;
-    let mut album: Album = serde_json::from_slice(&raw).context("album.json illisible")?;
+        .with_context(|| format!("{}: album.json unreadable", dir.display()))?;
+    let mut album: Album = serde_json::from_slice(&raw).context("album.json unreadable")?;
     let mut tracks = vec![];
     for mut t in album.tracks {
         if let Some(f) = &t.local_file {
-            // album.json est un fichier ordinaire (modifiable) : jamais de chemin absolu ni de `..`.
+            // album.json is an ordinary (editable) file: never an absolute path or `..`.
             if !is_safe_relative(f) {
                 continue;
             }
@@ -36,10 +36,10 @@ pub fn album_from_dir(dir: &Path) -> Result<Album> {
         }
     }
     if tracks.is_empty() {
-        bail!("aucune piste sur disque dans {}", dir.display());
+        bail!("no track on disk in {}", dir.display());
     }
     album.tracks = tracks;
-    // Pochette locale prioritaire pour l'affichage hors ligne.
+    // Local cover takes priority for offline display.
     let cover = dir.join("cover.jpg");
     if cover.exists() {
         let u = file_url(&cover);
@@ -51,55 +51,55 @@ pub fn album_from_dir(dir: &Path) -> Result<Album> {
     Ok(album)
 }
 
-/// Si `page_url` a déjà été téléchargé dans `root`, renvoie l'album relu depuis le disque.
+/// If `page_url` has already been downloaded in `root`, returns the album re-read from disk.
 pub fn try_load_album(page_url: &str, root: &Path) -> Option<Album> {
     let entry = shared_index(root).albums.get(page_url)?.clone();
     album_from_dir(&entry.dir).ok()
 }
 
-/// Comme `try_load_album`, dans la première des `roots` (en général `offline_roots()`) qui contient `page_url` : l'album relu depuis le
-/// disque, avec la racine qui l'a fourni. Un album resté dans l'ancien dossier de téléchargement est donc retrouvé ; si deux racines
-/// le contiennent, celle passée en premier l'emporte.
+/// Like `try_load_album`, in the first of the `roots` (usually `offline_roots()`) that contains `page_url`: the album re-read from
+/// disk, with the root that provided it. An album left in the old download folder is therefore found; if two roots
+/// contain it, the one passed first wins.
 pub fn try_load_album_in_roots<'a>(page_url: &str, roots: &'a [PathBuf]) -> Option<(Album, &'a Path)> {
     roots.iter().find_map(|root| try_load_album(page_url, root).map(|album| (album, root.as_path())))
 }
 
-/// Un album téléchargé, tel que listé dans l'onglet Téléchargés.
+/// A downloaded album, as listed in the Downloads tab.
 #[derive(Debug, Clone)]
 pub struct OfflineAlbum {
     pub page_url: String,
     pub dir: PathBuf,
     pub title: String,
     pub artist: String,
-    /// Pistes obtenues (écrites sur le disque).
+    /// Tracks obtained (written to disk).
     pub tracks: usize,
-    /// Pistes annoncées par la page au téléchargement ; 0 si on ne le sait pas (voir `IndexEntry::expected`).
+    /// Tracks announced by the page at download time; 0 if unknown (see `IndexEntry::expected`).
     pub expected: usize,
-    /// Place prise sur le disque par les fichiers du dossier de l'album (octets).
+    /// Space taken on disk by the files of the album's folder (bytes).
     pub bytes: u64,
-    /// Date du téléchargement (secondes Unix, d'après l'index).
+    /// Download date (Unix seconds, from the index).
     pub at: u64,
-    /// Pochette locale (`file://…/cover.jpg`), si le dossier en contient une.
+    /// Local cover (`file://…/cover.jpg`), if the folder contains one.
     pub cover_url: Option<String>,
 }
 
 impl OfflineAlbum {
-    /// Téléchargé en partie : la page annonçait plus de pistes qu'il n'en a été obtenu. Faux quand on ne sait pas
-    /// combien en attendre (album téléchargé avant l'enregistrement de ce nombre).
+    /// Partly downloaded: the page announced more tracks than were obtained. False when we do not know
+    /// how many to expect (album downloaded before this number was recorded).
     pub fn is_partial(&self) -> bool {
         self.expected > self.tracks
     }
 }
 
-/// Place prise par les fichiers du dossier `dir` (un album est à plat : pistes, pochette, `album.json`). Illisible : 0.
+/// Space taken by the files of folder `dir` (an album is flat: tracks, cover, `album.json`). Unreadable: 0.
 fn dir_bytes(dir: &Path) -> u64 {
     let Ok(entries) = fs::read_dir(dir) else { return 0 };
     entries.filter_map(|e| e.ok()?.metadata().ok()).filter(|m| m.is_file()).map(|m| m.len()).sum()
 }
 
-/// Range les albums pour l'affichage, par artiste (nom plié par `text::fold`, comme le regroupement de l'interface : les albums
-/// d'un artiste se suivent). `recent_first` faux : artistes de A à Z, albums par titre. Vrai : l'artiste dont un album a été
-/// téléchargé le plus récemment d'abord, et ses albums du plus récent au plus ancien.
+/// Sorts the albums for display, by artist (name folded by `text::fold`, like the interface's grouping: an artist's
+/// albums follow each other). `recent_first` false: artists from A to Z, albums by title. True: the artist with an album
+/// downloaded most recently first, and their albums from newest to oldest.
 pub fn sort_albums(albums: &mut [OfflineAlbum], recent_first: bool) {
     if !recent_first {
         albums.sort_by_cached_key(|a| (crate::text::fold(&a.artist), a.title.to_lowercase(), a.dir.clone()));
@@ -117,23 +117,23 @@ pub fn sort_albums(albums: &mut [OfflineAlbum], recent_first: bool) {
     });
 }
 
-/// Rang d'une page d'index pour choisir celle qui représente un album : la page de l'album d'abord (pas celle d'un
-/// morceau), puis l'ordre alphabétique pour que le choix soit stable d'un appel à l'autre.
+/// Rank of an index page, to choose the one that represents an album: the album's page first (not a
+/// track's), then alphabetical order so the choice is stable from one call to the next.
 fn page_rank(url: &str) -> (bool, &str) {
     (crate::bandcamp::page_kind(url) != Some(crate::bandcamp::ItemKind::Album), url)
 }
 
-/// Albums téléchargés dans les `roots` (index de chaque racine), triés par artiste puis par titre (`sort_albums`).
-/// Les entrées dont le dossier a disparu ou n'a plus d'album.json sont ignorées ; un même dossier
-/// n'apparaît qu'une fois (album téléchargé via la page de l'album et via celle d'un morceau), avec pour
-/// `page_url` la page de l'album si l'index la connaît.
+/// Albums downloaded in the `roots` (index of each root), sorted by artist then by title (`sort_albums`).
+/// Entries whose folder has disappeared or no longer has an album.json are ignored; the same folder
+/// appears only once (album downloaded via the album's page and via a track's), with the album's
+/// page as `page_url` if the index knows it.
 pub fn list_albums(roots: &[PathBuf]) -> Vec<OfflineAlbum> {
     let mut seen = HashSet::new();
     let mut out = vec![];
     for root in roots {
         let idx = shared_index(root);
-        // L'index a une entrée par page (album + chaque morceau) : on les regroupe par dossier. Garder « la première
-        // vue » dépendrait de l'ordre de la table, qui change d'une lecture à l'autre.
+        // The index has one entry per page (album + each track): they are grouped by folder. Keeping “the first
+        // seen” would depend on the table order, which changes from one read to the next.
         let mut by_dir: HashMap<&Path, (&String, &IndexEntry)> = HashMap::new();
         for (url, e) in &idx.albums {
             by_dir
@@ -168,20 +168,20 @@ pub fn list_albums(roots: &[PathBuf]) -> Vec<OfflineAlbum> {
     out
 }
 
-/// Supprime du disque l'album téléchargé dans `dir` (dossier, pistes, pochette) et ses entrées dans l'index de chaque racine.
-/// Garde-fous : `dir` doit être **strictement à l'intérieur** d'une des `roots` et contenir un `album.json`
-/// (un index corrompu ne doit jamais pouvoir faire effacer un autre dossier).
+/// Deletes from disk the album downloaded in `dir` (folder, tracks, cover) and its entries in the index of each root.
+/// Guards: `dir` must be **strictly inside** one of the `roots` and contain an `album.json`
+/// (a corrupted index must never be able to cause another folder to be erased).
 pub fn delete_album(dir: &Path, roots: &[PathBuf]) -> Result<()> {
     if dir.exists() {
-        let canon = dir.canonicalize().with_context(|| format!("{} illisible", dir.display()))?;
+        let canon = dir.canonicalize().with_context(|| format!("{} unreadable", dir.display()))?;
         let inside = roots.iter().filter_map(|r| r.canonicalize().ok()).any(|r| canon != r && canon.starts_with(&r));
         if !inside {
-            bail!("{} n'est pas dans un dossier de téléchargement : suppression refusée", dir.display());
+            bail!("{} is not in a download folder: deletion refused", dir.display());
         }
         if !canon.join("album.json").is_file() {
-            bail!("{} ne ressemble pas à un album téléchargé (album.json absent) : suppression refusée", dir.display());
+            bail!("{} does not look like a downloaded album (album.json missing): deletion refused", dir.display());
         }
-        fs::remove_dir_all(&canon).with_context(|| format!("suppression de {} impossible", dir.display()))?;
+        fs::remove_dir_all(&canon).with_context(|| format!("cannot delete {}", dir.display()))?;
     }
     let _guard = crate::fsutil::store_lock();
     for root in roots {
@@ -195,9 +195,9 @@ pub fn delete_album(dir: &Path, roots: &[PathBuf]) -> Result<()> {
     Ok(())
 }
 
-/// Supprime plusieurs albums (tous ceux d'un artiste) : chaque dossier passe par les garde-fous de `delete_album`, et un
-/// échec n'interrompt pas les suivants. Renvoie le nombre d'albums supprimés et les erreurs rencontrées. Le dossier de
-/// l'artiste est retiré à son tour s'il est alors vide et strictement à l'intérieur d'une racine.
+/// Deletes several albums (all those of an artist): each folder goes through the guards of `delete_album`, and a
+/// failure does not interrupt the following ones. Returns the number of albums deleted and the errors encountered. The artist's
+/// folder is removed in turn if it is then empty and strictly inside a root.
 pub fn delete_albums(dirs: &[PathBuf], roots: &[PathBuf]) -> (usize, Vec<String>) {
     let (mut deleted, mut errors) = (0, vec![]);
     for dir in dirs {
@@ -213,17 +213,17 @@ pub fn delete_albums(dirs: &[PathBuf], roots: &[PathBuf]) -> (usize, Vec<String>
     for parent in parents {
         let Ok(p) = parent.canonicalize() else { continue };
         if canon_roots.iter().any(|r| p != *r && p.starts_with(r)) {
-            let _ = fs::remove_dir(&p); // échoue s'il reste des fichiers : le dossier est alors laissé tel quel
+            let _ = fs::remove_dir(&p); // fails if files remain: the folder is then left as is
         }
     }
     (deleted, errors)
 }
 
-/// Réunit plusieurs albums en une seule file (lecture de « tous les albums d'un artiste ») :
-/// en-tête au nom de `title`, pistes renumérotées à la suite. L'en-tête réuni n'a pas de page d'origine
-/// (`info.url` est vide, comme pour une playlist), mais chaque piste garde l'adresse de son propre album
-/// (`album_url`) : l'interface s'en sert pour que l'en-tête (♥, « + », téléchargement) suive l'album
-/// de la piste en cours de lecture.
+/// Merges several albums into a single queue (playing “all of an artist's albums”):
+/// header named `title`, tracks renumbered in sequence. The merged header has no source page
+/// (`info.url` is empty, as for a playlist), but each track keeps the address of its own album
+/// (`album_url`): the interface uses it so that the header (♥, “+”, download) follows the album
+/// of the track being played.
 pub fn combine_albums(title: &str, albums: Vec<Album>) -> Option<Album> {
     let mut it = albums.into_iter();
     let first = it.next()?;
@@ -253,20 +253,20 @@ pub fn combine_albums(title: &str, albums: Vec<Album>) -> Option<Album> {
     Some(Album { info, tracks })
 }
 
-/// Cherche sur disque (index des téléchargements) le fichier mp3 d'une piste chargée depuis le réseau.
+/// Looks on disk (download index) for the mp3 file of a track loaded from the network.
 ///
-/// Utilisée à la lecture, avant le réseau : l'album peut avoir été téléchargé
-/// alors que la file vient d'un clic en ligne (donc sans `local_file`). Un album est retenu si l'une des
-/// pages de la piste figure dans l'index, ou si son titre est celui de l'album de la piste ; la piste est
-/// ensuite retrouvée par titre (puis par numéro quand l'album a été identifié par son adresse).
+/// Used at playback, before the network: the album may have been downloaded
+/// while the queue comes from an online click (hence without `local_file`). An album is kept if one of the
+/// track's pages is in the index, or if its title is that of the track's album; the track is
+/// then found by title (then by number when the album was identified by its address).
 pub fn find_local_track(t: &Track, roots: &[PathBuf]) -> Option<PathBuf> {
     let norm = |s: &str| s.trim().to_lowercase();
     let (want_album, want_title) = (title_key(&t.album), norm(&t.title));
     for root in roots {
         let idx = shared_index(root);
-        // Dossiers candidats, chacun examiné une seule fois (l'index a une entrée par page : un même dossier y figure plusieurs fois).
-        // D'abord ceux des pages de la piste (recherche directe : la piste est alors aussi retrouvée par son numéro), puis ceux dont le
-        // titre d'album est celui de la piste (table inverse `Index::by_title` : par titre seulement). Pas de parcours de l'index.
+        // Candidate folders, each examined only once (the index has one entry per page: the same folder appears there several times).
+        // First those of the track's pages (direct lookup: the track is then also found by its number), then those whose
+        // album title is that of the track (reverse table `Index::by_title`: by title only). No traversal of the index.
         let mut candidates: Vec<(&Path, bool)> = Vec::new();
         for page in [t.url.as_deref(), t.album_url.as_deref()].into_iter().flatten() {
             if let Some(entry) = idx.albums.get(page) {

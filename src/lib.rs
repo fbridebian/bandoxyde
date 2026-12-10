@@ -1,6 +1,6 @@
-//! Noyau réutilisable : analyse Bandcamp, compte, lecteur audio.
-// `ureq::Error` pèse ~270 octets : les fermetures qui renvoient `Result<Response, ureq::Error>` (voir `bandcamp::call_with_retry`)
-// déclenchent ce lint, et le type vient de la dépendance.
+//! Reusable core: Bandcamp parsing, account, audio player.
+// `ureq::Error` weighs ~270 bytes: closures returning `Result<Response, ureq::Error>` (see `bandcamp::call_with_retry`)
+// trigger this lint, and the type comes from the dependency.
 #![allow(clippy::result_large_err)]
 pub mod account;
 pub mod bandcamp;

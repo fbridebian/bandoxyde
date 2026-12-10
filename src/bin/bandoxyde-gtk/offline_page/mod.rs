@@ -1,14 +1,14 @@
-//! Onglet Téléchargés : les albums téléchargés par l'appli, lisibles sans connexion Bandcamp. Une ligne dépliable par artiste, ses
-//! albums dessous ; ▶ lit, ⋮ (ou clic droit) ouvre le menu de la ligne (`make_offline_menu`, `list_menu/`). En tête : le dossier de
-//! téléchargement (ouvrir, changer), la recherche et l'ordre des artistes (A → Z ou dernier téléchargé, mémorisé dans `config.json`).
-//! Un album téléchargé en partie porte la pastille « Incomplet ». Les playlists locales ne sont pas ici : voir `playlists_page/`
-//! et `local_playlists.rs`.
+//! Downloads tab: the albums downloaded by the app, playable without a Bandcamp login. One expandable row per artist, their
+//! albums below; ▶ plays, ⋮ (or right click) opens the row menu (`make_offline_menu`, `list_menu/`). At the top: the download
+//! folder (open, change), the search and the artist order (A → Z or last downloaded, remembered in `config.json`).
+//! A partly downloaded album carries the “Incomplete” badge. Local playlists are not here: see `playlists_page/`
+//! and `local_playlists.rs`.
 //!
-//! Ce fichier porte la vue (`OfflineView`), les aides de texte (totaux, sous-titres), la construction de la page et le filtre. Le reste
-//! est dans deux sous-modules :
-//! - `rows.rs` : groupe d'un artiste et ligne d'un album (bouton ⋮, clic droit, pastille « Incomplet ») ;
-//! - `folders.rs` : actions sur les dossiers (`play_dirs`, `enqueue_dirs`, `open_folder`, `confirm_delete_album`,
-//!   `confirm_delete_artist`), ré-exportées ici.
+//! This file holds the view (`OfflineView`), the text helpers (totals, subtitles), the page construction and the filter. The rest
+//! is in two submodules:
+//! - `rows.rs`: an artist's group and an album's row (⋮ button, right click, “Incomplete” badge);
+//! - `folders.rs`: folder actions (`play_dirs`, `enqueue_dirs`, `open_folder`, `confirm_delete_album`,
+//!   `confirm_delete_artist`), re-exported here.
 
 use crate::prelude::*;
 use std::path::PathBuf;
@@ -19,110 +19,110 @@ mod rows;
 pub(crate) use folders::{confirm_delete_album, confirm_delete_artist, enqueue_dirs, open_folder, play_dirs};
 use rows::build_artist_group;
 
-/// Onglet « Téléchargés » : albums téléchargés par l'appli (disponibles sans connexion Bandcamp).
+/// “Downloads” tab: albums downloaded by the app (available without a Bandcamp login).
 pub(crate) struct OfflineView {
     pub(crate) page: gtk::ScrolledWindow,
-    /// Liste des artistes (le champ de filtre est câblé dans `build_offline_page`).
+    /// List of artists (the filter field is wired in `build_offline_page`).
     list: gtk::ListBox,
-    /// Ligne d'état : totaux (artistes, albums, pistes, taille sur le disque), ou résultat du filtre.
+    /// Status line: totals (artists, albums, tracks, size on disk), or the filter result.
     status: gtk::Label,
     pub(crate) search: gtk::SearchEntry,
-    /// « Changer… » : ouvre le sélecteur du dossier de téléchargement (câblé par `wire_offline`, qui a besoin de `Ui`).
+    /// “Change…”: opens the download folder chooser (wired by `wire_offline`, which needs `Ui`).
     pub(crate) change_btn: gtk::Button,
-    /// Menu des lignes (clic droit ou ⋮), posé après coup par `wire_offline` (il a besoin de `Ui`, construit après la page).
+    /// Row menu (right click or ⋮), set afterwards by `wire_offline` (it needs `Ui`, built after the page).
     pub(crate) menu: OfflineMenu,
-    /// Ligne « Dossier de téléchargement » : son sous-titre est le chemin courant.
+    /// “Download folder” row: its subtitle is the current path.
     folder_row: adw::ActionRow,
-    /// Dossier de téléchargement courant, lu en arrière-plan avec la liste (voir `Event::OfflineAlbums`). C'est la copie en mémoire
-    /// que tout le fil GTK consulte (`download_dir`) : jamais de relecture de `config.json` sur ce fil.
+    /// Current download folder, read in the background with the list (see `Event::OfflineAlbums`). It is the in-memory copy
+    /// that the whole GTK thread consults (`download_dir`): never a re-read of `config.json` on this thread.
     dir: Rc<RefCell<PathBuf>>,
-    /// Pages déjà téléchargées, dans `dir` ou dans une autre racine de lecture (URL → racine et dossier de l'album), lues avec la
-    /// liste (`downloaded_page`).
+    /// Pages already downloaded, in `dir` or in another reading root (URL → root and album folder), read with the
+    /// list (`downloaded_page`).
     downloaded: RefCell<HashMap<String, offline::DownloadedPage>>,
-    /// Ordre des artistes : dernier téléchargé d'abord (vrai) ou de A à Z (faux).
+    /// Artist order: last downloaded first (true) or A to Z (false).
     sort_recent: Cell<bool>,
-    /// Albums reçus du disque, tels quels : changer l'ordre reconstruit les lignes sans relire le disque.
+    /// Albums received from the disk, as is: changing the order rebuilds the rows without re-reading the disk.
     albums: RefCell<Vec<offline::OfflineAlbum>>,
-    /// Lignes d'artistes et d'albums construites, pour le filtre.
+    /// Built artist and album rows, for the filter.
     groups: Rc<RefCell<Vec<AlbumGroup>>>,
     ev_tx: async_channel::Sender<Event>,
     covers: Rc<CoverCache>,
 }
 
-/// Un artiste de l'onglet : ligne dépliable + ses albums (texte de filtre déjà passé par `fold`).
+/// An artist of the tab: expandable row + their albums (filter text already passed through `fold`).
 struct AlbumGroup {
     row: adw::ExpanderRow,
     artist: String,
     albums: Vec<AlbumRow>,
 }
 
-/// Une ligne d'album et ce qu'il faut pour le filtre et les totaux.
+/// An album row and what is needed for the filter and the totals.
 struct AlbumRow {
     row: adw::ActionRow,
-    /// Titre et artiste, passés par `fold`.
+    /// Title and artist, passed through `fold`.
     hay: String,
     tracks: usize,
     bytes: u64,
 }
 
-/// « 1 album », « 3 albums » (zéro : singulier, comme en français).
+/// “1 album”, “3 albums” (zero: plural).
 fn counted(n: usize, one: &str, many: &str) -> String {
-    format!("{n} {}", if n > 1 { many } else { one })
+    format!("{n} {}", if n == 1 { one } else { many })
 }
 
-/// Totaux de la ligne d'état : « 12 artistes · 34 albums · 412 pistes · 3,2 Go ».
+/// Status line totals: “12 artists · 34 albums · 412 tracks · 3.2 GB”.
 fn totals_text(artists: usize, albums: usize, tracks: usize, bytes: u64) -> String {
     format!(
         "{} · {} · {} · {}",
-        counted(artists, "artiste", "artistes"),
+        counted(artists, "artist", "artists"),
         counted(albums, "album", "albums"),
-        counted(tracks, "piste", "pistes"),
+        counted(tracks, "track", "tracks"),
         fmt_size(bytes)
     )
 }
 
-/// Sous-titre d'un album : pistes (« 7 pistes sur 9 » s'il est incomplet) et taille sur le disque.
+/// Subtitle of an album: tracks (“7 tracks of 9” if it is incomplete) and size on disk.
 fn album_subtitle(a: &offline::OfflineAlbum) -> String {
     let tracks = if a.is_partial() {
-        format!("{} sur {}", counted(a.tracks, "piste", "pistes"), a.expected)
+        format!("{} of {}", counted(a.tracks, "track", "tracks"), a.expected)
     } else {
-        counted(a.tracks, "piste", "pistes")
+        counted(a.tracks, "track", "tracks")
     };
     format!("{tracks} · {}", fmt_size(a.bytes))
 }
 
-/// Sous-titre d'un artiste : albums, pistes, taille, et le nombre d'albums incomplets s'il y en a.
+/// Subtitle of an artist: albums, tracks, size, and the number of incomplete albums if any.
 fn artist_subtitle(items: &[offline::OfflineAlbum]) -> String {
     let tracks: usize = items.iter().map(|a| a.tracks).sum();
     let bytes: u64 = items.iter().map(|a| a.bytes).sum();
     let partial = items.iter().filter(|a| a.is_partial()).count();
-    let mut s = format!("{} · {} · {}", counted(items.len(), "album", "albums"), counted(tracks, "piste", "pistes"), fmt_size(bytes));
+    let mut s = format!("{} · {} · {}", counted(items.len(), "album", "albums"), counted(tracks, "track", "tracks"), fmt_size(bytes));
     if partial > 0 {
-        s.push_str(&format!(" · {}", counted(partial, "incomplet", "incomplets")));
+        s.push_str(&format!(" · {}", counted(partial, "incomplete", "incomplete")));
     }
     s
 }
 
-/// Construit l'onglet Téléchargés : le dossier de téléchargement, la recherche, l'ordre et la liste des albums. `cfg` : la configuration
-/// lue une seule fois au démarrage (`main`) ; la page ne lit pas `config.json` (fil GTK).
+/// Builds the Downloads tab: the download folder, the search, the order and the album list. `cfg`: the configuration
+/// read once at startup (`main`); the page does not read `config.json` (GTK thread).
 pub(crate) fn build_offline_page(
     ev_tx: &async_channel::Sender<Event>,
     covers: &Rc<CoverCache>,
     cfg: &bandoxyde::config::Config,
 ) -> Rc<OfflineView> {
-    let (ev_tx, covers) = (ev_tx.clone(), covers.clone()); // valeurs possédées : `glib::clone!` ne s'applique pas à une référence
+    let (ev_tx, covers) = (ev_tx.clone(), covers.clone()); // owned values: `glib::clone!` does not apply to a reference
     let dir = Rc::new(RefCell::new(cfg.effective_download_dir()));
 
-    // --- Dossier de téléchargement : chemin courant, ouvrir, changer
+    // --- Download folder: current path, open, change
     let folder_row = adw::ActionRow::builder()
-        .title("Dossier de téléchargement")
+        .title("Download folder")
         .subtitle(glib::markup_escape_text(&dir.borrow().display().to_string()))
         .subtitle_selectable(true)
         .build();
     let change_btn = flat_label_button("Changer…");
     change_btn.set_valign(gtk::Align::Center);
-    change_btn.set_tooltip_text(Some("Choisir un autre dossier pour les prochains téléchargements"));
-    let open_btn = flat_icon_button("folder-open-symbolic", "Ouvrir le dossier de téléchargement dans le gestionnaire de fichiers");
+    change_btn.set_tooltip_text(Some("Choose another folder for the next downloads"));
+    let open_btn = flat_icon_button("folder-open-symbolic", "Open the download folder in the file manager");
     open_btn.set_valign(gtk::Align::Center);
     folder_row.add_suffix(&change_btn);
     folder_row.add_suffix(&open_btn);
@@ -138,21 +138,21 @@ pub(crate) fn build_offline_page(
         move |b| {
             let dir = dir.borrow().clone();
             if !dir.is_dir() {
-                let _ = ev_tx.try_send(Event::Info("Le dossier de téléchargement sera créé au premier téléchargement.".into()));
+                let _ = ev_tx.try_send(Event::Info("The download folder will be created on the first download.".into()));
                 return;
             }
             open_folder(b.root().and_downcast::<gtk::Window>().as_ref(), &ev_tx, &dir);
         }
     ));
 
-    // --- Recherche, ordre des artistes, état, liste
+    // --- Search, artist order, status, list
     let status = gtk::Label::builder().xalign(0.0).build();
     status.add_css_class("dim-label");
     status.add_css_class("caption");
-    let search = gtk::SearchEntry::builder().placeholder_text("Filtrer les albums (titre, artiste)…").hexpand(true).build();
-    let sort_dd = gtk::DropDown::from_strings(&["A → Z", "Dernier téléchargé"]);
+    let search = gtk::SearchEntry::builder().placeholder_text("Filter albums (title, artist)…").hexpand(true).build();
+    let sort_dd = gtk::DropDown::from_strings(&["A → Z", "Last downloaded"]);
     sort_dd.set_selected(u32::from(cfg.offline_sort_recent));
-    sort_dd.set_tooltip_text(Some("Ordre des artistes"));
+    sort_dd.set_tooltip_text(Some("Artist order"));
     let top = gtk::Box::new(gtk::Orientation::Horizontal, 6);
     top.append(&search);
     top.append(&sort_dd);
@@ -160,7 +160,7 @@ pub(crate) fn build_offline_page(
     list.add_css_class("boxed-list");
     list.set_selection_mode(gtk::SelectionMode::None);
     let placeholder = gtk::Label::new(Some(
-        "Aucun album téléchargé.\nUtilise le bouton de téléchargement de l'en-tête du lecteur ou « Télécharger (mp3) » dans le menu d'une ligne (Collection, Souhaits, Explorer).",
+        "No downloaded albums.\nUse the download button in the player header or “Download (mp3)” in a row's menu (Collection, Wishlist, Explorer).",
     ));
     placeholder.add_css_class("dim-label");
     placeholder.set_wrap(true);
@@ -197,7 +197,7 @@ pub(crate) fn build_offline_page(
         lv,
         move |_| lv.apply_filter()
     ));
-    // Ordre des artistes : mémorisé dans la config ; les lignes sont reconstruites depuis les albums déjà lus.
+    // Artist order: remembered in the config; the rows are rebuilt from the albums already read.
     sort_dd.connect_selected_notify(glib::clone!(
         #[strong]
         lv,
@@ -215,7 +215,7 @@ pub(crate) fn build_offline_page(
 }
 
 impl OfflineView {
-    /// Affiche les `albums` lus sur le disque et le dossier de téléchargement `dir`, et retient les pages déjà téléchargées
+    /// Shows the `albums` read from disk and the download folder `dir`, and remembers the already downloaded pages
     /// (`downloaded`, voir `Event::OfflineAlbums`).
     pub(crate) fn show(&self, albums: Vec<offline::OfflineAlbum>, dir: PathBuf, downloaded: HashMap<String, offline::DownloadedPage>) {
         self.folder_row.set_subtitle(&glib::markup_escape_text(&dir.display().to_string()));
@@ -225,25 +225,25 @@ impl OfflineView {
         self.refill();
     }
 
-    /// Dossier de téléchargement courant, d'après la dernière lecture en arrière-plan (aucun accès disque).
+    /// Current download folder, from the last background read (no disk access).
     pub(crate) fn download_dir(&self) -> PathBuf {
         self.dir.borrow().clone()
     }
 
-    /// Racine et dossier de l'album téléchargé pour cette page, dans le dossier de téléchargement courant OU dans un ancien (aucun
-    /// accès disque).
+    /// Root and folder of the album downloaded for this page, in the current download folder OR in an old one (no
+    /// disk access).
     pub(crate) fn downloaded_page(&self, page_url: &str) -> Option<offline::DownloadedPage> {
         self.downloaded.borrow().get(page_url).cloned()
     }
 
-    /// Dossier de l'album téléchargé pour cette page, où que ce soit (aucun accès disque).
+    /// Folder of the downloaded album for this page, wherever it is (no disk access).
     pub(crate) fn downloaded_dir(&self, page_url: &str) -> Option<PathBuf> {
         self.downloaded_page(page_url).map(|p| p.dir)
     }
 
-    /// Reconstruit les lignes : une ligne dépliable par artiste, ses albums dessous (un clic charge l'album depuis le disque et le
-    /// lit). La pochette de l'artiste est celle de son premier album ; celles des albums ne sont chargées qu'au premier dépliage de
-    /// l'artiste (mémoire et disque ménagés). Les artistes déjà dépliés le restent.
+    /// Rebuilds the rows: one expandable row per artist, their albums below (a click loads the album from disk and
+    /// plays it). The artist's cover is that of their first album; the albums' are only loaded on the artist's first expansion
+    /// (memory and disk spared). Artists already expanded stay expanded.
     fn refill(&self) {
         while let Some(child) = self.list.first_child() {
             self.list.remove(&child);
@@ -270,8 +270,8 @@ impl OfflineView {
     }
 }
 
-/// Filtre : un artiste reste affiché si son nom ou l'un de ses albums contient tous les mots de la requête ; si c'est son nom,
-/// tous ses albums restent affichés. Un filtre actif déplie les artistes retenus. Met aussi à jour la ligne d'état.
+/// Filter: an artist stays displayed if their name or one of their albums contains all the words of the query; if it is their name,
+/// all their albums stay displayed. An active filter expands the retained artists. Also updates the status line.
 fn apply_album_filter(search: &gtk::SearchEntry, groups: &RefCell<Vec<AlbumGroup>>, status: &gtk::Label) {
     let q = text::fold(search.text().trim());
     let words: Vec<&str> = q.split_whitespace().collect();
@@ -302,9 +302,9 @@ fn apply_album_filter(search: &gtk::SearchEntry, groups: &RefCell<Vec<AlbumGroup
     status.set_label(&if words.is_empty() {
         totals_text(n_artists, total, tracks, bytes)
     } else {
-        format!("{} sur {total} · {}", counted(shown, "album", "albums"), fmt_size(shown_bytes))
+        format!("{} of {total} · {}", counted(shown, "album", "albums"), fmt_size(shown_bytes))
     });
-    status.set_visible(total > 0); // liste vide : le message de la liste suffit
+    status.set_visible(total > 0); // empty list: the list's message is enough
 }
 
 #[cfg(test)]
@@ -312,16 +312,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn nombres_au_singulier_jusqu_a_un() {
-        assert_eq!(counted(0, "album", "albums"), "0 album");
+    fn counts_singular_only_for_one() {
+        assert_eq!(counted(0, "album", "albums"), "0 albums");
         assert_eq!(counted(1, "album", "albums"), "1 album");
         assert_eq!(counted(2, "album", "albums"), "2 albums");
     }
 
     #[test]
-    fn ligne_de_totaux_donne_artistes_albums_pistes_et_taille() {
-        assert_eq!(totals_text(12, 34, 412, 3_200_000_000), "12 artistes · 34 albums · 412 pistes · 3,2 Go");
-        assert_eq!(totals_text(1, 1, 1, 0), "1 artiste · 1 album · 1 piste · 0 o");
+    fn totals_line_gives_artists_albums_tracks_and_size() {
+        assert_eq!(totals_text(12, 34, 412, 3_200_000_000), "12 artists · 34 albums · 412 tracks · 3.2 GB");
+        assert_eq!(totals_text(1, 1, 1, 0), "1 artist · 1 album · 1 track · 0 B");
     }
 
     fn album(tracks: usize, expected: usize, bytes: u64) -> offline::OfflineAlbum {
@@ -339,12 +339,12 @@ mod tests {
     }
 
     #[test]
-    fn sous_titres_montrent_taille_et_pistes_manquantes() {
-        assert_eq!(album_subtitle(&album(9, 9, 54_300_000)), "9 pistes · 54,3 Mo");
-        assert_eq!(album_subtitle(&album(7, 9, 41_000_000)), "7 pistes sur 9 · 41,0 Mo");
-        assert_eq!(album_subtitle(&album(2, 0, 800)), "2 pistes · 800 o"); // nombre attendu inconnu : pas d'« incomplet »
+    fn subtitles_show_size_and_missing_tracks() {
+        assert_eq!(album_subtitle(&album(9, 9, 54_300_000)), "9 tracks · 54.3 MB");
+        assert_eq!(album_subtitle(&album(7, 9, 41_000_000)), "7 tracks of 9 · 41.0 MB");
+        assert_eq!(album_subtitle(&album(2, 0, 800)), "2 tracks · 800 B"); // expected count unknown: no “incomplete”
         let items = [album(9, 9, 1_000_000), album(7, 9, 2_000_000)];
-        assert_eq!(artist_subtitle(&items), "2 albums · 16 pistes · 3,0 Mo · 1 incomplet");
-        assert_eq!(artist_subtitle(&items[..1]), "1 album · 9 pistes · 1,0 Mo");
+        assert_eq!(artist_subtitle(&items), "2 albums · 16 tracks · 3.0 MB · 1 incomplete");
+        assert_eq!(artist_subtitle(&items[..1]), "1 album · 9 tracks · 1.0 MB");
     }
 }

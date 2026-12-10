@@ -1,7 +1,7 @@
-//! Client terminal `bandoxyde` : lit un album ou une playlist dans le terminal (commandes au clavier) et propose des
-//! sous-commandes (info, discover, compte, playlists du compte, playlists locales, téléchargement hors ligne).
-//! La logique vit dans le noyau (`src/lib.rs`) ; les sous-commandes sont dans `src/cli/`. Ce fichier ne garde que l'aide (`USAGE`) et
-//! l'aiguillage vers la bonne sous-commande.
+//! `bandoxyde` terminal client: plays an album or a playlist in the terminal (keyboard commands) and offers
+//! subcommands (info, discover, account, account playlists, local playlists, offline download).
+//! The logic lives in the core (`src/lib.rs`); the subcommands are in `src/cli/`. This file only keeps the help (`USAGE`) and
+//! the dispatch to the right subcommand.
 
 mod cli;
 
@@ -12,52 +12,52 @@ use cli::{
     location_cmd, login, offline_cmd, play, play_playlist, playlists_cmd, search_cmd,
 };
 
-/// Éléments par liste affichés par `bandoxyde account` sans `--count`.
+/// Items per list shown by `bandoxyde account` without `--count`.
 const DEFAULT_ACCOUNT_COUNT: u32 = 10;
 
-/// Playlists listées par `bandoxyde playlists` sans `--count`.
+/// Playlists listed by `bandoxyde playlists` without `--count`.
 const DEFAULT_PLAYLISTS_COUNT: u32 = 50;
 
-/// Pages du flux lues par `bandoxyde feed` sans `--pages`.
+/// Feed pages read by `bandoxyde feed` without `--pages`.
 const DEFAULT_FEED_PAGES: u32 = 1;
 
-const USAGE: &str = "usage :
-  bandoxyde <url d'album ou de morceau>   lire un album
-  bandoxyde login [--force]               enregistrer le cookie « identity » copié du navigateur (trousseau)
-  bandoxyde account [--debug] [--count N] afficher le compte, la collection et les souhaits
-  bandoxyde playlists [--count N]          lister les playlists (privées + publiques) du compte connecté
-  bandoxyde feed [--pages N] [--raw]       afficher le flux du compte (sorties des artistes suivis, suggestions) ; --raw : réponse brute
-  bandoxyde playlist <url>                 lire une playlist
-  bandoxyde local                          lister les playlists locales
-  bandoxyde local new <nom>                créer une playlist locale
-  bandoxyde local add <nom> <url>          ajouter un morceau (/track/…) ou un album (/album/…) — playlist créée si absente
-  bandoxyde local rm <nom> <url|n°>       retirer une entrée d'une playlist locale
-  bandoxyde local del <nom>                supprimer une playlist locale
-  bandoxyde local play <nom>               lire une playlist locale
-  bandoxyde local rename <old> <new>       renommer une playlist locale
-  bandoxyde local move <nom> <url|n°> <haut|bas>   déplacer une entrée dans la playlist
-  bandoxyde local move-pl <nom> <haut|bas>         déplacer une playlist dans la liste
-  bandoxyde download <url> [dossier]       télécharger un album en mp3 (dossier par défaut : voir `bandoxyde download-dir`)
-  bandoxyde download-dir [dossier]         voir / définir le dossier de téléchargement mp3 par défaut
-  bandoxyde offline [--max N]              pré-télécharger pochettes + infos de la collection (hors ligne)
-  bandoxyde search <texte> [a|t|b]         recherche globale Bandcamp (albums/morceaux/artistes)
-  bandoxyde artist <url-artiste> [nom]     albums et morceaux d'un artiste (sa page Bandcamp)
-  bandoxyde discover [genre] [--sort new|top] [--tag x] [--loc texte] [--days N] [--page N] [--raw|--legacy]
-  bandoxyde logout                        supprimer le cookie enregistré et les caches du compte
-  bandoxyde info <url>                    infos détectées sur une page (diagnostic)
-  bandoxyde location <url>                lieu lu sur la page de l'artiste + extraits du balisage (diagnostic du filtre « Lieu »)";
+const USAGE: &str = "usage:
+  bandoxyde <album or track url>                 play an album
+  bandoxyde login [--force]                      save the “identity” cookie copied from the browser (keyring)
+  bandoxyde account [--debug] [--count N]        show the account, the collection and the wishlist
+  bandoxyde playlists [--count N]                list the connected account's playlists (private + public)
+  bandoxyde feed [--pages N] [--raw]             show the account feed (releases from followed artists, suggestions); --raw: raw response
+  bandoxyde playlist <url>                       play a playlist
+  bandoxyde local                                list the local playlists
+  bandoxyde local new <name>                     create a local playlist
+  bandoxyde local add <name> <url>               add a track (/track/…) or an album (/album/…) — playlist created if missing
+  bandoxyde local rm <name> <url|n>              remove an entry from a local playlist
+  bandoxyde local del <name>                     delete a local playlist
+  bandoxyde local play <name>                    play a local playlist
+  bandoxyde local rename <old> <new>             rename a local playlist
+  bandoxyde local move <name> <url|n> <up|down>  move an entry within the playlist
+  bandoxyde local move-pl <name> <up|down>       move a playlist within the list
+  bandoxyde download <url> [dir]                 download an album as mp3 (default folder: see `bandoxyde download-dir`)
+  bandoxyde download-dir [dir]                   show / set the default mp3 download folder
+  bandoxyde offline [--max N]                    pre-download covers + info for the collection (offline)
+  bandoxyde search <text> [a|t|b]                global Bandcamp search (albums/tracks/artists)
+  bandoxyde artist <artist-url> [name]           albums and tracks of an artist (their Bandcamp page)
+  bandoxyde discover [genre] [--sort new|top] [--tag x] [--loc text] [--days N] [--page N] [--raw|--legacy]
+  bandoxyde logout                               delete the saved cookie and the account caches
+  bandoxyde info <url>                           info detected on a page (diagnostic)
+  bandoxyde location <url>                       location read from the artist page + markup excerpts (diagnostic for the “Location” filter)";
 
-/// Syntaxe de la sous-commande `cmd`, lue sur sa ligne de `USAGE` (sans la description, séparée de la syntaxe par deux espaces au moins) :
-/// la syntaxe n'est écrite qu'à un seul endroit, les messages d'usage ne peuvent plus s'en écarter.
+/// Syntax of subcommand `cmd`, read from its `USAGE` line (without the description, separated from the syntax by at least two spaces):
+/// the syntax is written in one place only, so usage messages can no longer drift from it.
 fn usage_syntax(cmd: &str) -> &'static str {
     let prefix = format!("bandoxyde {cmd} ");
     USAGE.lines().map(str::trim).find(|l| l.starts_with(&prefix)).map(|l| l.split("  ").next().unwrap_or(l)).unwrap_or("bandoxyde")
 }
 
-/// Argument obligatoire n° `i` de `args` (0 : le nom de la sous-commande) ; s'il manque, l'erreur est « usage : » suivi de la ligne de
-/// `USAGE` de `cmd`.
+/// Required argument no. `i` of `args` (0: the subcommand name); if it is missing, the error is “usage:” followed by the `USAGE` line of
+/// `cmd`.
 fn required_arg<'a>(args: &'a [String], i: usize, cmd: &str) -> Result<&'a String> {
-    args.get(i).ok_or_else(|| anyhow!("usage : {}", usage_syntax(cmd)))
+    args.get(i).ok_or_else(|| anyhow!("usage: {}", usage_syntax(cmd)))
 }
 
 fn main() -> Result<()> {
@@ -72,12 +72,12 @@ fn main() -> Result<()> {
         Some("login") => login(has_flag(&args, &["--force"])),
         Some("logout") => {
             let cookie = secrets::delete();
-            library::clear(); // même nettoyage que l'interface : listes, tags, lieux, infos d'album et pochettes du compte
+            library::clear(); // same cleanup as the interface: lists, tags, locations, album infos and covers of the account
             if let Err(e) = cookie {
-                println!("Caches du compte effacés.");
-                return Err(e); // le cookie, lui, est peut-être resté : ne pas annoncer une déconnexion réussie
+                println!("Account caches cleared.");
+                return Err(e); // the cookie may still be there: do not announce a successful logout
             }
-            println!("Cookie supprimé ; caches du compte effacés.");
+            println!("Cookie deleted; account caches cleared.");
             Ok(())
         }
         Some("account") => account_cmd(has_flag(&args, &["--debug"]), flag_number(&args, &["--count"]).unwrap_or(DEFAULT_ACCOUNT_COUNT)),
@@ -91,9 +91,9 @@ fn main() -> Result<()> {
         Some("discover") => discover_cmd(&args[1..]),
         Some("artist") => artist_cmd(&args[1..]),
         Some("offline") => offline_cmd(flag_number(&args, &["--max", "--count"]).unwrap_or(library::DEFAULT_PREFETCH_MAX)),
-        // Une adresse (http ou https) se lit comme un album ; tout autre mot est une commande inconnue (faute de frappe).
+        // A URL (http or https) is read as an album; any other word is an unknown command (typo).
         Some(url) if url.starts_with("https://") || url.starts_with("http://") => play(url.to_string()),
-        Some(other) => bail!("commande inconnue : « {other} »\n\n{USAGE}"),
+        Some(other) => bail!("unknown command: “{other}”\n\n{USAGE}"),
     }
 }
 
@@ -102,19 +102,19 @@ mod tests {
     use super::*;
 
     #[test]
-    fn syntaxe_lue_sur_la_ligne_de_usage() {
+    fn syntax_read_from_the_usage_line() {
         assert_eq!(usage_syntax("info"), "bandoxyde info <url>");
         assert_eq!(usage_syntax("location"), "bandoxyde location <url>");
         assert_eq!(usage_syntax("playlist"), "bandoxyde playlist <url>");
-        // `download` ne se confond pas avec `download-dir`.
-        assert_eq!(usage_syntax("download"), "bandoxyde download <url> [dossier]");
+        // `download` is not confused with `download-dir`.
+        assert_eq!(usage_syntax("download"), "bandoxyde download <url> [dir]");
     }
 
     #[test]
-    fn argument_obligatoire_manquant_donne_l_usage() {
+    fn missing_required_argument_gives_the_usage() {
         let args = vec!["info".to_string()];
         let err = required_arg(&args, 1, "info").unwrap_err();
-        assert_eq!(err.to_string(), "usage : bandoxyde info <url>");
+        assert_eq!(err.to_string(), "usage: bandoxyde info <url>");
         let args = vec!["info".to_string(), "https://x.bandcamp.com/album/y".to_string()];
         assert_eq!(required_arg(&args, 1, "info").unwrap(), "https://x.bandcamp.com/album/y");
     }

@@ -1,31 +1,31 @@
-//! Actions déclenchées par l'interface : chargements en arrière-plan (albums, playlists, listes,
-//! recherche, découverte). Chacune est une fermeture partageable (`Rc<dyn Fn>`).
+//! Actions triggered by the interface: background loads (albums, playlists, lists,
+//! search, discovery). Each one is a shareable closure (`Rc<dyn Fn>`).
 
 use crate::prelude::*;
 
 #[derive(Clone)]
 pub(crate) struct Actions {
     pub(crate) load_url: Rc<dyn Fn(String)>,
-    /// Lit tous les albums d'un artiste (nom, adresses des pages) en une seule file.
+    /// Plays all of an artist's albums (name, page addresses) in a single queue.
     pub(crate) load_artist: Rc<dyn Fn(String, Vec<String>)>,
-    /// Ajoute des albums (nom du groupe, adresses des pages) à la fin de la file, sans la remplacer.
+    /// Adds albums (group name, page addresses) to the end of the queue, without replacing it.
     pub(crate) enqueue: Rc<dyn Fn(String, Vec<String>)>,
     pub(crate) load_playlist: Rc<dyn Fn(String)>,
-    /// Lit les pistes d'une playlist du compte dépliée dans l'onglet Playlists (une requête par playlist, au premier dépliage).
+    /// Reads the tracks of an account playlist expanded in the Playlists tab (one request per playlist, on first expansion).
     pub(crate) load_playlist_tracks: Rc<dyn Fn(String)>,
-    /// Télécharge les albums d'une playlist du compte (adresse de la playlist) : lecture de la page, confirmation, puis lot.
+    /// Downloads the albums of an account playlist (playlist address): page read, confirmation, then batch.
     pub(crate) download_playlist: Rc<dyn Fn(String)>,
-    /// Relit les albums téléchargés (onglet Téléchargés).
+    /// Re-reads the downloaded albums (Downloads tab).
     pub(crate) rebuild_albums: Rc<dyn Fn()>,
-    /// Lit une playlist locale (son nom) comme un album.
+    /// Plays a local playlist (its name) as an album.
     pub(crate) play_local: Rc<dyn Fn(String)>,
-    /// Télécharge, après confirmation, les albums d'une playlist locale (son nom, adresses des pages des albums).
+    /// Downloads, after confirmation, the albums of a local playlist (its name, album page addresses).
     pub(crate) download_local: Rc<dyn Fn(String, Vec<String>)>,
-    /// Relit les playlists locales (celles de l'onglet Playlists).
+    /// Re-reads the local playlists (those of the Playlists tab).
     pub(crate) rebuild_playlists: Rc<dyn Fn()>,
     pub(crate) request: Rc<dyn Fn(ListKind, bool)>,
     pub(crate) request_playlists: Rc<dyn Fn(bool)>,
-    /// Lit une page du flux (onglet Flux) : `true` = la suivante (« Charger plus »), `false` = les plus récentes.
+    /// Reads a page of the feed (Feed tab): `true` = the next one (“Load more”), `false` = the most recent ones.
     pub(crate) request_feed: Rc<dyn Fn(bool)>,
     pub(crate) request_discover: Rc<dyn Fn(u32, bool)>,
     pub(crate) request_search: Rc<dyn Fn(String)>,
@@ -33,7 +33,7 @@ pub(crate) struct Actions {
 }
 
 impl Actions {
-    /// Assemble toutes les actions (une fonction `make_*` chacune) à partir des widgets de `ui`.
+    /// Assembles all the actions (one `make_*` function each) from the widgets of `ui`.
     pub(crate) fn new(ui: &Ui) -> Actions {
         Actions {
             load_url: make_load_url(ui),
@@ -62,20 +62,20 @@ fn make_load_url(ui: &Ui) -> Rc<dyn Fn(String)> {
         ui.set_loading(true);
         let identity = identity(&ui.state);
         spawn_event(&ui.ev_tx, move || {
-            // Album déjà téléchargé hors ligne ? -> lecture depuis le disque, sans réseau.
-            // (Accès disque dans ce thread, pas dans celui de l'interface : un disque lent
-            // ou un partage réseau ne doit pas figer la fenêtre.)
+            // Album already downloaded for offline use? -> playback from disk, without network.
+            // (Disk access in this thread, not in the interface's: a slow disk
+            // or a network share must not freeze the window.)
             if let Some((album, _)) = offline::try_load_album_in_roots(&url, &offline::offline_roots()) {
                 return Event::Tracks(Ok(album));
             }
-            // Le cookie n'est envoyé qu'aux domaines bandcamp.com (voir bandcamp::fetch_page).
+            // The cookie is only sent to bandcamp.com domains (see bandcamp::fetch_page).
             let r = bandcamp::fetch_album_auth(&url, identity.as_deref()).map_err(err_text);
             Event::Tracks(r)
         });
     })
 }
 
-/// Tous les albums d'un artiste de Collection / Souhaits, réunis en une file sous son nom (voir `fetch_albums`).
+/// All the albums of a Collection / Wishlist artist, merged into one queue under their name (see `fetch_albums`).
 fn make_load_artist(ui: &Ui) -> Rc<dyn Fn(String, Vec<String>)> {
     let ui = ui.clone();
     Rc::new(move |name: String, urls: Vec<String>| {
@@ -85,7 +85,7 @@ fn make_load_artist(ui: &Ui) -> Rc<dyn Fn(String, Vec<String>)> {
     })
 }
 
-/// Mêmes albums, mais ajoutés à la fin de la file en cours (menu contextuel des listes).
+/// Same albums, but added to the end of the current queue (lists' context menu).
 fn make_enqueue(ui: &Ui) -> Rc<dyn Fn(String, Vec<String>)> {
     let Ui { ev_tx, state, .. } = ui.clone();
     Rc::new(move |name: String, urls: Vec<String>| {
@@ -114,7 +114,7 @@ fn make_load_playlist_tracks(ui: &Ui) -> Rc<dyn Fn(String)> {
     let Ui { ev_tx, state, pages: PageViews { pl_view, .. }, .. } = ui.clone();
     Rc::new(move |url: String| {
         let Some(id) = identity(&state) else { return };
-        // Déjà demandée (ou déjà lue) : le résultat est dans les lignes de la playlist.
+        // Already requested (or already read): the result is in the playlist's rows.
         if !pl_view.requested.borrow_mut().insert(url.clone()) {
             return;
         }
@@ -125,8 +125,8 @@ fn make_load_playlist_tracks(ui: &Ui) -> Rc<dyn Fn(String)> {
     })
 }
 
-/// Albums d'une playlist du compte à télécharger : la page de la playlist est lue dans un thread (une requête, avec le cookie
-/// pour les privées), puis `Event::PlaylistAlbums` ouvre la confirmation.
+/// Albums of an account playlist to download: the playlist's page is read in a thread (one request, with the cookie
+/// for private ones), then `Event::PlaylistAlbums` opens the confirmation.
 fn make_download_playlist(ui: &Ui) -> Rc<dyn Fn(String)> {
     let Ui { ev_tx, state, .. } = ui.clone();
     Rc::new(move |url: String| {
@@ -134,7 +134,7 @@ fn make_download_playlist(ui: &Ui) -> Rc<dyn Fn(String)> {
             let _ = ev_tx.try_send(Event::ShowLogin);
             return;
         };
-        let _ = ev_tx.try_send(Event::Info("Lecture de la playlist…".into()));
+        let _ = ev_tx.try_send(Event::Info("Reading the playlist…".into()));
         spawn_event(&ev_tx, move || {
             let r = Account::new(&id).playlist(&url).map(|pl| (pl.title.clone(), pl.album_urls())).map_err(err_text);
             Event::PlaylistAlbums(r)
@@ -142,14 +142,14 @@ fn make_download_playlist(ui: &Ui) -> Rc<dyn Fn(String)> {
     })
 }
 
-/// Albums d'une playlist locale à télécharger : les adresses sont déjà connues (`offline_playlists::album_urls`), seule la confirmation
+/// Albums of a local playlist to download: the addresses are already known (`offline_playlists::album_urls`), only the confirmation
 /// reste.
 fn make_download_local(ui: &Ui) -> Rc<dyn Fn(String, Vec<String>)> {
     let ui = ui.clone();
-    Rc::new(move |name: String, urls: Vec<String>| download_playlist_albums(&ui, &format!("la playlist locale « {name} »"), urls))
+    Rc::new(move |name: String, urls: Vec<String>| download_playlist_albums(&ui, &format!("the local playlist “{name}”"), urls))
 }
 
-/// Lit une playlist locale (par son nom) comme un album.
+/// Plays a local playlist (by its name) as an album.
 fn make_play_local(ui: &Ui) -> Rc<dyn Fn(String)> {
     let ui = ui.clone();
     Rc::new(move |name: String| {
@@ -162,23 +162,23 @@ fn make_play_local(ui: &Ui) -> Rc<dyn Fn(String)> {
     })
 }
 
-/// Onglet Téléchargés : l'index, les dossiers des albums (tailles) et la config sont lus dans un thread (disque), le résultat arrive
-/// par `Event::OfflineAlbums` (qui sert aussi de copie en mémoire du dossier de téléchargement et des pages téléchargées, voir `OfflineView`). Appelée seulement quand des albums téléchargés ont changé (téléchargement, suppression, autre dossier),
-/// jamais pour une playlist.
+/// Downloads tab: the index, the album folders (sizes) and the config are read in a thread (disk), the result arrives
+/// through `Event::OfflineAlbums` (which also serves as the in-memory copy of the download folder and downloaded pages, see `OfflineView`). Called only when downloaded albums have changed (download, deletion, other folder),
+/// never for a playlist.
 fn make_rebuild_albums(ui: &Ui) -> Rc<dyn Fn()> {
     let ev_tx = ui.ev_tx.clone();
     Rc::new(move || {
         spawn_event(&ev_tx, || {
             let dir = bandoxyde::config::download_dir();
-            let roots = offline::offline_roots(); // mêmes racines que la liste et la lecture : un album resté dans l'ancien dossier compte
+            let roots = offline::offline_roots(); // same roots as the list and playback: an album left in the old folder counts
             Event::OfflineAlbums { albums: offline::list_albums(&roots), downloaded: offline::downloaded_pages(&roots), dir }
         });
     })
 }
 
-/// Playlists locales : le fichier JSON est lu dans un thread, puis `Event::LocalPlaylists` remplace les lignes de l'onglet Playlists
-/// (voir `PlaylistView::replace_local` : playlists ouvertes mémorisées). Chaque demande ouvre une nouvelle génération : le gestionnaire
-/// écarte la lecture périmée si deux demandes se suivent de près.
+/// Local playlists: the JSON file is read in a thread, then `Event::LocalPlaylists` replaces the Playlists tab's rows
+/// (see `PlaylistView::replace_local`: open playlists remembered). Each request opens a new generation: the handler
+/// drops the stale read if two requests follow each other closely.
 fn make_rebuild_playlists(ui: &Ui) -> Rc<dyn Fn()> {
     let Ui { ev_tx, pages: PageViews { pl_view, .. }, .. } = ui.clone();
     Rc::new(move || {
@@ -190,7 +190,7 @@ fn make_rebuild_playlists(ui: &Ui) -> Rc<dyn Fn()> {
     })
 }
 
-/// Synchronise la Collection ou les Souhaits (`full` : relecture complète plutôt qu'incrémentale).
+/// Syncs the Collection or the Wishlist (`full`: full re-read rather than incremental).
 fn make_request(ui: &Ui) -> Rc<dyn Fn(ListKind, bool)> {
     let Ui { state, ev_tx, pages: PageViews { col_view, wish_view, .. }, .. } = ui.clone();
     Rc::new(move |kind: ListKind, full: bool| {
@@ -203,7 +203,7 @@ fn make_request(ui: &Ui) -> Rc<dyn Fn(ListKind, bool)> {
         lv.refresh_btn.set_sensitive(false);
         update_status(lv);
         let progress_tx = ev_tx.clone();
-        // Relâche `syncing` et le bouton d'actualisation même si le thread panique (voir `spawn_guarded`).
+        // Releases `syncing` and the refresh button even if the thread panics (see `spawn_guarded`).
         spawn_guarded(
             &ev_tx,
             move |result| Event::SyncDone { kind, result },
@@ -240,8 +240,8 @@ fn make_request_playlists(ui: &Ui) -> Rc<dyn Fn(bool)> {
     })
 }
 
-/// Lit une page du flux du compte dans un thread (`spawn_guarded` : `loading` est relâché même si le thread panique). Sans effet si
-/// une lecture est en cours, hors connexion, ou sans page suivante pour `append`.
+/// Reads a page of the account feed in a thread (`spawn_guarded`: `loading` is released even if the thread panics). No effect if
+/// a read is in progress, when logged out, or without a next page for `append`.
 fn make_request_feed(ui: &Ui) -> Rc<dyn Fn(bool)> {
     let Ui { state, ev_tx, pages: PageViews { feed_view, .. }, .. } = ui.clone();
     Rc::new(move |append: bool| {
@@ -251,7 +251,7 @@ fn make_request_feed(ui: &Ui) -> Rc<dyn Fn(bool)> {
         let Some((id, fan)) = session(&state) else { return };
         let older_than = feed_view.next_token().filter(|_| append);
         if append && older_than.is_none() {
-            return; // pas de page suivante
+            return; // no next page
         }
         let generation = feed_view.generation.get();
         feed_view.set_loading(true);
@@ -268,7 +268,7 @@ fn make_request_discover(ui: &Ui) -> Rc<dyn Fn(u32, bool)> {
     Rc::new(move |page: u32, append: bool| {
         let si = explorer_view.sort.selected() as usize;
         let ti = explorer_view.time.selected() as usize;
-        // Lieu choisi dans les suggestions : filtré par le serveur (geoname_id). Sinon, le texte filtre côté client.
+        // Location chosen from the suggestions: filtered by the server (geoname_id). Otherwise, the text filters client-side.
         let place = explorer_view.loc_id.get();
         let params = DiscoverParams {
             sort: SORTS.get(si).map(|(s, _)| s.to_string()).unwrap_or_else(|| DEFAULT_SORT.into()),
@@ -276,7 +276,7 @@ fn make_request_discover(ui: &Ui) -> Rc<dyn Fn(u32, bool)> {
             tag: explorer_view.tag.text().trim().to_string(),
             window_days: TIME_WINDOWS.get(ti).map(|(d, _)| *d).unwrap_or(0),
             geoname_id: place,
-            ..DiscoverParams::default() // pas de genre : le champ Tag s'en charge
+            ..DiscoverParams::default() // no genre: the Tag field handles it
         };
         let loc = if place != 0 { String::new() } else { explorer_view.loc.text().trim().to_string() };
         spawn_event(&ev_tx, move || fetch_discover(params, &loc, append));
@@ -286,8 +286,8 @@ fn make_request_discover(ui: &Ui) -> Rc<dyn Fn(u32, bool)> {
 fn make_request_search(ui: &Ui) -> Rc<dyn Fn(String)> {
     let Ui { ev_tx, pages: PageViews { explorer_view, .. }, .. } = ui.clone();
     Rc::new(move |q: String| {
-        // Filtre Tout / Artistes / Albums / Morceaux : demandé au serveur (plus de résultats du genre voulu
-        // qu'en filtrant localement une recherche « tout »).
+        // All / Artists / Albums / Tracks filter: requested from the server (more results of the wanted kind
+        // than by filtering a “all” search locally).
         let filter = explorer_view.kind_mode.get().map_or("", ItemKind::search_filter);
         spawn_event(&ev_tx, move || {
             let r = discover::search(&q, filter).map(rows_from_hits);
@@ -306,7 +306,7 @@ fn make_request_artist(ui: &Ui) -> Rc<dyn Fn(String, String)> {
     })
 }
 
-/// Lignes de l'explorateur (et leur nombre) pour des résultats de recherche.
+/// Explorer rows (and their number) for search results.
 fn rows_from_hits(hits: Vec<discover::SearchHit>) -> (Vec<ExplorerRow>, u64) {
     let rows: Vec<ExplorerRow> = hits
         .into_iter()
@@ -322,9 +322,9 @@ fn rows_from_hits(hits: Vec<discover::SearchHit>) -> (Vec<ExplorerRow>, u64) {
     (rows, total)
 }
 
-/// Charge une page de « Découvrir » (dans un thread de fond). Période et lieu tapé (sans suggestion choisie)
-/// appliqués côté client (`w` n'accepte que 0/90/365 ; un lieu choisi est filtré par le serveur, `geoname_id`) : si actifs, on balaie
-/// plusieurs pages.
+/// Loads a “Discover” page (in a background thread). Period and typed location (without a chosen suggestion)
+/// applied client-side (`w` only accepts 0/90/365; a chosen location is filtered by the server, `geoname_id`): if active, we sweep
+/// several pages.
 fn fetch_discover(params: DiscoverParams, loc: &str, append: bool) -> Event {
     let (page, days) = (params.page, params.window_days);
     let filtering = !loc.trim().is_empty() || days > 0;
@@ -351,7 +351,7 @@ fn fetch_discover(params: DiscoverParams, loc: &str, append: bool) -> Event {
             break;
         }
     }
-    let next = page + fetched; // prochaine page à charger avec « Charger plus »
+    let next = page + fetched; // next page to load with “Load more”
     let result = match err {
         Some(e) => Err(err_text(e)),
         None => Ok((rows, total)),
@@ -359,9 +359,9 @@ fn fetch_discover(params: DiscoverParams, loc: &str, append: bool) -> Event {
     Event::Explorer { mode: ExplorerMode::Discover, page: next, result, append, artist: false }
 }
 
-/// Charge les albums `urls` (depuis le disque s'ils sont téléchargés, sinon depuis Bandcamp : une requête par album,
-/// espacées par la cadence minimale des requêtes ; ceux qui échouent sont sautés) et les envoie, réunis en une seule file sous `name`, dans l'événement
-/// construit par `wrap` (`Event::Tracks` pour lire, `Event::Queue` pour ajouter à la file). Un seul album : tel quel.
+/// Loads the albums `urls` (from disk if downloaded, otherwise from Bandcamp: one request per album,
+/// spaced by the minimum request pacing; those that fail are skipped) and sends them, merged into a single queue under `name`, in the event
+/// built by `wrap` (`Event::Tracks` to play, `Event::Queue` to add to the queue). A single album: as is.
 fn fetch_albums(
     name: &str,
     urls: &[String],
@@ -370,7 +370,7 @@ fn fetch_albums(
     wrap: fn(Result<Album, String>) -> Event,
 ) {
     if urls.len() > 1 {
-        let _ = ev_tx.send_blocking(Event::Info(format!("Chargement des {} albums de {name}…", urls.len())));
+        let _ = ev_tx.send_blocking(Event::Info(format!("Loading the {} albums by {name}…", urls.len())));
     }
     let roots = offline::offline_roots();
     let (mut albums, mut failed, mut last_err) = (vec![], 0_usize, None);
@@ -390,11 +390,11 @@ fn fetch_albums(
     let result: Result<Album, String> = if urls.len() == 1 && albums.len() == 1 {
         Ok(albums.remove(0))
     } else {
-        offline::combine_albums(name, albums).ok_or_else(|| last_err.unwrap_or_else(|| "aucun album lisible".into()))
+        offline::combine_albums(name, albums).ok_or_else(|| last_err.unwrap_or_else(|| "no readable album".into()))
     };
     let ok = result.is_ok();
     let _ = ev_tx.send_blocking(wrap(result));
     if ok && failed > 0 {
-        let _ = ev_tx.send_blocking(Event::Info(format!("{failed} album(s) n'ont pas pu être chargés.")));
+        let _ = ev_tx.send_blocking(Event::Info(format!("{failed} album(s) could not be loaded.")));
     }
 }

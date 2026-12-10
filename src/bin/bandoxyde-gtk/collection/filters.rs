@@ -1,22 +1,22 @@
-//! Filtres de Collection / Souhaits : entrées du store (avec texte de recherche précalculé), filtre texte + lieu + tag,
-//! anti-rebond de saisie et bouton entonnoir.
+//! Collection / Wishlist filters: store entries (with precomputed search text), text + location + tag filter,
+//! typing debounce and funnel button.
 
 use super::tree::schedule_regroup;
 use crate::prelude::*;
 
-/// Élément du store de Collection / Souhaits : l'élément et ce que les filtres en dérivent (son texte de recherche,
-/// `library::search_text`, et la clé de son artiste), calculés une seule fois à l'insertion — le filtre, appelé pour
-/// chaque élément à chaque saisie, ne fait alors plus qu'une recherche de sous-chaînes, sans allocation.
-/// Se déréférence en `Item`.
+/// Item of the Collection / Wishlist store: the item and what the filters derive from it (its search text,
+/// `library::search_text`, and its artist's key), computed once at insertion — the filter, called for
+/// each item on every keystroke, then only does a substring search, with no allocation.
+/// Dereferences to `Item`.
 pub(crate) struct ListEntry {
     pub(crate) item: Item,
     hay: String,
-    /// Clé de l'artiste (`locations::artist_key`) ; `None` si l'élément n'a pas d'adresse exploitable.
+    /// Artist key (`locations::artist_key`); `None` if the item has no usable address.
     pub(crate) artist_key: Option<String>,
 }
 
 impl ListEntry {
-    /// Enveloppe un élément avec son texte de recherche normalisé et la clé de son artiste, calculés une seule fois.
+    /// Wraps an item with its normalized search text and its artist's key, computed only once.
     pub(crate) fn new(item: Item) -> Self {
         let hay = library::search_text(&item);
         let artist_key = item.url.as_deref().and_then(locations::artist_key);
@@ -31,16 +31,16 @@ impl std::ops::Deref for ListEntry {
     }
 }
 
-/// Délai sans frappe avant d'appliquer un filtre texte (Lieu, Tag) : chaque application refiltre toute la liste.
+/// Delay without typing before applying a text filter (Location, Tag): each application refilters the whole list.
 pub(crate) const FILTER_DEBOUNCE: Duration = Duration::from_millis(250);
 
-/// Anti-rebond : `call` n'exécute `f` qu'après `delay` sans nouvel appel (un appel plus récent annule le précédent).
-/// Même principe que les autres anti-rebonds de l'interface (compteur de génération), sans garder de `SourceId`.
+/// Debounce: `call` only runs `f` after `delay` with no new call (a more recent call cancels the previous one).
+/// Same principle as the interface's other debounces (generation counter), without keeping a `SourceId`.
 #[derive(Clone, Default)]
 pub(crate) struct Debounce(Rc<Cell<u32>>);
 
 impl Debounce {
-    /// Exécute `f` après `delay`, sauf si `call` est rappelé entre-temps : seul le dernier appel compte.
+    /// Runs `f` after `delay`, unless `call` is called again in the meantime: only the last call counts.
     pub(crate) fn call(&self, delay: Duration, f: impl FnOnce() + 'static) {
         let id = self.0.get().wrapping_add(1);
         self.0.set(id);
@@ -53,14 +53,14 @@ impl Debounce {
     }
 }
 
-/// Parcourt un modèle de Collection / Souhaits (le store, ou la liste filtrée) : ses objets, dans l'ordre. Chacun
-/// contient un `ListEntry` (`obj.borrow::<ListEntry>()`) ; un objet d'un autre type est ignoré.
+/// Walks a Collection / Wishlist model (the store, or the filtered list): its objects, in order. Each
+/// holds a `ListEntry` (`obj.borrow::<ListEntry>()`); an object of another type is ignored.
 pub(crate) fn list_entries<M: glib::prelude::IsA<gtk::gio::ListModel>>(model: &M) -> impl Iterator<Item = glib::BoxedAnyObject> + '_ {
     (0..model.n_items()).filter_map(move |i| model.item(i).and_downcast::<glib::BoxedAnyObject>())
 }
 
-/// Filtre du store : recherche libre (sur TOUS les éléments), lieu de l'artiste et tag de l'album, combinés. Les trois
-/// requêtes sont lues à chaque évaluation (elles sont déjà passées par `fold`) ; `changed` relance le filtrage.
+/// Store filter: free search (on ALL the items), artist location and album tag, combined. The three
+/// queries are read on each evaluation (they have already been passed through `fold`); `changed` restarts the filtering.
 pub(super) fn build_filter(
     query: &Rc<RefCell<String>>,
     loc_query: &Rc<RefCell<String>>,
@@ -87,19 +87,19 @@ pub(super) fn build_filter(
     ))
 }
 
-/// Vrai si `e` satisfait à la fois la recherche libre, le lieu et le tag (requêtes déjà passées par `fold`, vides = sans condition).
+/// True if `e` satisfies the free search, the location and the tag all at once (queries already passed through `fold`, empty = no condition).
 fn entry_matches(e: &ListEntry, query: &str, loc_query: &str, tag_query: &str, locs: &LocFilter) -> bool {
     text::words_match(&e.hay, query) && location_matches(e, loc_query, locs) && tag_matches(&e.item, tag_query, locs)
 }
 
-/// Vrai si le lieu de l'artiste de `it` contient tous les mots de la requête (déjà passée par `fold`).
-/// Un artiste dont le lieu n'est pas (encore) connu ne correspond pas dès qu'un lieu est demandé.
+/// True if the location of `it`'s artist contains all the words of the query (already passed through `fold`).
+/// An artist whose location is not (yet) known does not match as soon as a location is requested.
 fn location_matches(e: &ListEntry, folded_query: &str, locs: &LocFilter) -> bool {
     artist_location_matches(e.artist_key.as_deref(), folded_query, locs)
 }
 
-/// Vrai si le lieu de l'artiste de clé `artist_key` (`locations::artist_key`) contient tous les mots de la requête (déjà passée par
-/// `fold`). Sans clé, ou si le lieu n'est pas (encore) lu : aucune correspondance dès qu'un lieu est demandé. Partagé avec le Flux.
+/// True if the location of the artist with key `artist_key` (`locations::artist_key`) contains all the words of the query (already passed through
+/// `fold`). Without a key, or if the location is not (yet) read: no match as soon as a location is requested. Shared with the Feed.
 pub(crate) fn artist_location_matches(artist_key: Option<&str>, folded_query: &str, locs: &LocFilter) -> bool {
     if folded_query.is_empty() {
         return true;
@@ -110,19 +110,19 @@ pub(crate) fn artist_location_matches(artist_key: Option<&str>, folded_query: &s
     folded_query.split_whitespace().all(|w| folded.contains(w))
 }
 
-/// Tags d'un élément sous la forme stockée en mémoire : passés par `fold`, séparés par des espaces.
+/// Tags of an item in the form stored in memory: passed through `fold`, separated by spaces.
 pub(crate) fn fold_tags(tags: &[String]) -> String {
     text::fold(&tags.join(" "))
 }
 
-/// Vrai si les tags de `it` contiennent tous les mots de la requête (déjà passée par `fold`).
-/// Un élément dont les tags ne sont pas (encore) lus ne correspond pas dès qu'un tag est demandé.
+/// True if the tags of `it` contain all the words of the query (already passed through `fold`).
+/// An item whose tags are not (yet) read does not match as soon as a tag is requested.
 fn tag_matches(it: &Item, folded_query: &str, locs: &LocFilter) -> bool {
     url_tags_match(it.url.as_deref(), folded_query, locs)
 }
 
-/// Vrai si les tags de la page `url` contiennent tous les mots de la requête (déjà passée par `fold`). Sans adresse, ou si les tags
-/// ne sont pas (encore) lus : aucune correspondance dès qu'un tag est demandé. Partagé avec le Flux.
+/// True if the tags of page `url` contain all the words of the query (already passed through `fold`). Without an address, or if the tags
+/// are not (yet) read: no match as soon as a tag is requested. Shared with the Feed.
 pub(crate) fn url_tags_match(url: Option<&str>, folded_query: &str, locs: &LocFilter) -> bool {
     if folded_query.is_empty() {
         return true;
@@ -131,18 +131,18 @@ pub(crate) fn url_tags_match(url: Option<&str>, folded_query: &str, locs: &LocFi
     locs.tags.borrow().get(url).is_some_and(|t| tags::matches(t, folded_query))
 }
 
-/// Applique les requêtes de filtre (recherche, lieu, tag) déjà mises à jour : refiltre la liste, regroupe par artiste et
-/// remonte les résultats en haut.
+/// Applies the filter queries (search, location, tag) already updated: refilters the list, regroups by artist and
+/// scrolls the results back to the top.
 pub(super) fn apply_filter(lv: &Rc<ListView>) {
     lv.filter.changed(gtk::FilterChange::Different);
-    schedule_regroup(lv); // même si la liste filtrée ne change pas, les artistes se (dé)plient selon le filtre
+    schedule_regroup(lv); // even if the filtered list does not change, the artists expand/collapse according to the filter
     if lv.filtered.n_items() > 0 {
-        lv.view.scroll_to(0, gtk::ListScrollFlags::NONE, None); // résultats depuis le haut
+        lv.view.scroll_to(0, gtk::ListScrollFlags::NONE, None); // results from the top
     }
     update_status(lv);
 }
 
-/// Nom de l'icône d'entonnoir : `funnel-symbolic` (Adwaita récent), sinon une icône plus ancienne.
+/// Name of the funnel icon: `funnel-symbolic` (recent Adwaita), otherwise an older icon.
 fn filter_icon_name() -> &'static str {
     let theme = gtk::gdk::Display::default().map(|d| gtk::IconTheme::for_display(&d));
     match theme {
@@ -152,31 +152,31 @@ fn filter_icon_name() -> &'static str {
     }
 }
 
-/// Champs de filtre communs à Collection, Souhaits et Flux, avec leurs info-bulles : `(recherche, lieu, tag)`. `placeholder` dit ce que la
-/// recherche parcourt. Lieu et tag se placent dans `build_filter_button`, la recherche reste dans la barre de la page.
+/// Filter fields shared by Collection, Wishlist and Feed, with their tooltips: `(search, location, tag)`. `placeholder` says what the
+/// search covers. Location and tag go in `build_filter_button`, the search stays in the page's bar.
 pub(crate) fn build_filter_fields(placeholder: &str) -> (gtk::SearchEntry, gtk::Entry, gtk::Entry) {
     let search = gtk::SearchEntry::builder().placeholder_text(placeholder).hexpand(true).build();
-    let loc = gtk::Entry::builder().placeholder_text("Lieu…").hexpand(true).build();
-    loc.set_tooltip_text(Some(
-        "Filtrer par lieu de l'artiste (ex. « France », « Berlin »). Les lieux sont lus sur la page de chaque artiste.",
-    ));
+    let loc = gtk::Entry::builder().placeholder_text("Location…").hexpand(true).build();
+    loc.set_tooltip_text(Some("Filter by the artist's location (e.g. “France”, “Berlin”). Locations are read from each artist's page."));
     let tag = gtk::Entry::builder().placeholder_text("Tag…").hexpand(true).build();
-    tag.set_tooltip_text(Some("Filtrer par tag de l'album (ex. « ambient », « jazz »). Les tags sont lus sur la page de chaque album : c'est long la première fois."));
+    tag.set_tooltip_text(Some(
+        "Filter by the album's tag (e.g. “ambient”, “jazz”). Tags are read from each album's page: it takes a while the first time.",
+    ));
     (search, loc, tag)
 }
 
-/// Bouton entonnoir + popover (Tag, Lieu, et l'ordre des artistes si `sort_dd` est donné : le Flux n'en a pas). Un point s'affiche
-/// sur le bouton tant qu'un filtre (tag ou lieu) est actif. Renvoie le conteneur à placer dans la barre (bouton + point).
-/// Les champs viennent de `build_filter_fields` : le popover les reçoit en paramètres, sans les créer.
+/// Funnel button + popover (Tag, Location, and the artist order if `sort_dd` is given: the Feed has none). A dot appears
+/// on the button as long as a filter (tag or location) is active. Returns the container to place in the bar (button + dot).
+/// The fields come from `build_filter_fields`: the popover receives them as parameters, without creating them.
 pub(crate) fn build_filter_button(tag: &gtk::Entry, loc: &gtk::Entry, sort_dd: Option<&gtk::DropDown>) -> gtk::Overlay {
-    let idle_tip = if sort_dd.is_some() { "Filtres : tag, lieu, ordre des artistes" } else { "Filtres : tag, lieu" };
+    let idle_tip = if sort_dd.is_some() { "Filters: tag, location, artist order" } else { "Filters: tag, location" };
     let label = |text: &str| {
         let l = gtk::Label::builder().label(text).xalign(0.0).build();
         l.add_css_class("dim-label");
         l.add_css_class("caption");
         l
     };
-    let clear_btn = gtk::Button::with_label("Effacer tag et lieu");
+    let clear_btn = gtk::Button::with_label("Clear tag and location");
     clear_btn.add_css_class("flat");
     clear_btn.set_sensitive(false);
     clear_btn.set_halign(gtk::Align::End);
@@ -189,10 +189,10 @@ pub(crate) fn build_filter_button(tag: &gtk::Entry, loc: &gtk::Entry, sort_dd: O
     content.set_width_request(260);
     content.append(&label("Tag"));
     content.append(tag);
-    content.append(&label("Lieu"));
+    content.append(&label("Location"));
     content.append(loc);
     if let Some(sort_dd) = sort_dd {
-        content.append(&label("Ordre des artistes"));
+        content.append(&label("Artist order"));
         content.append(sort_dd);
     }
     content.append(&clear_btn);
@@ -201,7 +201,7 @@ pub(crate) fn build_filter_button(tag: &gtk::Entry, loc: &gtk::Entry, sort_dd: O
     btn.add_css_class("flat");
     btn.set_tooltip_text(Some(idle_tip));
 
-    // Point « filtre actif » posé en haut à droite du bouton (ne capte pas les clics).
+    // “Active filter” dot placed at the top right of the button (does not capture clicks).
     let dot = gtk::Image::from_icon_name("media-record-symbolic");
     dot.set_pixel_size(10);
     dot.add_css_class("accent");
@@ -230,7 +230,7 @@ pub(crate) fn build_filter_button(tag: &gtk::Entry, loc: &gtk::Entry, sort_dd: O
             let active = !tag.text().trim().is_empty() || !loc.text().trim().is_empty();
             dot.set_visible(active);
             clear_btn.set_sensitive(active);
-            btn.set_tooltip_text(Some(if active { "Filtres actifs (tag ou lieu)" } else { idle_tip }));
+            btn.set_tooltip_text(Some(if active { "Active filters (tag or location)" } else { idle_tip }));
         }
     ));
     for e in [tag, loc] {
@@ -239,7 +239,7 @@ pub(crate) fn build_filter_button(tag: &gtk::Entry, loc: &gtk::Entry, sort_dd: O
             refresh,
             move |_| refresh()
         ));
-        // Entrée : referme le popover, le filtre est déjà appliqué.
+        // Enter: closes the popover, the filter is already applied.
         e.connect_activate(glib::clone!(
             #[strong]
             pop,
@@ -275,7 +275,7 @@ mod tests {
         })
     }
 
-    /// Table avec le lieu de l'artiste de `URL` et les tags de `URL`.
+    /// Table with the location of `URL`'s artist and the tags of `URL`.
     fn locs(place: Option<&str>, tags: Option<&str>) -> LocFilter {
         let key = locations::artist_key(URL).unwrap();
         let map = place.map(|p| (key, (p.to_string(), text::fold(p)))).into_iter().collect();
@@ -284,18 +284,18 @@ mod tests {
     }
 
     #[test]
-    fn fold_tags_retire_les_accents_et_joint_par_des_espaces() {
+    fn fold_tags_removes_accents_and_joins_with_spaces() {
         assert_eq!(fold_tags(&["Électro".to_string(), "Ambient".to_string()]), "electro ambient");
     }
 
     #[test]
-    fn requetes_vides_acceptent_tout() {
+    fn empty_queries_accept_everything() {
         let e = entry("Étoile", "Zoé", None);
         assert!(entry_matches(&e, "", "", "", &locs(None, None)));
     }
 
     #[test]
-    fn requete_texte_exige_chaque_mot_dans_titre_ou_artiste_sans_accents() {
+    fn text_query_requires_each_word_in_title_or_artist_ignoring_accents() {
         let e = entry("Étoile", "Zoé", Some(URL));
         let l = locs(None, None);
         assert!(entry_matches(&e, "zoe etoile", "", "", &l));
@@ -304,27 +304,27 @@ mod tests {
     }
 
     #[test]
-    fn requete_de_lieu_exige_un_lieu_connu_correspondant() {
+    fn location_query_requires_a_matching_known_location() {
         let e = entry("Étoile", "Zoé", Some(URL));
         assert!(entry_matches(&e, "", "paris", "", &locs(Some("Paris, France"), None)));
         assert!(entry_matches(&e, "", "paris france", "", &locs(Some("Paris, France"), None)));
         assert!(!entry_matches(&e, "", "berlin", "", &locs(Some("Paris, France"), None)));
-        // Lieu pas encore lu, ou élément sans adresse exploitable : aucune correspondance dès qu'un lieu est demandé.
+        // Location not yet read, or item without a usable address: no match as soon as a location is requested.
         assert!(!entry_matches(&e, "", "paris", "", &locs(None, None)));
         assert!(!entry_matches(&entry("Étoile", "Zoé", None), "", "paris", "", &locs(Some("Paris"), None)));
     }
 
     #[test]
-    fn requete_de_tag_exige_des_tags_lus_correspondants() {
+    fn tag_query_requires_matching_read_tags() {
         let e = entry("Étoile", "Zoé", Some(URL));
         assert!(entry_matches(&e, "", "", "drone", &locs(None, Some("Ambient Drone"))));
         assert!(!entry_matches(&e, "", "", "jazz", &locs(None, Some("Ambient Drone"))));
-        // Tags pas encore lus : aucune correspondance dès qu'un tag est demandé.
+        // Tags not yet read: no match as soon as a tag is requested.
         assert!(!entry_matches(&e, "", "", "drone", &locs(None, None)));
     }
 
     #[test]
-    fn les_trois_filtres_doivent_tenir_ensemble() {
+    fn the_three_filters_must_hold_together() {
         let e = entry("Étoile", "Zoé", Some(URL));
         let l = locs(Some("Paris"), Some("ambient"));
         assert!(entry_matches(&e, "zoe", "paris", "ambient", &l));

@@ -1,33 +1,33 @@
-//! Playlists locales : actions de leurs lignes dans l'onglet Playlists (télécharger leurs albums, renommer, supprimer, déplacer une
-//! playlist ou une de ses entrées, retirer une entrée) et ajout à une playlist. Les lignes (`playlists_page/rows.rs`) ne portent qu'une
-//! action GIO avec un nom ou un couple (playlist, adresse) pour paramètre ; elles produisent une `LocalAction`, exécutée ici
-//! (`handle_local_action`). `run_local` lance toute opération sur le fichier des playlists ; `add_local_popover` (« + », menus des
-//! lignes) et `add_local_popover_multi` (plusieurs pages à la fois) choisissent la playlist qui reçoit des albums.
+//! Local playlists: actions of their rows in the Playlists tab (download their albums, rename, delete, move a
+//! playlist or one of its entries, remove an entry) and adding to a playlist. The rows (`playlists_page/rows.rs`) only carry one
+//! GIO action with a name or a (playlist, address) pair as parameter; they produce a `LocalAction`, run here
+//! (`handle_local_action`). `run_local` launches any operation on the playlists file; `add_local_popover` (“+”, row
+//! menus) and `add_local_popover_multi` (several pages at once) choose the playlist that receives albums.
 
 use crate::prelude::*;
 
-/// Ce que l'on peut demander sur une playlist locale ou l'une de ses entrées (les entrées sont identifiées par leur adresse).
+/// What can be asked of a local playlist or one of its entries (entries are identified by their address).
 #[derive(Clone)]
 pub(crate) enum LocalAction {
-    /// Télécharge les albums de la playlist (nom).
+    /// Downloads the playlist's albums (name).
     Download(String),
-    /// Ouvre la boîte de dialogue « Renommer » (nom actuel).
+    /// Opens the “Rename” dialog (current name).
     Rename(String),
-    /// Supprime la playlist (nom).
+    /// Deletes the playlist (name).
     Delete(String),
-    /// Monte ou descend la playlist (nom) dans la liste des playlists locales.
+    /// Moves the playlist (name) up or down in the list of local playlists.
     MovePlaylist(String, offline_playlists::MoveDir),
-    /// Monte ou descend une entrée dans sa playlist.
+    /// Moves an entry up or down in its playlist.
     MoveEntry { playlist: String, url: String, dir: offline_playlists::MoveDir },
-    /// Retire une entrée de sa playlist.
+    /// Removes an entry from its playlist.
     RemoveEntry { playlist: String, url: String },
 }
 
-/// Exécuteur des `LocalAction`, posé après coup par `wire_playlists` (il a besoin des `Actions`, construites après la page).
+/// Executor of `LocalAction`s, set afterwards by `wire_playlists` (it needs the `Actions`, built after the page).
 pub(crate) type LocalActionHook = Rc<RefCell<Option<Rc<dyn Fn(LocalAction)>>>>;
 
-/// Exécute `action`. `download_local` : téléchargement des albums d'une playlist locale (`Actions::download_local`). Les opérations sur
-/// le fichier JSON passent par `run_local` (thread de fond) ; seul un succès relit les playlists (voir `Event::Local`).
+/// Runs `action`. `download_local`: download of the albums of a local playlist (`Actions::download_local`). Operations on
+/// the JSON file go through `run_local` (background thread); only a success re-reads the playlists (see `Event::Local`).
 pub(crate) fn handle_local_action(ui: &Ui, download_local: &Rc<dyn Fn(String, Vec<String>)>, action: LocalAction) {
     let ev_tx = &ui.ev_tx;
     match action {
@@ -45,16 +45,16 @@ pub(crate) fn handle_local_action(ui: &Ui, download_local: &Rc<dyn Fn(String, Ve
             ),
             move |removed| {
                 if removed {
-                    format!("Playlist « {name} » supprimée")
+                    format!("Playlist “{name}” deleted")
                 } else {
-                    format!("Playlist « {name} » introuvable : liste actualisée")
+                    format!("Playlist “{name}” not found: list refreshed")
                 }
             },
         ),
         LocalAction::MovePlaylist(name, dir) => {
             let moved = match dir {
-                offline_playlists::MoveDir::Up => "montée",
-                offline_playlists::MoveDir::Down => "descendue",
+                offline_playlists::MoveDir::Up => "moved up",
+                offline_playlists::MoveDir::Down => "moved down",
             };
             run_local(
                 ev_tx,
@@ -65,17 +65,17 @@ pub(crate) fn handle_local_action(ui: &Ui, download_local: &Rc<dyn Fn(String, Ve
                 ),
                 move |pos| {
                     if pos.is_some() {
-                        format!("« {name} » {moved}")
+                        format!("“{name}” {moved}")
                     } else {
-                        format!("Playlist « {name} » introuvable : liste actualisée")
+                        format!("Playlist “{name}” not found: list refreshed")
                     }
                 },
             );
         }
         LocalAction::MoveEntry { playlist, url, dir } => {
             let moved = match dir {
-                offline_playlists::MoveDir::Up => "Entrée montée",
-                offline_playlists::MoveDir::Down => "Entrée descendue",
+                offline_playlists::MoveDir::Up => "Entry moved up",
+                offline_playlists::MoveDir::Down => "Entry moved down",
             };
             run_local(
                 ev_tx,
@@ -84,7 +84,7 @@ pub(crate) fn handle_local_action(ui: &Ui, download_local: &Rc<dyn Fn(String, Ve
                     if pos.is_some() {
                         moved.to_string()
                     } else {
-                        "Entrée introuvable : liste actualisée".to_string()
+                        "Entry not found: list refreshed".to_string()
                     }
                 },
             );
@@ -98,21 +98,21 @@ pub(crate) fn handle_local_action(ui: &Ui, download_local: &Rc<dyn Fn(String, Ve
             ),
             move |removed| {
                 if removed {
-                    format!("Retiré de « {playlist} »")
+                    format!("Removed from “{playlist}”")
                 } else {
-                    "Entrée introuvable : liste actualisée".to_string()
+                    "Entry not found: list refreshed".to_string()
                 }
             },
         ),
     }
 }
 
-/// Boîte de dialogue « Renommer » d'une playlist locale.
+/// “Rename” dialog of a local playlist.
 fn rename_playlist_dialog(window: &adw::ApplicationWindow, ev_tx: &async_channel::Sender<Event>, old: &str) {
-    let entry = gtk::Entry::builder().placeholder_text("Nouveau nom").text(old).build();
-    let d = action_dialog(window, &format!("Renommer « {old} »"), "", "Renommer", adw::ResponseAppearance::Suggested);
+    let entry = gtk::Entry::builder().placeholder_text("New name").text(old).build();
+    let d = action_dialog(window, &format!("Rename “{old}”"), "", "Rename", adw::ResponseAppearance::Suggested);
     d.set_extra_child(Some(&entry));
-    d.set_default_response(Some(RESP_CONFIRM)); // Entrée valide le nom saisi (les autres boîtes ont « Annuler » par défaut)
+    d.set_default_response(Some(RESP_CONFIRM)); // Enter confirms the typed name (the other dialogs have “Cancel” as default)
     let old = old.to_string();
     d.connect_response(
         None,
@@ -136,7 +136,7 @@ fn rename_playlist_dialog(window: &adw::ApplicationWindow, ev_tx: &async_channel
                         new,
                         move || offline_playlists::rename(&old, &new)
                     ),
-                    move |()| format!("Playlist renommée en « {new} »"),
+                    move |()| format!("Playlist renamed to “{new}”"),
                 );
             }
         ),
@@ -144,10 +144,10 @@ fn rename_playlist_dialog(window: &adw::ApplicationWindow, ev_tx: &async_channel
     d.present();
 }
 
-/// Exécute une opération sur les fichiers de playlists locales (`op` : lecture, verrou, écriture) dans un thread, pour
-/// ne jamais bloquer la fenêtre sur un disque lent, puis envoie le résultat à l'interface. `done` fabrique le message
-/// de succès à partir de ce que renvoie `op` (par ex. « introuvable » quand rien n'a été trouvé à modifier).
-/// Seul un succès relit les playlists (voir `Event::Local`) : un message « introuvable » en est un, pour réafficher l'état réel.
+/// Runs an operation on the local playlist files (`op`: read, lock, write) in a thread, so as to
+/// never block the window on a slow disk, then sends the result to the interface. `done` builds the success message
+/// from what `op` returns (e.g. “not found” when nothing was found to modify).
+/// Only a success re-reads the playlists (see `Event::Local`): a “not found” message is one, to redisplay the real state.
 pub(crate) fn run_local<T: Send + 'static>(
     ev_tx: &async_channel::Sender<Event>,
     op: impl FnOnce() -> anyhow::Result<T> + Send + 'static,
@@ -156,15 +156,15 @@ pub(crate) fn run_local<T: Send + 'static>(
     spawn_event(ev_tx, move || Event::Local(op().map(done).map_err(err_text)));
 }
 
-/// Popover « ajouter à une playlist locale » : choisir une playlist existante ou en
-/// créer une (champ), puis ajout en arrière-plan (la page est relue pour l'aperçu). Il se détache seul de `parent` à sa fermeture
-/// (`unparent_when_closed`) : l'appelant n'a qu'à le `popup()`.
+/// “Add to a local playlist” popover: choose an existing playlist or
+/// create one (field), then add in the background (the page is re-read for the preview). It detaches itself from `parent` when closed
+/// (`unparent_when_closed`): the caller only has to `popup()` it.
 pub(crate) fn add_local_popover(parent: &gtk::Button, url: String, ev_tx: async_channel::Sender<Event>, state: Rc<State>) -> gtk::Popover {
     let label = url.clone();
     add_local_popover_multi(parent, vec![url], &label, ev_tx, state)
 }
 
-/// Même popover pour plusieurs pages à la fois (tous les albums d'un artiste) ; `label` décrit ce qui sera ajouté.
+/// Same popover for several pages at once (all of an artist's albums); `label` describes what will be added.
 pub(crate) fn add_local_popover_multi(
     parent: &gtk::Button,
     urls: Vec<String>,
@@ -175,21 +175,21 @@ pub(crate) fn add_local_popover_multi(
     let pop = gtk::Popover::new();
     pop.set_parent(parent);
     pop.set_autohide(true);
-    // Détaché du bouton à sa fermeture, quel que soit l'appelant : sinon chaque ouverture en laisserait un de plus accroché.
+    // Detached from the button when closed, whoever the caller: otherwise each opening would leave one more attached.
     unparent_when_closed(&pop);
 
     let title = gtk::Label::builder().xalign(0.0).build();
     title.add_css_class("heading");
-    title.set_label("Ajouter à une playlist locale");
+    title.set_label("Add to a local playlist");
     let url_lbl = gtk::Label::builder().xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::Middle).build();
     url_lbl.add_css_class("dim-label");
     url_lbl.add_css_class("caption");
     url_lbl.set_label(label);
     url_lbl.set_tooltip_text(Some(label));
 
-    // Playlists existantes : lues dans un thread, la liste se remplit dès que le fichier est lu (quelques ms).
+    // Existing playlists: read in a thread, the list fills as soon as the file is read (a few ms).
     let model = gtk::StringList::new(&[]);
-    let combo = adw::ComboRow::builder().title("Playlist existante").model(&model).build();
+    let combo = adw::ComboRow::builder().title("Existing playlist").model(&model).build();
     {
         spawn_then(
             || offline_playlists::load().map(|db| db.playlists.into_iter().map(|p| p.name).collect::<Vec<String>>()).unwrap_or_default(),
@@ -209,8 +209,8 @@ pub(crate) fn add_local_popover_multi(
             ),
         );
     }
-    let new_entry = gtk::Entry::builder().placeholder_text("…ou nouveau nom").width_request(170).build();
-    let new_row = adw::ActionRow::builder().title("Nouvelle playlist").build();
+    let new_entry = gtk::Entry::builder().placeholder_text("…or new name").width_request(170).build();
+    let new_row = adw::ActionRow::builder().title("New playlist").build();
     new_row.add_suffix(&new_entry);
     let rows = gtk::ListBox::new();
     rows.add_css_class("boxed-list");
@@ -218,7 +218,7 @@ pub(crate) fn add_local_popover_multi(
     rows.append(&combo);
     rows.append(&new_row);
 
-    let add_btn = gtk::Button::with_label("Ajouter");
+    let add_btn = gtk::Button::with_label("Add");
     add_btn.add_css_class("suggested-action");
     add_btn.add_css_class("pill");
     let btn_row = gtk::Box::new(gtk::Orientation::Horizontal, 0);
@@ -246,7 +246,7 @@ pub(crate) fn add_local_popover_multi(
                 typed
             } else {
                 let Some(selected) = model.string(combo.selected()) else {
-                    let _ = ev_tx.try_send(Event::Local(Err("Choisis une playlist ou un nouveau nom.".to_string())));
+                    let _ = ev_tx.try_send(Event::Local(Err("Choose a playlist or a new name.".to_string())));
                     return;
                 };
                 selected.to_string()
@@ -262,13 +262,13 @@ pub(crate) fn add_local_popover_multi(
     pop
 }
 
-/// Ajoute les pages `urls` à la playlist locale `name` (créée si absente). Une page : message simple ; plusieurs
-/// (albums d'un artiste) : une requête par page, espacées par la cadence minimale des requêtes, et un bilan.
+/// Adds the pages `urls` to the local playlist `name` (created if absent). One page: simple message; several
+/// (an artist's albums): one request per page, spaced by the minimum request pacing, and a summary.
 fn add_urls(name: &str, urls: &[String], identity: Option<&str>) -> anyhow::Result<String> {
     if let [url] = urls {
         let e = offline_playlists::entry_from_url(url, identity)?;
         let added = offline_playlists::add_entry(name, e, true)?;
-        return Ok(if added { format!("Ajouté à « {name} »") } else { format!("Déjà présent dans « {name} »") });
+        return Ok(if added { format!("Added to “{name}”") } else { format!("Already in “{name}”") });
     }
     let (mut added, mut already, mut failed, mut last_err) = (0_usize, 0_usize, 0_usize, None);
     for url in urls {
@@ -284,12 +284,12 @@ fn add_urls(name: &str, urls: &[String], identity: Option<&str>) -> anyhow::Resu
     if let (0, 0, Some(e)) = (added, already, last_err) {
         return Err(e);
     }
-    let mut msg = format!("{added} album(s) ajouté(s) à « {name} »");
+    let mut msg = format!("{added} album(s) added to “{name}”");
     if already > 0 {
-        msg.push_str(&format!(", {already} déjà présent(s)"));
+        msg.push_str(&format!(", {already} already present"));
     }
     if failed > 0 {
-        msg.push_str(&format!(", {failed} en erreur"));
+        msg.push_str(&format!(", {failed} failed"));
     }
     Ok(msg)
 }

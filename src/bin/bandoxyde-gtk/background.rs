@@ -1,10 +1,10 @@
-//! Travail de fond : `spawn_event`, `spawn_events`, `spawn_guarded`, `spawn_then` et `spawn_save` lancent un thread (réseau, disque, trousseau : jamais
-//! dans le fil GTK).
+//! Background work: `spawn_event`, `spawn_events`, `spawn_guarded`, `spawn_then` and `spawn_save` start a thread (network, disk, keyring: never
+//! in the GTK thread).
 
 use crate::prelude::*;
 
-/// Exécute `work` dans un thread de fond (réseau, disque, trousseau : jamais dans le fil GTK) puis envoie à l'interface
-/// l'événement qu'il renvoie. Pour une tâche qui doit relâcher un verrou même en cas de panique, voir `DoneGuard`.
+/// Runs `work` in a background thread (network, disk, keyring: never in the GTK thread) then sends the event it returns
+/// to the interface. For a task that must release a lock even on panic, see `DoneGuard`.
 pub(crate) fn spawn_event(ev_tx: &async_channel::Sender<Event>, work: impl FnOnce() -> Event + Send + 'static) {
     let ev_tx = ev_tx.clone();
     thread::spawn(move || {
@@ -12,16 +12,16 @@ pub(crate) fn spawn_event(ev_tx: &async_channel::Sender<Event>, work: impl FnOnc
     });
 }
 
-/// Comme `spawn_event`, pour un travail qui envoie plusieurs événements (progression, puis résultat) : `work` reçoit l'émetteur et envoie
-/// lui-même ce qu'il veut, par `send_blocking`. Il ne relâche aucun verrou logique : sinon, `spawn_guarded` ou `DoneGuard`.
+/// Like `spawn_event`, for work that sends several events (progress, then result): `work` receives the sender and sends
+/// what it wants itself, through `send_blocking`. It releases no logical lock: otherwise, `spawn_guarded` or `DoneGuard`.
 pub(crate) fn spawn_events(ev_tx: &async_channel::Sender<Event>, work: impl FnOnce(&async_channel::Sender<Event>) + Send + 'static) {
     let ev_tx = ev_tx.clone();
     thread::spawn(move || work(&ev_tx));
 }
 
-/// Comme `spawn_event`, pour un thread qui relâche un verrou logique de l'interface (`syncing`, `loading`…) à la réception de l'événement
-/// de fin : celui-ci part toujours, même si `work` panique (`DoneGuard`, avec `INTERNAL_ERROR` comme cause). `end` transforme le résultat
-/// de `work` (ou cette erreur) en événement de fin. Les événements intermédiaires (progression) passent par un clone de `ev_tx` capturé
+/// Like `spawn_event`, for a thread that releases a logical lock of the interface (`syncing`, `loading`…) on receiving the end
+/// event: it always goes out, even if `work` panics (`DoneGuard`, with `INTERNAL_ERROR` as the cause). `end` turns the result
+/// of `work` (or this error) into the end event. Intermediate events (progress) go through a clone of `ev_tx` captured
 /// par `work`.
 pub(crate) fn spawn_guarded<T: Send + 'static>(
     ev_tx: &async_channel::Sender<Event>,
@@ -35,9 +35,9 @@ pub(crate) fn spawn_guarded<T: Send + 'static>(
     });
 }
 
-/// Exécute `work` dans un thread de fond puis rend son résultat à `then`, sur le fil GTK : pour un résultat qui ne peut pas
-/// voyager dans un `Event` parce que `then` capture des widgets ou une fermeture non `Send` (remplir un menu, fermer une boîte).
-/// `then` reçoit `None` si le thread s'est arrêté sans résultat (panique). Quand un `Event` suffit, préfère `spawn_event`.
+/// Runs `work` in a background thread then hands its result to `then`, on the GTK thread: for a result that cannot
+/// travel in an `Event` because `then` captures widgets or a non-`Send` closure (filling a menu, closing a dialog).
+/// `then` receives `None` if the thread stopped with no result (panic). When an `Event` is enough, prefer `spawn_event`.
 pub(crate) fn spawn_then<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static, then: impl FnOnce(Option<T>) + 'static) {
     let (tx, rx) = async_channel::bounded(1);
     thread::spawn(move || {
@@ -48,8 +48,8 @@ pub(crate) fn spawn_then<T: Send + 'static>(work: impl FnOnce() -> T + Send + 's
     });
 }
 
-/// Exécute `work` (écriture d'un réglage dans la config, pré-téléchargement facultatif…) dans un thread de fond, sans rien rapporter : un
-/// échec est ignoré (un réglage sera réécrit au prochain changement ; un pré-téléchargement sera refait). Le fil GTK ne touche pas au disque lui-même.
+/// Runs `work` (writing a setting to the config, optional pre-download…) in a background thread, reporting nothing: a
+/// failure is ignored (a setting will be rewritten at the next change; a pre-download will be redone). The GTK thread never touches the disk itself.
 pub(crate) fn spawn_save(work: impl FnOnce() -> anyhow::Result<()> + Send + 'static) {
     thread::spawn(move || {
         let _ = work();

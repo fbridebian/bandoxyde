@@ -1,23 +1,23 @@
-//! Tous les téléchargements mp3 de l'interface, dans le dossier de téléchargement configuré (`config::download_dir`) :
-//! - un album seul (bouton de l'en-tête du lecteur, menu contextuel) : `download_page`. Un album déjà téléchargé demande d'abord
-//!   confirmation (le retéléchargement remplace ses fichiers), qu'il soit dans le dossier configuré ou resté dans un ancien : il
-//!   est alors retéléchargé DANS son dossier, sans créer de seconde copie ;
-//! - un lot : `confirm_batch_download` (une confirmation), pour tous les albums d'un artiste (`confirm_artist_download`), toute la
-//!   liste affichée de la Collection (`download_displayed`), résultats affichés de l'Explorer (`download_explorer_results`) ou les
-//!   albums d'une playlist, locale ou du compte (`download_playlist_albums`). Les albums déjà présents sur le disque (dossier configuré
-//!   ou ancien dossier, voir `offline::offline_roots`) sont ignorés ;
-//! - le choix du dossier de téléchargement : `choose_download_dir`.
+//! All of the interface's mp3 downloads, into the configured download folder (`config::download_dir`):
+//! - a single album (player header button, context menu): `download_page`. An album that is already downloaded first asks
+//!   for confirmation (re-downloading replaces its files), whether it is in the configured folder or was left in an old one: it
+//!   is then re-downloaded INTO its folder, without creating a second copy;
+//! - a batch: `confirm_batch_download` (one confirmation), for all the albums of an artist (`confirm_artist_download`), the whole
+//!   displayed Collection list (`download_displayed`), displayed Explorer results (`download_explorer_results`) or the
+//!   albums of a playlist, local or account (`download_playlist_albums`). Albums already on disk (configured folder
+//!   or old folder, see `offline::offline_roots`) are skipped;
+//! - choosing the download folder: `choose_download_dir`.
 //!
-//! Un album seul et un lot suivent le MÊME chemin (`start_download` puis `run_batch`, un album à la fois en arrière-plan), donc le
-//! même affichage : un bandeau en haut de la fenêtre avec l'avancement (album, puis piste) et un bouton « Annuler » (effectif
-//! après la piste en cours, sans rien laisser d'écrit pour l'album interrompu). Progression par `Event::BatchProgress`, fin
-//! par `Event::BatchDone`.
+//! A single album and a batch follow the SAME path (`start_download` then `run_batch`, one album at a time in the background), hence the
+//! same display: a banner at the top of the window with progress (album, then track) and a “Cancel” button (effective
+//! after the current track, leaving nothing written for the interrupted album). Progress through `Event::BatchProgress`, end
+//! through `Event::BatchDone`.
 //!
-//! Un seul téléchargement (seul ou lot) à la fois : `ui.download.downloading` sert de verrou, pris par `try_lock` et relâché par
-//! le gestionnaire de `Event::BatchDone` (voir `handlers`). La lecture de la page puis l'écriture sur disque ne sont
-//! enchaînées qu'à un endroit : `download_one`.
+//! Only one download (single or batch) at a time: `ui.download.downloading` serves as a lock, taken by `try_lock` and released by
+//! the `Event::BatchDone` handler (see `handlers`). Reading the page and then writing to disk are
+//! chained in one place only: `download_one`.
 //!
-//! Deux fichiers : `mod.rs` (ici : points d'entrée, confirmations, verrou, bandeau) et `batch.rs` (thread de fond `run_batch`, `download_one`,
+//! Two files: `mod.rs` (here: entry points, confirmations, lock, banner) and `batch.rs` (background thread `run_batch`, `download_one`,
 //! bilan `BatchSummary`).
 
 mod batch;
@@ -30,18 +30,18 @@ pub(crate) use batch::{progress_title, BatchSummary};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 
-/// Un téléchargement est-il déjà en cours (`ui.download.downloading`) ? Si oui, prévient l'utilisateur. À appeler AVANT d'ouvrir une
-/// boîte de confirmation : inutile de demander une confirmation pour un téléchargement qui serait refusé.
+/// Is a download already in progress (`ui.download.downloading`)? If so, warns the user. To call BEFORE opening a
+/// confirmation dialog: no point asking for confirmation for a download that would be refused.
 fn notify_if_busy(ui: &Ui) -> bool {
     if ui.download.downloading.get() {
-        let _ = ui.ev_tx.try_send(Event::Info("Un téléchargement est déjà en cours.".into()));
+        let _ = ui.ev_tx.try_send(Event::Info("A download is already in progress.".into()));
         return true;
     }
     false
 }
 
-/// Prend le verrou `ui.download.downloading` : un seul téléchargement à la fois (seul ou en lot). Si un autre est déjà en cours,
-/// prévient l'utilisateur et renvoie `false`.
+/// Takes the `ui.download.downloading` lock: only one download at a time (single or batch). If another is already in progress,
+/// warns the user and returns `false`.
 fn try_lock(ui: &Ui) -> bool {
     if notify_if_busy(ui) {
         return false;
@@ -50,9 +50,9 @@ fn try_lock(ui: &Ui) -> bool {
     true
 }
 
-/// Télécharge l'album de la page `url` (album ou morceau), point d'entrée de tous les téléchargements d'un album seul (bouton de
-/// l'en-tête, menu contextuel). Déjà téléchargé, dans le dossier de téléchargement ou dans un ancien : demande d'abord confirmation,
-/// car le retéléchargement remplace ses fichiers, et il se fait dans la racine où l'album se trouve (pas de seconde copie).
+/// Downloads the album of page `url` (album or track), entry point of all single-album downloads (header button,
+/// context menu). Already downloaded, in the download folder or in an old one: asks for confirmation first,
+/// since re-downloading replaces its files, and it happens in the root where the album is (no second copy).
 pub(crate) fn download_page(ui: &Ui, url: String) {
     match ui.pages.offline_view.downloaded_page(&url) {
         None => start_download(vec![url], true, ui.pages.offline_view.download_dir(), ui),
@@ -60,35 +60,28 @@ pub(crate) fn download_page(ui: &Ui, url: String) {
     }
 }
 
-/// Boîte de confirmation d'un retéléchargement : « Télécharger à nouveau » lance `start_download` dans `page.root`.
+/// Confirmation dialog for a re-download: “Download again” starts `start_download` in `page.root`.
 fn confirm_redownload(ui: &Ui, url: String, page: offline::DownloadedPage) {
     if notify_if_busy(ui) {
         return;
     }
     let current = ui.pages.offline_view.download_dir();
-    let mut body = format!("Cet album est déjà téléchargé dans {}. Le télécharger à nouveau remplacera ses fichiers.", page.dir.display());
+    let mut body = format!("This album is already downloaded in {}. Downloading it again will replace its files.", page.dir.display());
     if page.root != current {
-        body.push_str(&format!(" Il reste dans son dossier actuel, qui n'est plus le dossier de téléchargement ({}).", current.display()));
+        body.push_str(&format!(" It stays in its current folder, which is no longer the download folder ({}).", current.display()));
     }
     let window = ui.window.clone();
     let ui = ui.clone();
-    confirm_dialog(
-        &window,
-        "Album déjà téléchargé",
-        &body,
-        "Télécharger à nouveau",
-        adw::ResponseAppearance::Suggested,
-        move || {
-            start_download(vec![url.clone()], true, page.root.clone(), &ui);
-        },
-    );
+    confirm_dialog(&window, "Album already downloaded", &body, "Download again", adw::ResponseAppearance::Suggested, move || {
+        start_download(vec![url.clone()], true, page.root.clone(), &ui);
+    });
 }
 
-/// Choix du dossier de téléchargement mp3 (sélecteur de dossier) : enregistré dans ~/.config/bandoxyde/config.json.
-/// Fermer le sélecteur n'change rien.
+/// Choice of the mp3 download folder (folder chooser): saved in ~/.config/bandoxyde/config.json.
+/// Closing the chooser changes nothing.
 pub(crate) fn choose_download_dir(ui: &Ui) {
     let dlg = gtk::FileDialog::builder()
-        .title("Dossier de téléchargement mp3")
+        .title("mp3 download folder")
         .modal(true)
         .initial_folder(&gtk::gio::File::for_path(ui.pages.offline_view.download_dir()))
         .build();
@@ -96,63 +89,63 @@ pub(crate) fn choose_download_dir(ui: &Ui) {
     dlg.select_folder(Some(&ui.window), None::<&gtk::gio::Cancellable>, move |res| {
         let Ok(file) = res else { return };
         let Some(p) = file.path() else { return };
-        // L'écriture de `config.json` (verrou, fsync) se fait dans un thread : le résultat revient par `Event::DownloadDirChanged`, dont un
-        // succès relit l'onglet Téléchargés (`Event::OfflineAlbums`), donc met à jour le dossier gardé en mémoire.
+        // Writing `config.json` (lock, fsync) happens in a thread: the result comes back through `Event::DownloadDirChanged`, a
+        // success of which re-reads the Downloads tab (`Event::OfflineAlbums`), hence updates the folder kept in memory.
         spawn_event(&ev_tx, move || {
             Event::DownloadDirChanged(match bandoxyde::config::set_download_dir(&p) {
-                Ok(()) => Ok(format!("Dossier de téléchargement : {}", p.display())),
-                Err(e) => Err(err_text(e)), // le gestionnaire de `Event::DownloadDirChanged` ajoute « Erreur : »
+                Ok(()) => Ok(format!("Download folder: {}", p.display())),
+                Err(e) => Err(err_text(e)), // the `Event::DownloadDirChanged` handler adds “Error: ”
             })
         });
     });
 }
 
-/// Lance le téléchargement de `urls` (pages d'albums ou de morceaux, sans doublon ; une seule pour un album seul) dans `root`
-/// (le dossier de téléchargement, ou la racine d'un album à retélécharger sur place), avec le bandeau d'avancement. `force` :
-/// retélécharge aussi les albums déjà présents (album seul demandé ou confirmé) ; sinon ils sont ignorés, qu'ils soient dans `root`
-/// ou dans une autre racine de lecture. Refusé si un autre téléchargement est en cours (revérifié ici : il a pu démarrer
-/// pendant la confirmation) : le verrou `downloading` protège aussi le bandeau.
+/// Starts the download of `urls` (album or track pages, without duplicates; a single one for a single album) in `root`
+/// (the download folder, or the root of an album to re-download in place), with the progress banner. `force`:
+/// also re-downloads albums already present (single album requested or confirmed); otherwise they are skipped, whether they are in `root`
+/// or in another reading root. Refused if another download is in progress (rechecked here: it may have started
+/// during the confirmation): the `downloading` lock also protects the banner.
 fn start_download(urls: Vec<String>, force: bool, root: PathBuf, ui: &Ui) {
     if !try_lock(ui) {
         return;
     }
     ui.download.batch_stop.store(false, Ordering::Relaxed);
     let title = if urls.len() == 1 {
-        "Téléchargement : lecture de la page…".to_string()
+        "Download: reading the page…".to_string()
     } else {
-        format!("Téléchargement : préparation de {} album(s)…", urls.len())
+        format!("Download: preparing {} album(s)…", urls.len())
     };
     ui.download.batch_banner.set_title(&title);
-    ui.download.batch_banner.set_button_label(Some("Annuler"));
+    ui.download.batch_banner.set_button_label(Some("Cancel"));
     ui.download.batch_banner.set_revealed(true);
     let identity = identity(&ui.state);
     let Ui { ev_tx, download: DownloadState { batch_stop: stop, .. }, .. } = ui.clone();
     thread::spawn(move || run_batch(urls, identity, root, stop, force, ev_tx));
 }
 
-/// Enlève les doublons de `urls` en gardant l'ordre.
+/// Removes duplicates from `urls`, keeping the order.
 fn dedup_urls(urls: Vec<String>) -> Vec<String> {
     let mut seen: HashSet<String> = HashSet::new();
     urls.into_iter().filter(|u| seen.insert(u.clone())).collect()
 }
 
-/// Texte de la confirmation d'un lot : `what` complète « Les N … » (ex. « album(s) de « X » »).
+/// Text of a batch confirmation: `what` completes “The N …” (e.g. “album(s) by “X””).
 fn batch_body(count: usize, what: &str, dir: &Path) -> String {
     format!(
-        "Les {count} {what} seront téléchargés en mp3, un par un, en arrière-plan, dans le dossier de téléchargement ({}). \
-         Les albums déjà présents (dans ce dossier ou un ancien dossier de téléchargement) sont ignorés. Cela peut être long, et Bandcamp peut imposer des pauses. \
-         Tu peux annuler à tout moment depuis le bandeau en haut de la fenêtre.",
+        "The {count} {what} will be downloaded as mp3, one at a time, in the background, into the download folder ({}). \
+         Albums already present (in this folder or an old download folder) are skipped. This may take a while, and Bandcamp may impose pauses. \
+         You can cancel at any time from the banner at the top of the window.",
         dir.display()
     )
 }
 
-/// Point d'entrée de tout lot : enlève les doublons, refuse s'il n'y a rien à télécharger ou si un téléchargement est déjà en
-/// cours, demande confirmation (nombre d'albums, dossier, durée possible), puis lance `start_download`. `heading` est
-/// le titre de la boîte ; `what` complète « Les N … » dans son texte.
+/// Entry point of every batch: removes duplicates, refuses if there is nothing to download or if a download is already in
+/// progress, asks for confirmation (number of albums, folder, possible duration), then starts `start_download`. `heading` is
+/// the dialog title; `what` completes “The N …” in its text.
 fn confirm_batch_download(ui: &Ui, heading: &str, what: &str, urls: Vec<String>) {
     let urls = dedup_urls(urls);
     if urls.is_empty() {
-        let _ = ui.ev_tx.try_send(Event::Info("Aucun album à télécharger.".into()));
+        let _ = ui.ev_tx.try_send(Event::Info("No album to download.".into()));
         return;
     }
     if notify_if_busy(ui) {
@@ -161,26 +154,26 @@ fn confirm_batch_download(ui: &Ui, heading: &str, what: &str, urls: Vec<String>)
     let body = batch_body(urls.len(), what, &ui.pages.offline_view.download_dir());
     let window = ui.window.clone();
     let ui = ui.clone();
-    confirm_dialog(&window, heading, &body, "Télécharger", adw::ResponseAppearance::Suggested, move || {
+    confirm_dialog(&window, heading, &body, "Download", adw::ResponseAppearance::Suggested, move || {
         let root = ui.pages.offline_view.download_dir();
         start_download(urls.clone(), false, root, &ui);
     });
 }
 
-/// Télécharge, après confirmation, les albums d'un artiste (menu d'une ligne de liste ou de l'Explorer).
+/// Downloads, after confirmation, the albums of an artist (menu of a list row or of the Explorer).
 pub(crate) fn confirm_artist_download(ui: &Ui, artist: &str, urls: Vec<String>) {
-    confirm_batch_download(ui, &format!("Télécharger les albums de « {artist} » ?"), &format!("album(s) de « {artist} »"), urls);
+    confirm_batch_download(ui, &format!("Download the albums by “{artist}”?"), &format!("album(s) by “{artist}”"), urls);
 }
 
-/// Télécharge les éléments actuellement affichés dans `lv` (toute la liste si aucun filtre), après confirmation.
+/// Downloads the items currently displayed in `lv` (the whole list if no filter), after confirmation.
 pub(crate) fn download_displayed(ui: &Ui, lv: &ListView) {
     let urls: Vec<String> = list_entries(&lv.filtered).filter_map(|o| o.borrow::<ListEntry>().url.clone()).collect();
-    confirm_batch_download(ui, "Télécharger la liste ?", "élément(s) de la liste affichée (filtres compris)", urls);
+    confirm_batch_download(ui, "Download the list?", "item(s) of the displayed list (filters included)", urls);
 }
 
-/// Télécharge, après confirmation, les albums et morceaux affichés dans l'Explorer (résultats de la recherche ou du discover, filtre
-/// Albums / Morceaux compris). Les artistes sont exclus : leurs albums se téléchargent par le menu de leur ligne. Même chemin que
-/// la liste de la Collection (`download_displayed`) : confirmation, refus si un téléchargement est en cours, bandeau, bilan.
+/// Downloads, after confirmation, the albums and tracks displayed in the Explorer (search or discover results, Albums /
+/// Tracks filter included). Artists are excluded: their albums are downloaded from their row's menu. Same path as
+/// the Collection list (`download_displayed`): confirmation, refusal if a download is in progress, banner, summary.
 pub(crate) fn download_explorer_results(ui: &Ui, explorer_view: &ExplorerView) {
     let urls: Vec<String> = (0..explorer_view.shown.n_items())
         .filter_map(|i| explorer_view.shown.item(i).and_downcast::<glib::BoxedAnyObject>())
@@ -193,16 +186,16 @@ pub(crate) fn download_explorer_results(ui: &Ui, explorer_view: &ExplorerView) {
             }
         })
         .collect();
-    let what = "album(s) ou morceau(x) affiché(s) dans l'Explorer (hors artistes)";
-    confirm_batch_download(ui, "Télécharger les résultats ?", what, urls);
+    let what = "album(s) or track(s) displayed in the Explorer (artists excluded)";
+    confirm_batch_download(ui, "Download the results?", what, urls);
 }
 
-/// Télécharge, après confirmation, les albums d'une playlist (locale ou du compte). `what` la désigne dans le message
-/// (« la playlist « X » ») ; `urls` : pages d'albums sans doublon (`offline_playlists::album_urls`, `Playlist::album_urls`).
+/// Downloads, after confirmation, the albums of a playlist (local or account). `what` designates it in the message
+/// (“the playlist “X””); `urls`: album pages without duplicates (`offline_playlists::album_urls`, `Playlist::album_urls`).
 pub(crate) fn download_playlist_albums(ui: &Ui, what: &str, urls: Vec<String>) {
     if urls.is_empty() {
-        let _ = ui.ev_tx.try_send(Event::Info("Aucun album à télécharger dans cette playlist.".into()));
+        let _ = ui.ev_tx.try_send(Event::Info("No album to download in this playlist.".into()));
         return;
     }
-    confirm_batch_download(ui, "Télécharger les albums de la playlist ?", &format!("album(s) de {what}"), urls);
+    confirm_batch_download(ui, "Download the playlist's albums?", &format!("album(s) in {what}"), urls);
 }

@@ -2,10 +2,10 @@
 name = "bandoxyde"
 version = "0.1.0"
 edition = "2021"
-description = "Bandoxyde : lecteur Bandcamp léger et natif (GTK4/libadwaita, MPRIS, mode hors ligne)"
+description = "Bandoxyde: lightweight, native Bandcamp player (GTK4/libadwaita, MPRIS, offline mode)"
 license = "0BSD"
-# Version minimale : `File::lock` (verrou inter-processus de `fsutil.rs`, sans `unsafe`) est stable depuis Rust 1.89.
-# Le Cargo.lock fourni (format 4) n'exige pas davantage : la dépendance la plus exigeante déclare 1.88.
+# Minimum version: `File::lock` (inter-process lock of `fsutil.rs`, without `unsafe`) is stable since Rust 1.89.
+# The provided Cargo.lock (format 4) requires no more: the most demanding dependency declares 1.88.
 rust-version = "1.89"
 
 [features]
@@ -35,7 +35,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 ureq = "2"
 
-# Règles vérifiées par un simple `cargo clippy --all-targets` (aucun drapeau à passer).
+# Rules checked by a simple `cargo clippy --all-targets` (no flag to pass).
 [lints.rust]
 unsafe_code = "deny"
 

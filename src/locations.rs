@@ -1,10 +1,10 @@
-//! Localisation des artistes, pour filtrer la collection et les souhaits par lieu.
+//! Artist locations, to filter the collection and the wishlist by location.
 //!
-//! Les listes de Bandcamp (`collection_items`, `wishlist_items`) ne donnent pas le lieu des artistes :
-//! il se lit sur la page de l'artiste (`<span class="location secondaryText">Paris, France</span>`).
-//! Une seule requête par artiste (clé = origine de l'URL de l'élément), résultat gardé sur disque
-//! (`~/.cache/bandoxyde/locations.json`, droits 0600). Une valeur vide signifie « page lue, aucun
-//! lieu affiché » : on ne la relit pas.
+//! Bandcamp's lists (`collection_items`, `wishlist_items`) do not give the artists' location:
+//! it is read from the artist's page (`<span class="location secondaryText">Paris, France</span>`).
+//! A single request per artist (key = origin of the item's URL), result kept on disk
+//! (`~/.cache/bandoxyde/locations.json`, mode 0600). An empty value means “page read, no
+//! location displayed”: it is not read again.
 
 use crate::bandcamp::{self, inner_html, text_content};
 use crate::fsutil;
@@ -12,8 +12,8 @@ use anyhow::{Context, Result};
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-/// Clé d'un artiste : l'origine de la page de l'élément (`https://artiste.bandcamp.com/`).
-/// `None` si l'élément n'a pas d'adresse exploitable.
+/// Key of an artist: the origin of the item's page (`https://artist.bandcamp.com/`).
+/// `None` if the item has no usable address.
 pub fn artist_key(item_url: &str) -> Option<String> {
     if item_url.starts_with("https://") || item_url.starts_with("http://") {
         Some(bandcamp::origin_of(item_url))
@@ -22,7 +22,7 @@ pub fn artist_key(item_url: &str) -> Option<String> {
     }
 }
 
-/// Textes des (au plus `max`) éléments de classe `location` non vides, dans l'ordre, sans doublon.
+/// Texts of the (at most `max`) non-empty `location` class elements, in order, without duplicates.
 fn location_elements(html: &str, max: usize) -> Vec<String> {
     const NEEDLE: &str = "class=\"location";
     let mut out: Vec<String> = Vec::new();
@@ -31,7 +31,7 @@ fn location_elements(html: &str, max: usize) -> Vec<String> {
         let Some(i) = html[from..].find(NEEDLE) else { break };
         let at = from + i + NEEDLE.len();
         from = at;
-        // `class="location"` ou `class="location secondaryText"`, mais pas `class="location-xyz"`.
+        // `class="location"` or `class="location secondaryText"`, but not `class="location-xyz"`.
         if !matches!(html[at..].chars().next(), Some('"') | Some(' ')) {
             continue;
         }
@@ -45,16 +45,16 @@ fn location_elements(html: &str, max: usize) -> Vec<String> {
     out
 }
 
-/// Lieu d'une page d'artiste ou d'album. Quand le bloc `band-name-location` existe, on y lit TOUS les
-/// éléments « location » (ville et pays peuvent être des éléments séparés : `Lille` + `France` donne
-/// `Lille, France`) et rien d'autre ; sinon, le premier élément « location » non vide de la page.
+/// Location of an artist or album page. When the `band-name-location` block exists, we read ALL the
+/// “location” elements there (city and country may be separate elements: `Lille` + `France` gives
+/// `Lille, France`) and nothing else; otherwise, the first non-empty “location” element of the page.
 pub fn parse_location(html: &str) -> Option<String> {
     if let Some(p) = html.find("id=\"band-name-location\"") {
         if let Some(gt) = html[p..].find('>') {
             if let Some(block) = inner_html(html, p + gt + 1) {
                 let parts = location_elements(block, 4);
                 if !parts.is_empty() {
-                    // Un morceau déjà contenu dans un autre plus long (`Lille` dans `Lille, France`) est inutile.
+                    // A piece already contained in another longer one (`Lille` in `Lille, France`) is useless.
                     let keep: Vec<&str> = parts
                         .iter()
                         .filter(|a| !parts.iter().any(|b| b.len() > a.len() && b.contains(a.as_str())))
@@ -72,25 +72,25 @@ fn path() -> Option<PathBuf> {
     Some(fsutil::cache_base()?.join("bandoxyde").join("locations.json"))
 }
 
-/// Cache disque : origine d'artiste → lieu (chaîne vide = aucun lieu sur la page). Illisible = vide.
+/// Disk cache: artist origin → location (empty string = no location on the page). Unreadable = empty.
 pub fn load() -> HashMap<String, String> {
     path().and_then(|p| fsutil::load_json(&p)).unwrap_or_default()
 }
 
-/// Écrit le cache disque des lieux d'artistes (écriture atomique, droits 0600).
+/// Writes the artists' locations disk cache (atomic write, mode 0600).
 pub fn save(map: &HashMap<String, String>) -> Result<()> {
-    let p = path().context("dossier de cache introuvable")?;
+    let p = path().context("cache folder not found")?;
     fsutil::save_json(&p, map)
 }
 
-/// Supprime le cache (à la déconnexion : il révèle les artistes suivis).
+/// Deletes the cache (at logout: it reveals the followed artists).
 pub fn clear() {
     if let Some(p) = path() {
         let _ = std::fs::remove_file(p);
     }
 }
 
-/// Lit la page de l'artiste (sans cookie) et en extrait le lieu. `Ok(None)` : page lue, aucun lieu.
+/// Reads the artist's page (without a cookie) and extracts the location. `Ok(None)`: page read, no location.
 pub fn fetch(artist_origin: &str) -> Result<Option<String>> {
     let html = bandcamp::fetch_page(artist_origin, None)?;
     Ok(parse_location(&html))
@@ -101,15 +101,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn cle_est_l_origine_de_la_page() {
+    fn key_is_the_pages_origin() {
         assert_eq!(artist_key("https://noah390.bandcamp.com/album/lacunae").as_deref(), Some("https://noah390.bandcamp.com/"));
         assert_eq!(artist_key("https://musique.exemple.fr/track/x?a=1").as_deref(), Some("https://musique.exemple.fr/"));
-        assert_eq!(artist_key("pas une url"), None);
+        assert_eq!(artist_key("not a url"), None);
         assert_eq!(artist_key(""), None);
     }
 
     #[test]
-    fn lieu_lu_dans_l_en_tete_du_groupe() {
+    fn location_read_in_the_group_header() {
         let html = r#"<p id="band-name-location"><span class="title">Noah</span>
             <span class="location secondaryText">
               Roubaix, France </span></p>"#;
@@ -121,50 +121,50 @@ mod tests {
     }
 
     #[test]
-    fn lieu_ignore_les_sosies_et_les_valeurs_vides() {
+    fn location_ignores_lookalikes_and_empty_values() {
         assert_eq!(parse_location("<html></html>"), None);
-        assert_eq!(parse_location(r#"<div class="location-picker">Nulle part</div>"#), None);
-        // Un élément vide est sauté, le suivant est lu.
+        assert_eq!(parse_location(r#"<div class="location-picker">Nowhere</div>"#), None);
+        // An empty element is skipped, the next one is read.
         let html = r#"<span class="location"></span><span class="location secondaryText">Lille, France</span>"#;
         assert_eq!(parse_location(html).as_deref(), Some("Lille, France"));
-        // Balise jamais fermée : pas de panique.
+        // Tag never closed: no panic.
         assert_eq!(parse_location(r#"<span class="location secondaryText">Paris"#), None);
     }
 
     #[test]
-    fn ville_et_pays_en_elements_separes_gardes_tous_deux() {
-        // Frères : deux éléments « location » dans le bloc de l'artiste.
+    fn city_and_country_in_separate_elements_both_kept() {
+        // Siblings: two “location” elements in the artist block.
         let siblings = r#"<p id="band-name-location"><span class="title">Dudin</span>
             <span class="location secondaryText">Lille</span><span class="location secondaryText">France</span></p>"#;
         assert_eq!(parse_location(siblings).as_deref(), Some("Lille, France"));
-        // Imbriqués : tout le texte de l'élément, pas seulement celui d'avant la première balise.
+        // Nested: all of the element's text, not just the part before the first tag.
         let nested = r#"<span class="location secondaryText"><span>Lille</span>, <span>France</span></span>"#;
         assert_eq!(parse_location(nested).as_deref(), Some("Lille, France"));
         let mixed = r#"<span class="location">Lille<span class="country">, France</span></span>"#;
         assert_eq!(parse_location(mixed).as_deref(), Some("Lille, France"));
-        // Un lieu qui en contient un autre n'est pas répété.
+        // A location that contains another is not a piece repeated.
         let twice = r#"<p id="band-name-location"><span class="location">Lille, France</span><span class="location">Lille</span></p>"#;
         assert_eq!(parse_location(twice).as_deref(), Some("Lille, France"));
     }
 
     #[test]
-    fn seul_le_bloc_artiste_est_lu_quand_il_existe() {
+    fn only_the_artist_block_is_read_when_it_exists() {
         let html = r#"<div class="location">Ailleurs</div>
             <p id="band-name-location"><span class="title">Dudin</span><span class="location secondaryText">Lille, France</span></p>
-            <div class="location">Encore ailleurs</div>"#;
+            <div class="location">Elsewhere again</div>"#;
         assert_eq!(parse_location(html).as_deref(), Some("Lille, France"));
-        // Sans ce bloc : premier élément non vide de la page.
+        // Without this block: first non-empty element of the page.
         assert_eq!(parse_location(r#"<div class="location">Ailleurs</div>"#).as_deref(), Some("Ailleurs"));
     }
 
     #[test]
-    #[ignore = "réseau : cargo test -- --ignored"]
-    fn reseau_lieu_d_un_artiste() {
-        // Vérifie que le balisage attendu existe toujours sur une vraie page d'artiste.
+    #[ignore = "network: cargo test -- --ignored"]
+    fn network_location_of_an_artist() {
+        // Verifies that the expected markup still exists on a real artist page.
         let loc = fetch("https://noah390.bandcamp.com/").unwrap();
-        assert!(loc.is_some_and(|l| !l.is_empty()), "aucun lieu trouvé : le balisage de Bandcamp a peut-être changé");
-        // Ville ET pays (Lille, France) : pas seulement la ville.
+        assert!(loc.is_some_and(|l| !l.is_empty()), "no location found: Bandcamp's markup may have changed");
+        // City AND country (Lille, France): not just the city.
         let dudin = fetch("https://dudin.bandcamp.com/").unwrap().unwrap_or_default().to_lowercase();
-        assert!(dudin.contains("lille") && dudin.contains("france"), "lieu lu : {dudin:?}");
+        assert!(dudin.contains("lille") && dudin.contains("france"), "location read: {dudin:?}");
     }
 }

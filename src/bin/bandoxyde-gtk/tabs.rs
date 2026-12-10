@@ -1,10 +1,10 @@
-//! Sélecteur d'onglets : un bouton par page de la pile (icône + libellé). Quand la fenêtre est étroite, un point de rupture
-//! (voir `build_window`) masque les libellés : il ne reste que les icônes, et le nom de l'onglet passe en infobulle.
+//! Tab switcher: one button per page of the stack (icon + label). When the window is narrow, a breakpoint
+//! (see `build_window`) hides the labels: only the icons remain, and the tab's name moves into the tooltip.
 
 use crate::prelude::*;
 
-/// Noms des pages de la pile d'onglets (`Ui::build`, `ViewStack::add_titled_with_icon`), à utiliser partout à la place d'une chaîne
-/// écrite à la main : une faute de frappe ne ferait ni erreur ni avertissement (l'onglet ne serait simplement pas trouvé).
+/// Names of the pages of the tab stack (`Ui::build`, `ViewStack::add_titled_with_icon`), to use everywhere instead of a hand-written
+/// string: a typo would cause neither an error nor a warning (the tab would simply not be found).
 pub(crate) const TAB_PLAYER: &str = "player";
 pub(crate) const TAB_EXPLORER: &str = "explorer";
 pub(crate) const TAB_FEED: &str = "feed";
@@ -13,19 +13,19 @@ pub(crate) const TAB_WISHLIST: &str = "wishlist";
 pub(crate) const TAB_PLAYLISTS: &str = "playlists";
 pub(crate) const TAB_OFFLINE: &str = "offline";
 
-/// Largeur de fenêtre (en `sp`) sous laquelle les libellés des onglets sont masqués.
+/// Window width (in `sp`) below which the tab labels are hidden.
 pub(crate) const ICONS_ONLY_BELOW: f64 = 780.0;
 
-/// Le sélecteur et les libellés que le point de rupture doit pouvoir masquer.
+/// The switcher and the labels that the breakpoint must be able to hide.
 pub(crate) struct TabSwitcher {
     pub(crate) root: gtk::Box,
     pub(crate) labels: Vec<gtk::Label>,
 }
 
-/// Construit le sélecteur d'après les pages de `stack` (titre et icône de chaque page). Le bouton actif suit la page affichée,
-/// quelle que soit la façon dont elle a changé (clic, raccourci clavier, code).
+/// Builds the switcher from the pages of `stack` (title and icon of each page). The active button follows the displayed page,
+/// however it changed (click, keyboard shortcut, code).
 pub(crate) fn build_tab_switcher(stack: &adw::ViewStack) -> TabSwitcher {
-    let stack = stack.clone(); // valeur possédée : `glib::clone!` ne s'applique pas à une référence
+    let stack = stack.clone(); // owned value: `glib::clone!` does not apply to a reference
     let root = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     root.add_css_class("linked");
     root.set_halign(gtk::Align::Center);
@@ -60,7 +60,7 @@ pub(crate) fn build_tab_switcher(stack: &adw::ViewStack) -> TabSwitcher {
                 }
             }
         ));
-        // Une page masquée (`ViewStackPage::set_visible(false)`, ex. onglets réservés aux comptes connectés) masque aussi son bouton.
+        // A hidden page (`ViewStackPage::set_visible(false)`, e.g. tabs reserved for logged-in accounts) also hides its button.
         page.bind_property("visible", &btn, "visible").sync_create().build();
         root.append(&btn);
         tabs.push((btn, child));

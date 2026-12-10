@@ -1,8 +1,8 @@
-//! Événements de lecture : piste en cours, pause, position, volume, modes, fin de lecture (met aussi MPRIS à jour).
+//! Playback events: current track, pause, position, volume, modes, end of playback (also updates MPRIS).
 
 use crate::prelude::*;
 
-/// Lecture : piste en cours, pause, position, volume, modes, fin de lecture (met aussi MPRIS à jour).
+/// Playback: current track, pause, position, volume, modes, end of playback (also updates MPRIS).
 pub(super) async fn on_playback(ui: &Ui, mpris: &Option<MprisPlayer>, ev: Event) {
     let Ui { playback: PlaybackState { cur_pos, playing, seeking, .. }, .. } = ui;
     let PlayerBar { elapsed, progress, now_sub, play_btn, shuffle_btn, repeat_btn, .. } = ui.bar.as_ref();
@@ -22,7 +22,7 @@ pub(super) async fn on_playback(ui: &Ui, mpris: &Option<MprisPlayer>, ev: Event)
                 elapsed.set_label(&fmt_duration(p));
             }
             if let Some(m) = &mpris {
-                m.set_position(micros(p)); // pas de signal : les clients interrogent la position
+                m.set_position(micros(p)); // no signal: clients poll the position
             }
         }
         Event::Seeked(p) => {
@@ -61,7 +61,7 @@ pub(super) async fn on_playback(ui: &Ui, mpris: &Option<MprisPlayer>, ev: Event)
             playing.set(false);
             cur_pos.set(0.0);
             play_btn.set_icon_name("media-playback-start-symbolic");
-            now_sub.set_label(if ui.queue.tracks.borrow().is_empty() { "" } else { "Lecture terminée" }); // file vidée : rien à dire
+            now_sub.set_label(if ui.queue.tracks.borrow().is_empty() { "" } else { "Playback finished" }); // queue emptied: nothing to say
             progress.set_value(0.0);
             elapsed.set_label("0:00");
             if let Some(m) = &mpris {
@@ -72,7 +72,7 @@ pub(super) async fn on_playback(ui: &Ui, mpris: &Option<MprisPlayer>, ev: Event)
     }
 }
 
-/// Une nouvelle piste devient la piste en cours : lignes de la file, titre, pochette, en-tête de l'album, durée, MPRIS.
+/// A new track becomes the current track: queue rows, title, cover, album header, duration, MPRIS.
 async fn on_now(ui: &Ui, mpris: &Option<MprisPlayer>, idx: usize) {
     let Ui {
         covers,
@@ -84,8 +84,8 @@ async fn on_now(ui: &Ui, mpris: &Option<MprisPlayer>, idx: usize) {
     } = ui;
     let PlayerBar { elapsed, total, progress, now_title, now_sub, now_cover, play_btn, .. } = ui.bar.as_ref();
     now_idx.set(idx);
-    // Clone : aucun borrow de `tracks` ne doit rester actif pendant les await MPRIS
-    // ci-dessous (un borrow_mut d'un callback du main context paniquerait sinon).
+    // Clone: no borrow of `tracks` may remain active during the MPRIS awaits
+    // below (a borrow_mut from a main-context callback would panic otherwise).
     let tr: Vec<bandcamp::Track> = tracks.borrow().clone();
     for (j, (row, num)) in rows.borrow().iter().enumerate() {
         if let Some(t) = tr.get(j) {
@@ -98,31 +98,31 @@ async fn on_now(ui: &Ui, mpris: &Option<MprisPlayer>, idx: usize) {
             }
         }
     }
-    scroll_to_current(ui); // la ligne jouée reste visible (pas de saut si elle l'est déjà)
+    scroll_to_current(ui); // the played row stays visible (no jump if it already is)
     playing.set(true);
     cur_pos.set(0.0);
     play_btn.set_icon_name("media-playback-pause-symbolic");
     if let Some(t) = tr.get(idx) {
         now_title.set_label(&t.title);
         now_sub.set_label(&format!("{} — {}", t.artist, t.album));
-        // Pochette de la piste en cours (dans une playlist, elle peut différer de l'album).
+        // Cover of the current track (in a playlist, it may differ from the album's).
         let art = t.art_url.clone().or_else(|| album_art.borrow().clone());
         covers.show(now_cover, art.as_deref());
-        // En lecture de playlist, l'en-tête reprend les infos complètes de l'album
-        // de la piste en cours (date de sortie, tags, à propos, crédits, lien),
-        // comme en lecture d'album direct.
+        // When playing a playlist, the header takes the full album info
+        // of the current track (release date, tags, about, credits, link),
+        // as when playing an album directly.
         if let Some(au) = t.album_url.clone() {
             if au != *header_url.borrow() {
                 *header_url.borrow_mut() = au.clone();
                 let identity = identity(state);
                 spawn_event(ev_tx, move || {
-                    // Cache disque : instantané si déjà vu, sinon réseau + mise en cache.
+                    // Disk cache: instant if already seen, otherwise network + caching.
                     let r = infocache::album_info(&au, identity.as_deref()).map_err(err_text);
                     Event::AlbumInfo { url: au, result: r }
                 });
             }
         }
-        // Pré-chargement des infos de l'album de la piste suivante (cache disque).
+        // Preloading the album info of the next track (disk cache).
         if let Some(nt) = tr.get(idx + 1) {
             if let Some(nau) = nt.album_url.clone() {
                 infocache::prefetch(&nau, state.identity.borrow().as_deref());

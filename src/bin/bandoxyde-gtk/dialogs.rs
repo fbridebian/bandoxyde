@@ -1,35 +1,35 @@
-//! Boîtes de dialogue.
+//! Dialog boxes.
 
 use crate::prelude::*;
 
-/// Adresse ouverte par le bouton « Ouvrir bandcamp.com » de la boîte de connexion.
+/// Address opened by the “Open bandcamp.com” button of the login dialog.
 const BANDCAMP_LOGIN_URL: &str = "https://bandcamp.com/login";
 
-/// Widgets de la boîte de connexion : construits par `build_login_dialog`, câblés par `make_login_*` et `wire_login_*`.
+/// Widgets of the login dialog: built by `build_login_dialog`, wired by `make_login_*` and `wire_login_*`.
 #[derive(Clone)]
 struct LoginDialog {
     win: adw::Window,
     open_btn: gtk::Button,
     cookie_row: adw::PasswordEntryRow,
     ephemeral: adw::SwitchRow,
-    /// Message d'erreur sous les champs (masqué tant qu'il n'y a rien à dire).
+    /// Error message under the fields (hidden as long as there is nothing to say).
     error: gtk::Label,
     cancel_btn: gtk::Button,
     login_btn: gtk::Button,
     spinner: gtk::Spinner,
 }
 
-/// Les trois étapes : ouvrir le site (bouton renvoyé), copier le cookie, le coller (champ renvoyé).
+/// The three steps: open the site (button returned), copy the cookie, paste it (field returned).
 fn build_login_steps() -> (gtk::ListBox, gtk::Button, adw::PasswordEntryRow) {
-    let open_btn = gtk::Button::with_label("Ouvrir bandcamp.com");
+    let open_btn = gtk::Button::with_label("Open bandcamp.com");
     open_btn.set_valign(gtk::Align::Center);
-    let step1 = adw::ActionRow::builder().title("1. Connecte-toi à Bandcamp").subtitle("Dans ton navigateur habituel.").build();
+    let step1 = adw::ActionRow::builder().title("1. Log in to Bandcamp").subtitle("In your usual browser.").build();
     step1.add_suffix(&open_btn);
     let step2 = adw::ActionRow::builder()
-        .title("2. Copie le cookie « identity »")
-        .subtitle("Outils de développement (F12) → Stockage (Firefox) ou Application (Chromium) → Cookies → bandcamp.com.")
+        .title("2. Copy the “identity” cookie")
+        .subtitle("Developer tools (F12) → Storage (Firefox) or Application (Chromium) → Cookies → bandcamp.com.")
         .build();
-    let cookie_row = adw::PasswordEntryRow::builder().title("3. Colle ici la valeur de « identity »").build();
+    let cookie_row = adw::PasswordEntryRow::builder().title("3. Paste the value of “identity” here").build();
     let steps = gtk::ListBox::new();
     steps.add_css_class("boxed-list");
     steps.set_selection_mode(gtk::SelectionMode::None);
@@ -39,11 +39,11 @@ fn build_login_steps() -> (gtk::ListBox, gtk::Button, adw::PasswordEntryRow) {
     (steps, open_btn, cookie_row)
 }
 
-/// Option « Session éphémère » (interrupteur renvoyé).
+/// “Ephemeral session” option (switch returned).
 fn build_login_options() -> (gtk::ListBox, adw::SwitchRow) {
     let ephemeral = adw::SwitchRow::builder()
-        .title("Session éphémère")
-        .subtitle("Ne rien enregistrer sur cet ordinateur : le cookie reste en mémoire et disparaît à la fermeture.")
+        .title("Ephemeral session")
+        .subtitle("Save nothing on this computer: the cookie stays in memory and disappears when the app closes.")
         .build();
     let options = gtk::ListBox::new();
     options.add_css_class("boxed-list");
@@ -52,10 +52,10 @@ fn build_login_options() -> (gtk::ListBox, adw::SwitchRow) {
     (options, ephemeral)
 }
 
-/// Barre de titre : « Annuler », « Se connecter » et l'indicateur d'attente (masqué).
+/// Title bar: “Cancel”, “Log in” and the waiting indicator (hidden).
 fn build_login_header() -> (adw::HeaderBar, gtk::Button, gtk::Button, gtk::Spinner) {
-    let cancel_btn = gtk::Button::with_label("Annuler");
-    let login_btn = gtk::Button::with_label("Se connecter");
+    let cancel_btn = gtk::Button::with_label("Cancel");
+    let login_btn = gtk::Button::with_label("Log in");
     login_btn.add_css_class("suggested-action");
     let spinner = gtk::Spinner::new();
     spinner.set_visible(false);
@@ -68,9 +68,9 @@ fn build_login_header() -> (adw::HeaderBar, gtk::Button, gtk::Button, gtk::Spinn
     (header, cancel_btn, login_btn, spinner)
 }
 
-/// Construit la fenêtre de connexion (aucun câblage).
+/// Builds the login window (no wiring).
 fn build_login_dialog(window: &adw::ApplicationWindow) -> LoginDialog {
-    let win = adw::Window::builder().transient_for(window).modal(true).title("Connexion à Bandcamp").default_width(460).build();
+    let win = adw::Window::builder().transient_for(window).modal(true).title("Bandcamp login").default_width(460).build();
     let (steps, open_btn, cookie_row) = build_login_steps();
     let (options, ephemeral) = build_login_options();
     let error = gtk::Label::builder().xalign(0.0).wrap(true).selectable(true).visible(false).build();
@@ -93,13 +93,13 @@ fn build_login_dialog(window: &adw::ApplicationWindow) -> LoginDialog {
     LoginDialog { win, open_btn, cookie_row, ephemeral, error, cancel_btn, login_btn, spinner }
 }
 
-/// Affiche `msg` sous les champs de la boîte de connexion.
+/// Shows `msg` under the fields of the login dialog.
 fn show_login_error(error: &gtk::Label, msg: &str) {
     error.set_label(msg);
     error.set_visible(true);
 }
 
-/// Vérification en cours (`true`) : champs et boutons figés, indicateur d'attente affiché, la boîte ne se ferme pas (`busy`).
+/// Check in progress (`true`): fields and buttons frozen, waiting indicator shown, the dialog does not close (`busy`).
 fn make_login_busy(dlg: &LoginDialog, busy: &Rc<Cell<bool>>) -> Rc<dyn Fn(bool)> {
     let LoginDialog { spinner, login_btn, cancel_btn, cookie_row, ephemeral, .. } = dlg.clone();
     let busy = busy.clone();
@@ -114,10 +114,10 @@ fn make_login_busy(dlg: &LoginDialog, busy: &Rc<Cell<bool>>) -> Rc<dyn Fn(bool)>
     })
 }
 
-/// Vérifie le cookie auprès de Bandcamp puis, si `persist`, l'enregistre (trousseau, sinon fichier : `stored_in_file` le dit).
-/// Bloquant (réseau, D-Bus) : à appeler dans un thread de fond.
+/// Checks the cookie with Bandcamp then, if `persist`, saves it (keyring, otherwise file: `stored_in_file` says which).
+/// Blocking (network, D-Bus): to call in a background thread.
 fn verify_cookie(id: String, persist: bool) -> Result<VerifiedAccount, String> {
-    let (fan, _) = Account::new(&id).fan().map_err(|e| format!("Cookie refusé : {e:#}"))?;
+    let (fan, _) = Account::new(&id).fan().map_err(|e| format!("Cookie rejected: {e:#}"))?;
     let stored_in_file = if persist {
         match secrets::save(&id).map_err(err_text)? {
             secrets::Stored::Keyring => None,
@@ -129,7 +129,7 @@ fn verify_cookie(id: String, persist: bool) -> Result<VerifiedAccount, String> {
     Ok(VerifiedAccount { fan, id, stored_in_file })
 }
 
-/// Action « Se connecter » : lit le champ, vérifie le cookie dans un thread et, en cas de succès, envoie `Event::Account` et ferme la boîte.
+/// “Log in” action: reads the field, checks the cookie in a thread and, on success, sends `Event::Account` and closes the dialog.
 fn make_login_submit(
     dlg: &LoginDialog,
     busy: &Rc<Cell<bool>>,
@@ -137,7 +137,7 @@ fn make_login_submit(
     ev_tx: async_channel::Sender<Event>,
 ) -> Rc<dyn Fn()> {
     let LoginDialog { win, cookie_row, ephemeral, error, .. } = dlg.clone();
-    // Paramètres reçus par référence : on les possède avant la fermeture (`glib::clone!` clonerait la référence, voir `CLAUDE.md`).
+    // Parameters received by reference: we own them before the closure (`glib::clone!` would clone the reference, see `CLAUDE.md`).
     let (busy, set_busy) = (busy.clone(), set_busy.clone());
     Rc::new(move || {
         if busy.get() {
@@ -151,13 +151,13 @@ fn make_login_submit(
             }
         };
         if id.is_empty() {
-            show_login_error(&error, "Colle d'abord la valeur du cookie « identity ».");
+            show_login_error(&error, "First paste the value of the “identity” cookie.");
             return;
         }
         let persist = !ephemeral.is_active();
         error.set_visible(false);
         set_busy(true);
-        // Réseau et trousseau (D-Bus : peut attendre un déverrouillage) : jamais dans le fil de l'interface.
+        // Network and keyring (D-Bus: may wait for an unlock): never on the interface thread.
         spawn_then(
             move || verify_cookie(id, persist),
             glib::clone!(
@@ -180,7 +180,7 @@ fn make_login_submit(
                         set_busy(false);
                     }
                     None => {
-                        show_login_error(&error, "La vérification a été interrompue.");
+                        show_login_error(&error, "The check was interrupted.");
                         set_busy(false);
                     }
                 }
@@ -189,7 +189,7 @@ fn make_login_submit(
     })
 }
 
-/// Boutons de la boîte : « Se connecter » (et Entrée dans le champ), « Annuler », « Ouvrir bandcamp.com ».
+/// Dialog buttons: “Log in” (and Enter in the field), “Cancel”, “Open bandcamp.com”.
 fn wire_login_buttons(dlg: &LoginDialog, submit: &Rc<dyn Fn()>) {
     let LoginDialog { win, open_btn, cookie_row, error, cancel_btn, login_btn, .. } = dlg.clone();
     let submit = submit.clone();
@@ -215,7 +215,7 @@ fn wire_login_buttons(dlg: &LoginDialog, submit: &Rc<dyn Fn()>) {
                 error,
                 move |res: Result<(), glib::Error>| {
                     if res.is_err() {
-                        show_login_error(&error, "Impossible d'ouvrir le navigateur : ouvre bandcamp.com toi-même.");
+                        show_login_error(&error, "Cannot open the browser: open bandcamp.com yourself.");
                     }
                 }
             );
@@ -224,7 +224,7 @@ fn wire_login_buttons(dlg: &LoginDialog, submit: &Rc<dyn Fn()>) {
     ));
 }
 
-/// Pas de fermeture pendant la vérification ; Échap ferme sinon.
+/// No closing during the check; Esc closes otherwise.
 fn wire_login_close(dlg: &LoginDialog, busy: &Rc<Cell<bool>>) {
     let win = dlg.win.clone();
     let busy = busy.clone();
@@ -245,11 +245,11 @@ fn wire_login_close(dlg: &LoginDialog, busy: &Rc<Cell<bool>>) {
     win.add_controller(esc);
 }
 
-/// Boîte de connexion par cookie `identity` (saisie masquée, option de session éphémère).
-/// Le cookie est vérifié DANS la boîte (indicateur d'attente, erreur affichée sous les champs, saisie conservée) ; elle ne se
-/// ferme qu'en cas de succès, et le compte revient alors par un `Event::Account`.
-/// Identification par cookie uniquement : Bandcamp bloque le login par formulaire hors navigateur (reCAPTCHA Enterprise sur
-/// /login_cb), donc on ne le propose pas.
+/// Login dialog by `identity` cookie (masked input, ephemeral session option).
+/// The cookie is checked IN the dialog (waiting indicator, error shown under the fields, input kept); it only
+/// closes on success, and the account then comes back through an `Event::Account`.
+/// Cookie identification only: Bandcamp blocks form login outside a browser (reCAPTCHA Enterprise on
+/// /login_cb), so it is not offered.
 pub(crate) fn show_login(window: &adw::ApplicationWindow, ev_tx: async_channel::Sender<Event>) {
     let dlg = build_login_dialog(window);
     let busy = Rc::new(Cell::new(false));
@@ -261,7 +261,7 @@ pub(crate) fn show_login(window: &adw::ApplicationWindow, ev_tx: async_channel::
     dlg.cookie_row.grab_focus();
 }
 
-/// Fenêtre « À propos ».
+/// “About” window.
 pub(crate) fn show_about(window: &adw::ApplicationWindow) {
     let about = adw::AboutWindow::builder()
         .transient_for(window)
@@ -269,31 +269,28 @@ pub(crate) fn show_about(window: &adw::ApplicationWindow) {
         .application_name(APP_NAME)
         .application_icon(APP_ID)
         .version(env!("CARGO_PKG_VERSION"))
-        .comments("Lecteur Bandcamp léger et natif pour Linux : collection, souhaits, playlists, exploration, mode hors ligne et MPRIS.")
+        .comments("Lightweight, native Bandcamp player for Linux: collection, wishlist, playlists, exploration, offline mode and MPRIS.")
         .license_type(gtk::License::Custom)
-        .license("Licence 0BSD (BSD Zero Clause) : utilisation, copie, modification et redistribution libres, sans condition.")
+        .license("0BSD license (BSD Zero Clause): free use, copying, modification and redistribution, without condition.")
         .build();
     about.present();
 }
 
-/// Raccourcis clavier de la fenêtre principale, par groupe : (touches, action).
-/// À tenir d'accord avec `wire_shortcuts` et `wire_playback` (`wiring/shortcuts.rs`, `wiring/controls.rs`).
+/// Keyboard shortcuts of the main window, by group: (keys, action).
+/// To keep in agreement with `wire_shortcuts` and `wire_playback` (`wiring/shortcuts.rs`, `wiring/controls.rs`).
 const SHORTCUTS: [(&str, &[(&str, &str)]); 2] = [
-    (
-        "Lecture",
-        &[("Espace", "Lecture / pause"), ("Ctrl+S", "Lecture aléatoire"), ("Ctrl+R", "Répétition : désactivée / toute la file / morceau")],
-    ),
+    ("Playback", &[("Space", "Play / pause"), ("Ctrl+S", "Shuffle"), ("Ctrl+R", "Repeat: off / whole queue / track")]),
     (
         "Navigation",
         &[
-            ("Ctrl+1 … Ctrl+7", "Lecteur, Explorer, Flux, Collection, Souhaits, Playlists, Téléchargés"),
-            ("Ctrl+F", "Rechercher dans l'onglet affiché"),
-            ("Échap", "Vider la recherche et les filtres de l'onglet affiché"),
+            ("Ctrl+1 … Ctrl+7", "Player, Explorer, Feed, Collection, Wishlist, Playlists, Downloads"),
+            ("Ctrl+F", "Search in the displayed tab"),
+            ("Esc", "Clear the search and filters of the displayed tab"),
         ],
     ),
 ];
 
-/// Fenêtre « Raccourcis clavier » : un groupe par thème, une ligne par raccourci (touches à droite, style `keycap` de `style.css`).
+/// “Keyboard shortcuts” window: one group per theme, one row per shortcut (keys on the right, `keycap` style of `style.css`).
 pub(crate) fn show_shortcuts(window: &adw::ApplicationWindow) {
     let page = adw::PreferencesPage::new();
     for (title, shortcuts) in SHORTCUTS {
@@ -311,7 +308,7 @@ pub(crate) fn show_shortcuts(window: &adw::ApplicationWindow) {
     let win = adw::PreferencesWindow::builder()
         .transient_for(window)
         .modal(true)
-        .title("Raccourcis clavier")
+        .title("Keyboard shortcuts")
         .search_enabled(false)
         .default_width(520)
         .default_height(480)

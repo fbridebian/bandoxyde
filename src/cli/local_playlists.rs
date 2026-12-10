@@ -1,20 +1,20 @@
-//! `bandoxyde local …` : lister, créer, remplir, renommer, déplacer, supprimer et lire les playlists locales.
+//! `bandoxyde local …`: list, create, fill, rename, move, delete and play local playlists.
 
 use super::playback::run_player;
 use anyhow::{bail, Result};
 use bandoxyde::{bandcamp, offline_playlists, secrets};
 
-/// Direction d'un déplacement : `haut` | `up` ou `bas` | `down`.
+/// Direction of a move: `up` or `down`.
 fn parse_dir(s: &str) -> Result<offline_playlists::MoveDir> {
     match s {
-        "haut" | "up" => Ok(offline_playlists::MoveDir::Up),
-        "bas" | "down" => Ok(offline_playlists::MoveDir::Down),
-        _ => bail!("direction attendue : haut|bas"),
+        "up" => Ok(offline_playlists::MoveDir::Up),
+        "down" => Ok(offline_playlists::MoveDir::Down),
+        _ => bail!("expected direction: up|down"),
     }
 }
 
-/// Playlists locales : `bandoxyde local [list|new|add|rm|del|play|rename|move|move-pl] …`. Le cookie (trousseau, D-Bus) n'est lu que
-/// par `add` et `play`, les deux actions qui ouvrent une page Bandcamp.
+/// Local playlists: `bandoxyde local [list|new|add|rm|del|play|rename|move|move-pl] …`. The cookie (keyring, D-Bus) is only read
+/// by `add` and `play`, the two actions that open a Bandcamp page.
 pub(crate) fn local_cmd(args: &[String]) -> Result<()> {
     let Some(action) = args.first().map(String::as_str) else {
         return local_list();
@@ -29,91 +29,89 @@ pub(crate) fn local_cmd(args: &[String]) -> Result<()> {
         "play" => local_play(args),
         "move" => local_move(args),
         "move-pl" => local_move_playlist(args),
-        other => bail!("action inconnue « {other} » : list | new | add | rm | del | play | rename | move | move-pl"),
+        other => bail!("unknown action “{other}”: list | new | add | rm | del | play | rename | move | move-pl"),
     }
 }
 
 fn local_new(args: &[String]) -> Result<()> {
-    let Some(name) = args.get(1) else { bail!("usage : bandoxyde local new <nom>") };
+    let Some(name) = args.get(1) else { bail!("usage: bandoxyde local new <name>") };
     offline_playlists::create(name)?;
-    println!("Playlist locale « {name} » créée.");
+    println!("Local playlist “{name}” created.");
     Ok(())
 }
 
 fn local_add(args: &[String]) -> Result<()> {
-    let (Some(name), Some(url)) = (args.get(1), args.get(2)) else {
-        bail!("usage : bandoxyde local add <nom> <url d'album ou de morceau>")
-    };
+    let (Some(name), Some(url)) = (args.get(1), args.get(2)) else { bail!("usage: bandoxyde local add <name> <album or track url>") };
     let identity = secrets::load();
-    println!("Lecture de {url} …");
+    println!("Reading {url} …");
     let entry = offline_playlists::entry_from_url(url, identity.as_deref())?;
-    // La playlist est créée si elle n'existe pas encore.
+    // The playlist is created if it does not exist yet.
     let added = offline_playlists::add_entry(name, entry.clone(), true)?;
     println!(
-        "{} « {} » — {} ({}) ajouté à « {name} »{}",
-        if entry.kind == bandcamp::ItemKind::Track { "Morceau" } else { "Album" },
+        "{} “{}” — {} ({}) added to “{name}”{}",
+        if entry.kind == bandcamp::ItemKind::Track { "Track" } else { "Album" },
         entry.title,
         entry.artist,
         entry.url,
-        if added { "" } else { " (déjà présent)" }
+        if added { "" } else { " (already present)" }
     );
     Ok(())
 }
 
 fn local_rename(args: &[String]) -> Result<()> {
-    let (Some(old), Some(new)) = (args.get(1), args.get(2)) else { bail!("usage : bandoxyde local rename <ancien> <nouveau>") };
+    let (Some(old), Some(new)) = (args.get(1), args.get(2)) else { bail!("usage: bandoxyde local rename <old> <new>") };
     offline_playlists::rename(old, new)?;
-    println!("Playlist renommée en « {new} ».");
+    println!("Playlist renamed to “{new}”.");
     Ok(())
 }
 
 fn local_rm(args: &[String]) -> Result<()> {
-    let (Some(name), Some(sel)) = (args.get(1), args.get(2)) else { bail!("usage : bandoxyde local rm <nom> <url ou n°>") };
+    let (Some(name), Some(sel)) = (args.get(1), args.get(2)) else { bail!("usage: bandoxyde local rm <name> <url or number>") };
     if offline_playlists::remove_entry(name, sel)? {
-        println!("Entrée retirée de « {name} ».");
+        println!("Entry removed from “{name}”.");
     } else {
-        println!("Aucune entrée correspondante dans « {name} ».");
+        println!("No matching entry in “{name}”.");
     }
     Ok(())
 }
 
 fn local_del(args: &[String]) -> Result<()> {
-    let Some(name) = args.get(1) else { bail!("usage : bandoxyde local del <nom>") };
+    let Some(name) = args.get(1) else { bail!("usage: bandoxyde local del <name>") };
     if offline_playlists::remove_playlist(name)? {
-        println!("Playlist « {name} » supprimée.");
+        println!("Playlist “{name}” deleted.");
     } else {
-        println!("Playlist « {name} » introuvable.");
+        println!("Playlist “{name}” not found.");
     }
     Ok(())
 }
 
 fn local_play(args: &[String]) -> Result<()> {
-    let Some(name) = args.get(1) else { bail!("usage : bandoxyde local play <nom>") };
+    let Some(name) = args.get(1) else { bail!("usage: bandoxyde local play <name>") };
     let identity = secrets::load();
     let album = offline_playlists::load_as_album(name, identity.as_deref())?;
     run_player(album)
 }
 
-/// Déplace une entrée : `local move <nom> <url ou n°> <haut|bas>`.
+/// Moves an entry: `local move <name> <url or number> <up|down>`.
 fn local_move(args: &[String]) -> Result<()> {
     let (Some(name), Some(sel), Some(dir)) = (args.get(1), args.get(2), args.get(3)) else {
-        bail!("usage : bandoxyde local move <nom> <url ou n°> <haut|bas>")
+        bail!("usage: bandoxyde local move <name> <url or number> <up|down>")
     };
     let d = parse_dir(dir)?;
     match offline_playlists::move_entry(name, sel, d)? {
-        Some(i) => println!("Entrée déplacée en position {}.", i + 1),
-        None => println!("Aucune entrée correspondante dans « {name} »."),
+        Some(i) => println!("Entry moved to position {}.", i + 1),
+        None => println!("No matching entry in “{name}”."),
     }
     Ok(())
 }
 
-/// Déplace une playlist dans la liste : `local move-pl <nom> <haut|bas>`.
+/// Moves a playlist in the list: `local move-pl <name> <up|down>`.
 fn local_move_playlist(args: &[String]) -> Result<()> {
-    let (Some(name), Some(dir)) = (args.get(1), args.get(2)) else { bail!("usage : bandoxyde local move-pl <nom> <haut|bas>") };
+    let (Some(name), Some(dir)) = (args.get(1), args.get(2)) else { bail!("usage: bandoxyde local move-pl <name> <up|down>") };
     let d = parse_dir(dir)?;
     match offline_playlists::move_playlist(name, d)? {
-        Some(i) => println!("Playlist « {name} » déplacée en position {}.", i + 1),
-        None => println!("Playlist « {name} » introuvable."),
+        Some(i) => println!("Playlist “{name}” moved to position {}.", i + 1),
+        None => println!("Playlist “{name}” not found."),
     }
     Ok(())
 }
@@ -121,11 +119,11 @@ fn local_move_playlist(args: &[String]) -> Result<()> {
 fn local_list() -> Result<()> {
     let db = offline_playlists::load()?;
     if db.playlists.is_empty() {
-        println!("(aucune playlist locale — `bandoxyde local add <nom> <url>` pour en créer une)");
+        println!("(no local playlist — `bandoxyde local add <name> <url>` to create one)");
         return Ok(());
     }
     for pl in &db.playlists {
-        println!("== {} == ({} entrée(s))", pl.name, pl.entries.len());
+        println!("== {} == ({} item(s))", pl.name, pl.entries.len());
         for (i, e) in pl.entries.iter().enumerate() {
             println!("  {:>2}. [{}] {} — {}\n       {}", i + 1, e.kind.label(), e.title, e.artist, e.url);
         }
@@ -138,11 +136,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn directions_en_francais_ou_en_anglais() {
-        assert_eq!(parse_dir("haut").unwrap(), offline_playlists::MoveDir::Up);
+    fn directions_up_and_down() {
         assert_eq!(parse_dir("up").unwrap(), offline_playlists::MoveDir::Up);
-        assert_eq!(parse_dir("bas").unwrap(), offline_playlists::MoveDir::Down);
         assert_eq!(parse_dir("down").unwrap(), offline_playlists::MoveDir::Down);
-        assert!(parse_dir("gauche").is_err());
+        assert!(parse_dir("left").is_err());
     }
 }

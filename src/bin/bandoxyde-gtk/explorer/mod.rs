@@ -1,4 +1,4 @@
-//! Onglet Explorer : recherche globale, découverte par tag/lieu/période, albums d'un artiste.
+//! Explorer tab: global search, discovery by tag/location/period, an artist's albums.
 
 mod filter_widgets;
 mod result_rows;
@@ -7,7 +7,7 @@ use crate::prelude::*;
 use filter_widgets::{build_filter_widgets, build_kind_bar, new_download_button, FilterWidgets};
 pub(crate) use result_rows::build_result_factory;
 
-/// Ligne affichée dans l'onglet Explorer (résultat de recherche ou item discover).
+/// Row displayed in the Explorer tab (search result or discover item).
 #[derive(Clone)]
 pub(crate) struct ExplorerRow {
     pub(crate) title: String,
@@ -17,7 +17,7 @@ pub(crate) struct ExplorerRow {
     pub(crate) kind: ItemKind,
 }
 
-/// Action du bouton ▶ d'une ligne : (genre, adresse, titre). Posée après coup par `wire_explorer`.
+/// Action of a row's ▶ button: (kind, address, title). Set afterwards by `wire_explorer`.
 pub(crate) type PlayRow = Rc<RefCell<Option<Rc<dyn Fn(ItemKind, String, String)>>>>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -26,14 +26,14 @@ pub(crate) enum ExplorerMode {
     Discover,
 }
 
-/// Quand un filtre côté client est actif (la période, ou un lieu tapé sans choisir de suggestion : un lieu choisi est filtré par le
-/// serveur, `geoname_id`), on balaie jusqu'à ce nombre de pages pour obtenir des résultats significatifs.
+/// When a client-side filter is active (the period, or a typed location without a chosen suggestion: a chosen location is filtered by the
+/// server, `geoname_id`), we sweep up to this number of pages to get meaningful results.
 pub(crate) const MAX_AUTO_PAGES: u32 = 5;
 
-/// ... ou jusqu'à ce nombre de lignes retenues par les filtres (le balayage s'arrête au premier des deux seuils).
+/// ... or up to this number of rows kept by the filters (the sweep stops at whichever threshold comes first).
 pub(crate) const MAX_AUTO_ROWS: usize = 45;
 
-/// Ligne Explorer à partir d'un item discover.
+/// Explorer row from a discover item.
 pub(crate) fn xrow_from_discover(it: &discover::DiscoverItem) -> ExplorerRow {
     let mut sub = it.artist.clone();
     for e in [&it.genre, &it.location].into_iter().flatten() {
@@ -46,19 +46,19 @@ pub(crate) fn xrow_from_discover(it: &discover::DiscoverItem) -> ExplorerRow {
         if !sub.is_empty() {
             sub.push_str(" · ");
         }
-        sub.push_str(&r.french());
+        sub.push_str(&r.long_date());
     }
     ExplorerRow {
         title: it.title.clone(),
         sub,
         url: it.url.clone(),
         art: it.art_url.clone(),
-        // Genre d'après le chemin seul : l'adresse peut être celle du domaine personnel de l'artiste (`page_kind` la refuserait).
+        // Kind from the path alone: the address may be that of the artist's personal domain (`page_kind` would refuse it).
         kind: bandcamp::path_kind(&it.url).unwrap_or(ItemKind::Album),
     }
 }
 
-/// Onglet « Explorer » : recherche globale Bandcamp + discover (tri/tag/lieu/période).
+/// “Explorer” tab: Bandcamp global search + discover (sort/tag/location/period).
 pub(crate) struct ExplorerView {
     pub(crate) page: gtk::ScrolledWindow,
     pub(crate) search: gtk::SearchEntry,
@@ -67,55 +67,55 @@ pub(crate) struct ExplorerView {
     pub(crate) time: gtk::DropDown,
     pub(crate) tag: gtk::Entry,
     pub(crate) loc: gtk::Entry,
-    /// Suggestions de lieux sous le champ « Lieu » (recherche `geoname_search`) et leur liste courante.
+    /// Location suggestions under the “Location” field (`geoname_search` lookup) and their current list.
     pub(crate) loc_pop: gtk::Popover,
     pub(crate) loc_list: gtk::ListBox,
     pub(crate) loc_places: Rc<RefCell<Vec<discover::Place>>>,
-    /// Lieu choisi dans les suggestions (GeoNames ID, 0 = aucun : le texte seul filtre côté client).
+    /// Location chosen from the suggestions (GeoNames ID, 0 = none: the text alone filters client-side).
     pub(crate) loc_id: Rc<Cell<u64>>,
-    /// Vrai pendant qu'on écrit le texte du champ par programme (pas une saisie de la personne).
+    /// True while the field's text is being written programmatically (not typed by the person).
     pub(crate) loc_silent: Rc<Cell<bool>>,
     pub(crate) refresh_btn: gtk::Button,
     pub(crate) more_btn: gtk::Button,
     pub(crate) status: gtk::Label,
-    /// Bouton ⤓ de la ligne des filtres du discover : télécharge en mp3 les résultats affichés (voir `download_explorer_results`).
+    /// ⤓ button of the discover filters row: downloads the displayed results as mp3 (see `download_explorer_results`).
     pub(crate) dl_btn: gtk::Button,
-    /// Ligne « Tout / Artistes / Albums / Morceaux » + son propre bouton ⤓ (`kind_dl_btn`, même action que `dl_btn`) : visible en
-    /// recherche, où les filtres du discover (donc `dl_btn`) sont masqués.
+    /// “All / Artists / Albums / Tracks” row + its own ⤓ button (`kind_dl_btn`, same action as `dl_btn`): visible in
+    /// search, where the discover filters (hence `dl_btn`) are hidden.
     pub(crate) kind_row: gtk::Box,
     pub(crate) kind_dl_btn: gtk::Button,
-    /// Tous les résultats ; `shown` en est la vue filtrée (type album / morceau en vue artiste).
+    /// All the results; `shown` is the filtered view of them (album / track type in artist view).
     pub(crate) store: gtk::gio::ListStore,
     pub(crate) shown: gtk::FilterListModel,
     pub(crate) view: gtk::ListView,
-    /// Barre « Tout / Artistes / Albums / Morceaux », visible pour une recherche (pas pour le discover).
+    /// “All / Artists / Albums / Tracks” bar, visible for a search (not for discover).
     pub(crate) kind_bar: gtk::Box,
-    /// Boutons de la barre, avec leur genre (`None` : tout).
+    /// Buttons of the bar, with their kind (`None`: all).
     pub(crate) kind_btns: Vec<(Option<ItemKind>, gtk::ToggleButton)>,
-    /// Genre choisi dans la barre (`None` : tout). En recherche, il part au serveur (voir `request_search`) ;
-    /// dans la vue d'un artiste (liste complète déjà chargée), il filtre seulement l'affichage.
+    /// Kind chosen in the bar (`None`: all). In a search, it goes to the server (see `request_search`);
+    /// in an artist's view (full list already loaded), it only filters the display.
     pub(crate) kind_mode: Rc<Cell<Option<ItemKind>>>,
-    /// Vrai quand la liste affichée est celle d'un artiste (albums + morceaux).
+    /// True when the displayed list is an artist's (albums + tracks).
     pub(crate) artist_view: Rc<Cell<bool>>,
     pub(crate) kind_filter: gtk::CustomFilter,
-    /// Action du bouton ▶ des lignes (lire l'album / le morceau, ou tous les albums d'un artiste).
+    /// Action of the rows' ▶ button (play the album / track, or all of an artist's albums).
     pub(crate) play_row: PlayRow,
-    /// Menu contextuel des lignes (clic droit ou bouton ⋮), le même que celui de Collection / Souhaits.
-    /// Posé après coup par `wire_explorer`.
+    /// Context menu of the rows (right click or ⋮ button), the same as Collection / Wishlist's.
+    /// Set afterwards by `wire_explorer`.
     pub(crate) row_menu: RowMenu,
 }
 
-/// Libellé d'état des résultats de recherche / vue artiste, en tenant compte du filtre Albums / Morceaux.
+/// Status label of the search results / artist view, taking the Albums / Tracks filter into account.
 pub(crate) fn search_status(store: &gtk::gio::ListStore, shown: &gtk::FilterListModel) -> String {
     let (n, shown) = (store.n_items(), shown.n_items());
     if shown == n {
-        format!("{n} résultat(s)")
+        format!("{n} result(s)")
     } else {
-        format!("{shown} sur {n} résultat(s)")
+        format!("{shown} of {n} result(s)")
     }
 }
 
-/// Remplit et ouvre la liste de suggestions de lieux (la ferme si elle est vide).
+/// Fills and opens the list of location suggestions (closes it if it is empty).
 pub(crate) fn fill_places(explorer_view: &ExplorerView, places: Vec<discover::Place>) {
     while let Some(c) = explorer_view.loc_list.first_child() {
         explorer_view.loc_list.remove(&c);
@@ -124,7 +124,7 @@ pub(crate) fn fill_places(explorer_view: &ExplorerView, places: Vec<discover::Pl
         let label =
             gtk::Label::builder().label(&p.fullname).xalign(0.0).margin_top(6).margin_bottom(6).margin_start(8).margin_end(8).build();
         explorer_view.loc_list.append(&label);
-        // Une ligne non focalisable : cliquer dessus ne retire pas le focus du champ.
+        // A non-focusable row: clicking it does not take focus away from the field.
         if let Some(row) = explorer_view.loc_list.last_child() {
             row.set_focusable(false);
         }
@@ -137,8 +137,8 @@ pub(crate) fn fill_places(explorer_view: &ExplorerView, places: Vec<discover::Pl
     *explorer_view.loc_places.borrow_mut() = places;
 }
 
-/// Construit l'onglet Explorer : recherche globale, filtres du discover (tri, tag, lieu, période), liste des résultats et statut.
-/// `search` : le champ de recherche de l'en-tête de la fenêtre (voir `build_header` dans `ui/header.rs`), pas un champ de la page.
+/// Builds the Explorer tab: global search, discover filters (sort, tag, location, period), results list and status.
+/// `search`: the search field of the window header (see `build_header` in `ui/header.rs`), not a field of the page.
 pub(crate) fn build_explorer_page(covers: Rc<CoverCache>, search: gtk::SearchEntry) -> Rc<ExplorerView> {
     let FilterWidgets { filters, sort, time, tag, loc, loc_pop, loc_list, refresh_btn, dl_btn } = build_filter_widgets();
 
@@ -146,16 +146,16 @@ pub(crate) fn build_explorer_page(covers: Rc<CoverCache>, search: gtk::SearchEnt
     status.add_css_class("dim-label");
     status.add_css_class("caption");
     status.set_hexpand(true);
-    let more_btn = flat_label_button("Charger plus");
+    let more_btn = flat_label_button("Load more");
     more_btn.set_halign(gtk::Align::Center);
     more_btn.set_visible(false);
 
     let row_menu: RowMenu = Rc::new(RefCell::new(None));
     let play_row: PlayRow = Rc::new(RefCell::new(None));
-    // Liste de résultats (search ou discover, même modèle de lignes).
+    // Results list (search or discover, same row model).
     let store = gtk::gio::ListStore::new::<glib::BoxedAnyObject>();
-    // Filtre par genre (`None` : tout).
-    // Recherche : le genre est demandé au serveur ; vue d'un artiste : filtre local (pas de bouton « Artistes »).
+    // Filter by kind (`None`: all).
+    // Search: the kind is requested from the server; artist view: local filter (no “Artists” button).
     let kind_mode: Rc<Cell<Option<ItemKind>>> = Rc::new(Cell::new(None));
     let artist_view = Rc::new(Cell::new(false));
     let (kind_bar, kind_btns) = build_kind_bar();
@@ -172,7 +172,7 @@ pub(crate) fn build_explorer_page(covers: Rc<CoverCache>, search: gtk::SearchEnt
         move |o| {
             let Some(m) = kind_mode.get() else { return true };
             if !artist_view.get() {
-                return true; // en recherche, le serveur a déjà filtré : rien à faire ici
+                return true; // in a search, the server has already filtered: nothing to do here
             }
             o.downcast_ref::<glib::BoxedAnyObject>().map(|o| o.borrow::<ExplorerRow>().kind == m).unwrap_or(true)
         }

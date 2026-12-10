@@ -1,9 +1,9 @@
-//! Analyse d'une page Bandcamp (album ou morceau) : types `Track` / `Album` / `AlbumInfo`, assemblage des infos à partir de `data-tralbum`,
-//! du JSON-LD et des balises `<meta>`. Aucun accès réseau ici (voir `http.rs`). Un fichier par rôle :
-//! - `tralbum.rs` : attribut `data-tralbum` (`tralbum_json`, types désérialisés, décodeurs de champs optionnels) ;
-//! - `page_meta.rs` : JSON-LD (`parse_ld`) et balises `<meta>` (`meta_content`) ;
+//! Parsing of a Bandcamp page (album or track): `Track` / `Album` / `AlbumInfo` types, assembly of the info from `data-tralbum`,
+//! JSON-LD and `<meta>` tags. No network access here (see `http.rs`). One file per role:
+//! - `tralbum.rs`: `data-tralbum` attribute (`tralbum_json`, deserialized types, optional-field decoders);
+//! - `page_meta.rs`: JSON-LD (`parse_ld`) and `<meta>` tags (`meta_content`);
 //! - `dates.rs` : `Release`, `parse_release` ;
-//! - ici : `Track` / `AlbumInfo` / `Album`, `parse_album`, `parse_album_info`, `describe_keys`, `unique_page_urls`, `json_of`, `json_text`.
+//! - here: `Track` / `AlbumInfo` / `Album`, `parse_album`, `parse_album_info`, `describe_keys`, `unique_page_urls`, `json_of`, `json_text`.
 
 mod dates;
 mod page_meta;
@@ -22,17 +22,17 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 use tralbum::{art_id_of, text_of, TrAlbum};
 
-/// Décode la réponse JSON `raw` d'un point d'accès ; si elle est illisible, l'erreur dit « réponse {what} illisible ».
+/// Decodes the JSON response `raw` of an endpoint; if unreadable, the error says “unreadable {what} response”.
 pub(crate) fn json_of<T: serde::de::DeserializeOwned>(raw: &str, what: &str) -> Result<T> {
-    serde_json::from_str(raw).with_context(|| format!("réponse {what} illisible"))
+    serde_json::from_str(raw).with_context(|| format!("unreadable {what} response"))
 }
 
-/// Champ texte `key` d'un objet JSON (`None` s'il manque ou n'est pas une chaîne) : lecteur commun des analyses d'API (`discover`, `playlists`).
+/// Text field `key` of a JSON object (`None` if missing or not a string): common reader for API parsers (`discover`, `playlists`).
 pub(crate) fn json_text(v: &serde_json::Value, key: &str) -> Option<String> {
     v.get(key).and_then(serde_json::Value::as_str).map(str::to_string)
 }
 
-/// Piste jouable : titre, artiste, durée, adresse du flux audio (`stream_url`) ou fichier local pour un album téléchargé.
+/// Playable track: title, artist, duration, audio stream address (`stream_url`) or local file for a downloaded album.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Track {
     pub number: u32,
@@ -41,32 +41,32 @@ pub struct Track {
     pub album: String,
     pub duration_secs: f64,
     pub stream_url: String,
-    /// Clé du flux retenu (ex. "mp3-128", "mp3-v0").
+    /// Key of the chosen stream (e.g. "mp3-128", "mp3-v0").
     pub quality: String,
-    /// Page du morceau (`title_link`), si la page en donne une : permet d'ajouter
-    /// juste ce morceau à une playlist locale.
+    /// Track page (`title_link`), if the page provides one: allows adding
+    /// just this track to a local playlist.
     pub url: Option<String>,
-    /// Pochette de la piste (dans une playlist, chaque piste peut avoir la sienne) ;
-    /// sinon celle de l'album.
+    /// Track cover (in a playlist, each track may have its own);
+    /// otherwise the album's.
     pub art_url: Option<String>,
-    /// Page de l'album d'origine (renseigné pour les pistes de playlist) : permet
-    /// d'afficher dans l'en-tête les mêmes infos qu'en lecture d'album direct
-    /// (date de sortie, tags, à propos, crédits, lien). `None` pour un album chargé
-    /// directement (les infos sont déjà celles de la page).
+    /// Original album page (set for playlist tracks): lets the header show
+    /// the same info as when playing an album directly
+    /// (release date, tags, about, credits, link). `None` for an album loaded
+    /// directly (the info is already the page's).
     pub album_url: Option<String>,
-    /// Fichier mp3 local (téléchargement hors ligne) : prioritaire sur `stream_url`.
+    /// Local mp3 file (offline download): takes priority over `stream_url`.
     #[serde(default)]
     pub local_file: Option<PathBuf>,
 }
 
-/// Identité d'une page Bandcamp : l'adresse sans `?requête`, sans `#fragment` et sans `/` final.
+/// Identity of a Bandcamp page: the address without `?query`, without `#fragment` and without a trailing `/`.
 fn page_key(url: &str) -> &str {
     let end = url.find(['?', '#']).unwrap_or(url.len());
     url[..end].trim_end_matches('/')
 }
 
-/// Adresses de pages sans doublon, sous leur forme canonique (voir `page_key`), dans l'ordre du premier passage ; les adresses vides
-/// sont écartées. Sert à ne télécharger qu'une fois un album cité par plusieurs morceaux.
+/// Page addresses without duplicates, in canonical form (see `page_key`), in order of first appearance; empty addresses
+/// are dropped. Used to download an album cited by several tracks only once.
 pub fn unique_page_urls<I: IntoIterator<Item = String>>(urls: I) -> Vec<String> {
     let mut seen = HashSet::new();
     urls.into_iter()
@@ -77,7 +77,7 @@ pub fn unique_page_urls<I: IntoIterator<Item = String>>(urls: I) -> Vec<String> 
         .collect()
 }
 
-/// Infos d'album pour l'affichage. Tout est facultatif : une page peut en omettre une partie.
+/// Album info for display. Everything is optional: a page may omit part of it.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct AlbumInfo {
     pub url: String,
@@ -87,18 +87,18 @@ pub struct AlbumInfo {
     pub tags: Vec<String>,
     pub about: Option<String>,
     pub credits: Option<String>,
-    /// Pochette (URL https).
+    /// Cover (https URL).
     pub art_url: Option<String>,
-    /// URL de l'album d'origine quand la page est un morceau (`album_url` racine de
-    /// data-tralbum, rendue absolue). Sert notamment à indexer les téléchargements.
+    /// URL of the original album when the page is a track (root `album_url` of
+    /// data-tralbum, made absolute). Used notably to index downloads.
     #[serde(default)]
     pub page_album_url: Option<String>,
-    /// Nombre de pistes de l'album (y compris celles non écoutables en streaming).
+    /// Number of tracks in the album (including those not streamable).
     pub track_count: usize,
     pub duration_secs: f64,
 }
 
-/// Album chargé : ses informations (`AlbumInfo`) et ses pistes jouables.
+/// Loaded album: its information (`AlbumInfo`) and its playable tracks.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Album {
     pub info: AlbumInfo,
@@ -115,14 +115,14 @@ fn fmt_total(secs: f64) -> String {
 }
 
 impl AlbumInfo {
-    /// « 8 mars 2024 · 5 pistes · 17 min » (les éléments inconnus sont omis).
+    /// “March 8, 2024 · 5 tracks · 17 min” (unknown items are omitted).
     pub fn meta_line(&self) -> String {
         let mut parts = vec![];
         if let Some(r) = &self.release {
-            parts.push(r.french());
+            parts.push(r.long_date());
         }
         if self.track_count > 0 {
-            parts.push(format!("{} {}", self.track_count, if self.track_count == 1 { "piste" } else { "pistes" }));
+            parts.push(format!("{} {}", self.track_count, if self.track_count == 1 { "track" } else { "tracks" }));
         }
         if self.duration_secs >= 30.0 {
             parts.push(fmt_total(self.duration_secs));
@@ -131,7 +131,7 @@ impl AlbumInfo {
     }
 }
 
-/// Noms des champs reconnus dans la page (jamais les valeurs) : sert au diagnostic (`bandoxyde info`).
+/// Names of the fields recognized in the page (never the values): used for diagnostics (`bandoxyde info`).
 pub fn describe_keys(html: &str) -> String {
     let names = |v: Option<&serde_json::Value>| -> String {
         v.and_then(|v| v.as_object()).map(|o| o.keys().cloned().collect::<Vec<_>>().join(", ")).unwrap_or_else(|| "(absent)".into())
@@ -139,16 +139,16 @@ pub fn describe_keys(html: &str) -> String {
     let tralbum: Option<serde_json::Value> = tralbum_json(html).ok();
     let ld = parse_ld(html);
     format!(
-        "data-tralbum : {}\ndata-tralbum.current : {}\nld+json : {}\nog:image : {}",
+        "data-tralbum: {}\ndata-tralbum.current: {}\nld+json: {}\nog:image: {}",
         names(tralbum.as_ref()),
         names(tralbum.as_ref().and_then(|t| t.get("current"))),
         if ld.keys.is_empty() { "(absent)".to_string() } else { ld.keys.join(", ") },
-        if meta_content(html, "og:image").is_some() { "oui" } else { "non" },
+        if meta_content(html, "og:image").is_some() { "yes" } else { "no" },
     )
 }
 
-/// Infos d'album seules (sans exiger de piste écoutable) — utile en lecture de playlist,
-/// où l'album d'une piste peut n'être pas écoutable en streaming.
+/// Album info only (without requiring a playable track) — useful when playing a playlist,
+/// where a track's album may not be streamable.
 pub fn parse_album_info(html: &str, page_url: &str) -> Result<AlbumInfo> {
     Ok(parse_album_parts(html, page_url)?.0)
 }
@@ -190,21 +190,21 @@ fn parse_album_parts(html: &str, page_url: &str) -> Result<(AlbumInfo, Vec<Track
         .into_iter()
         .enumerate()
         .filter_map(|(i, t)| {
-            // Pas de flux = morceau non écoutable en streaming (achat seul).
-            // On prend la meilleure qualité proposée.
+            // No stream = track not streamable (purchase only).
+            // Take the best quality offered.
             let mut files = t.file?;
-            files.retain(|_, u| is_https(u)); // flux en http:// ou adresse du réseau local : écarté, comme un morceau sans flux
+            files.retain(|_, u| is_https(u)); // http:// stream or local network address: dropped, like a track without a stream
             let quality = ["mp3-v0", "mp3-320", "mp3-128"]
                 .iter()
                 .find(|k| files.contains_key(**k))
                 .map(|k| k.to_string())
                 .or_else(|| files.keys().find(|k| k.starts_with("mp3")).cloned())?;
             let url = files.get(&quality)?.clone();
-            // Page du morceau (title_link, souvent relatif) rendue absolue.
+            // Track page (title_link, often relative) made absolute.
             let page = t.title_link.and_then(|l| absolute_https(page_url, &l));
             Some(Track {
                 number: t.track_num.unwrap_or(i as u32 + 1),
-                title: t.title.unwrap_or_else(|| "(sans titre)".into()),
+                title: t.title.unwrap_or_else(|| "(untitled)".into()),
                 artist: t.artist.filter(|a| !a.is_empty()).unwrap_or_else(|| album_artist.clone()),
                 album: album.clone(),
                 duration_secs: t.duration.unwrap_or(0.0),
@@ -212,7 +212,7 @@ fn parse_album_parts(html: &str, page_url: &str) -> Result<(AlbumInfo, Vec<Track
                 quality,
                 url: page,
                 art_url: info.art_url.clone(),
-                album_url: None, // l'album est déjà affiché en entier
+                album_url: None, // the album is already shown in full
                 local_file: None,
             })
         })
@@ -221,11 +221,11 @@ fn parse_album_parts(html: &str, page_url: &str) -> Result<(AlbumInfo, Vec<Track
     Ok((info, tracks))
 }
 
-/// Analyse une page d'album ou de morceau : infos + pistes écoutables.
+/// Parses an album or track page: info + playable tracks.
 pub fn parse_album(html: &str, page_url: &str) -> Result<Album> {
     let (info, tracks) = parse_album_parts(html, page_url)?;
     if tracks.is_empty() {
-        return Err(anyhow!("aucune piste écoutable trouvée sur cette page"));
+        return Err(anyhow!("no playable track found on this page"));
     }
     Ok(Album { info, tracks })
 }

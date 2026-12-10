@@ -1,27 +1,27 @@
-//! En-tête de la fenêtre : champ de recherche de l'Explorer et menu (compte, dossier de téléchargement, raccourcis, à propos).
-//! `HeaderMenu` est le seul champ du menu dans `Ui` (`ui.menu`).
+//! Window header: Explorer search field and menu (account, download folder, shortcuts, about).
+//! `HeaderMenu` is the only menu field in `Ui` (`ui.menu`).
 
 use crate::prelude::*;
 
-/// Entrées du menu de l'en-tête : le bouton en haut à gauche ouvre un popover qui les contient. Un seul champ dans `Ui` (`ui.menu`).
+/// Header menu entries: the button at the top left opens a popover that contains them. A single field in `Ui` (`ui.menu`).
 #[derive(Clone)]
 pub(crate) struct HeaderMenu {
-    /// Bouton de menu en haut à gauche : ouvre un popover avec `account_item` et `dir_item`.
+    /// Menu button at the top left: opens a popover with `account_item` and `dir_item`.
     pub(crate) account_btn: gtk::MenuButton,
-    /// Entrée du menu : connexion / déconnexion (même icône que l'ancien bouton de compte).
+    /// Menu entry: login / logout (same icon as the former account button).
     pub(crate) account_item: gtk::Button,
-    /// Libellé de `account_item` : « Se connecter » ou « Se déconnecter » selon l'état de la session.
+    /// Label of `account_item`: “Log in” or “Log out” depending on the session state.
     pub(crate) account_item_label: gtk::Label,
-    /// Entrée du menu : choisir le dossier de téléchargement mp3.
+    /// Menu entry: choose the mp3 download folder.
     pub(crate) dir_item: gtk::Button,
-    /// Ligne d'état en tête du menu : « Connecté en tant que … » (masquée hors connexion).
+    /// Status line at the top of the menu: “Logged in as …” (hidden when logged out).
     pub(crate) account_status: gtk::Label,
-    /// Entrées du menu : fenêtre des raccourcis clavier, « À propos ».
+    /// Menu entries: keyboard shortcuts window, “About”.
     pub(crate) shortcuts_item: gtk::Button,
     pub(crate) about_item: gtk::Button,
 }
 
-/// Entrée du menu de l'en-tête : bouton plat « icône + libellé ». Renvoie aussi le libellé, modifiable.
+/// Header menu entry: flat “icon + label” button. Also returns the label, which can be modified.
 fn menu_item(icon: &str, text: &str) -> (gtk::Button, gtk::Label) {
     let label = gtk::Label::new(Some(text));
     label.set_xalign(0.0);
@@ -34,22 +34,22 @@ fn menu_item(icon: &str, text: &str) -> (gtk::Button, gtk::Label) {
     (item, label)
 }
 
-/// En-tête de la fenêtre : champ de recherche de l'Explorer et menu (compte, dossier de téléchargement, raccourcis, à propos).
+/// Window header: Explorer search field and menu (account, download folder, shortcuts, about).
 pub(super) struct HeaderParts {
     pub(super) bar: adw::HeaderBar,
-    /// Recherche globale Bandcamp : sa saisie affiche l'onglet Explorer (voir `wire_explorer_search`).
+    /// Bandcamp global search: typing in it shows the Explorer tab (see `wire_explorer_search`).
     pub(super) search: gtk::SearchEntry,
     pub(super) menu: HeaderMenu,
 }
 
 pub(super) fn build_header() -> HeaderParts {
-    let search = gtk::SearchEntry::builder().placeholder_text("Rechercher sur Bandcamp…").hexpand(true).width_request(320).build();
+    let search = gtk::SearchEntry::builder().placeholder_text("Search Bandcamp…").hexpand(true).width_request(320).build();
     let bar = adw::HeaderBar::new();
     bar.set_title_widget(Some(&search));
-    let (account_item, account_item_label) = menu_item("avatar-default-symbolic", "Se connecter");
-    let (dir_item, _) = menu_item("folder-open-symbolic", "Dossier de téléchargement");
-    let (shortcuts_item, _) = menu_item("input-keyboard-symbolic", "Raccourcis clavier");
-    let (about_item, _) = menu_item("help-about-symbolic", &format!("À propos de {APP_NAME}"));
+    let (account_item, account_item_label) = menu_item("avatar-default-symbolic", "Log in");
+    let (dir_item, _) = menu_item("folder-open-symbolic", "Download folder");
+    let (shortcuts_item, _) = menu_item("input-keyboard-symbolic", "Keyboard shortcuts");
+    let (about_item, _) = menu_item("help-about-symbolic", &format!("About {APP_NAME}"));
     let account_status = gtk::Label::builder()
         .xalign(0.0)
         .margin_start(12)

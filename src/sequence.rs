@@ -1,12 +1,12 @@
-//! Ordre de lecture : suivant / précédent, lecture aléatoire sans répétition, répétition.
+//! Playback order: next / previous, shuffle without repetition, repeat.
 //!
-//! Logique pure (aucun accès audio ni réseau) : elle est testée à part du lecteur.
+//! Pure logic (no audio or network access): it is tested separately from the player.
 //!
-//! Lecture aléatoire « en sac » : à chaque cycle, chaque piste est jouée une seule fois, dans un
-//! ordre tiré au hasard ; un historique permet de revenir en arrière (« précédent »). Le cycle suivant
-//! ne démarre que si la répétition de toute la file est activée.
+//! “Bag” shuffle: in each cycle, every track is played exactly once, in a
+//! random order; a history allows going back (“previous”). The next cycle
+//! only starts if repeat of the whole queue is enabled.
 
-/// Mode de répétition en fin de file / de piste.
+/// Repeat mode at the end of the queue / of a track.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RepeatMode {
     Off,
@@ -15,7 +15,7 @@ pub enum RepeatMode {
 }
 
 impl RepeatMode {
-    /// Mode suivant : Off → All → One → Off.
+    /// Next mode: Off → All → One → Off.
     pub fn cycle(self) -> Self {
         match self {
             Self::Off => Self::All,
@@ -23,33 +23,33 @@ impl RepeatMode {
             Self::One => Self::Off,
         }
     }
-    /// Libellé français du mode.
+    /// Display label of the mode.
     pub fn label(self) -> &'static str {
         match self {
-            Self::Off => "répétition désactivée",
-            Self::All => "répéter toute la file",
-            Self::One => "répéter le morceau en cours",
+            Self::Off => "repeat off",
+            Self::All => "repeat the whole queue",
+            Self::One => "repeat the current track",
         }
     }
 }
 
-/// Ordre de lecture pur, sans audio : piste courante, aléatoire « en sac » et répétition.
+/// Pure playback order, without audio: current track, “bag” shuffle and repeat.
 #[derive(Debug, Clone)]
 pub struct Sequencer {
     n: usize,
     current: Option<usize>,
     shuffle: bool,
     repeat: RepeatMode,
-    /// Lecture aléatoire : pistes restant à jouer dans ce cycle. La PROCHAINE est en fin de vecteur.
+    /// Shuffle: tracks left to play in this cycle. The NEXT one is at the end of the vector.
     upcoming: Vec<usize>,
-    /// Lecture aléatoire : pistes déjà jouées (la dernière en fin), pour « précédent ».
+    /// Shuffle: tracks already played (the last at the end), for “previous”.
     history: Vec<usize>,
-    /// État du générateur pseudo-aléatoire (xorshift64*), propre à chaque instance : pas d'état global.
+    /// State of the pseudo-random generator (xorshift64*), specific to each instance: no global state.
     rng: u64,
 }
 
 impl Sequencer {
-    /// Séquenceur vide ; `seed` initialise le générateur pseudo-aléatoire de l'ordre « en sac ».
+    /// Empty sequencer; `seed` initializes the pseudo-random generator of the “bag” order.
     pub fn new(seed: u64) -> Self {
         Self { n: 0, current: None, shuffle: false, repeat: RepeatMode::Off, upcoming: vec![], history: vec![], rng: seed | 1 }
     }
@@ -66,7 +66,7 @@ impl Sequencer {
         ((x.wrapping_mul(0x2545_F491_4F6C_DD1D) >> 32) as usize) % n
     }
 
-    /// Indices `0..n` sauf `except`, dans un ordre aléatoire (Fisher-Yates).
+    /// Indices `0..n` except `except`, in a random order (Fisher-Yates).
     fn shuffled_except(&mut self, except: Option<usize>) -> Vec<usize> {
         let mut v: Vec<usize> = (0..self.n).filter(|i| Some(*i) != except).collect();
         for i in (1..v.len()).rev() {
@@ -76,7 +76,7 @@ impl Sequencer {
         v
     }
 
-    /// Nouvelle file de `n` pistes : plus de piste courante, historique vidé.
+    /// New queue of `n` tracks: no current track any more, history cleared.
     pub fn reset(&mut self, n: usize) {
         self.n = n;
         self.current = None;
@@ -84,22 +84,22 @@ impl Sequencer {
         self.upcoming = if self.shuffle { self.shuffled_except(None) } else { vec![] };
     }
 
-    /// Indice de la piste en cours ; `None` tant qu'aucune n'a été choisie.
+    /// Index of the current track; `None` as long as none has been chosen.
     pub fn current(&self) -> Option<usize> {
         self.current
     }
 
-    /// Lecture aléatoire activée ?
+    /// Shuffle enabled?
     pub fn shuffle(&self) -> bool {
         self.shuffle
     }
 
-    /// Mode de répétition courant.
+    /// Current repeat mode.
     pub fn repeat(&self) -> RepeatMode {
         self.repeat
     }
 
-    /// Active ou désactive l'aléatoire : l'historique est vidé et, à l'activation, un cycle est tiré (sans la piste courante).
+    /// Turns shuffle on or off: the history is cleared and, on activation, a cycle is drawn (without the current track).
     pub fn set_shuffle(&mut self, on: bool) {
         if on == self.shuffle {
             return;
@@ -109,15 +109,15 @@ impl Sequencer {
         self.upcoming = if on { self.shuffled_except(self.current) } else { vec![] };
     }
 
-    /// Change le mode de répétition ; un nouveau cycle aléatoire est tiré si le précédent est épuisé et que la file se répète.
+    /// Changes the repeat mode; a new shuffle cycle is drawn if the previous one is exhausted and the queue repeats.
     pub fn set_repeat(&mut self, r: RepeatMode) {
         self.repeat = r;
         self.refill_if_needed();
     }
 
-    /// Nouveau cycle aléatoire quand le précédent est épuisé et que la file se répète.
-    /// Le cycle contient TOUTES les pistes ; seule la répétition immédiate de la piste en cours
-    /// est évitée (si elle tombait en tête, on l'échange avec une autre place).
+    /// New shuffle cycle when the previous one is exhausted and the queue repeats.
+    /// The cycle contains ALL the tracks; only the immediate repetition of the current track
+    /// is avoided (if it came first, it is swapped with another spot).
     fn refill_if_needed(&mut self) {
         if self.shuffle && self.upcoming.is_empty() && self.repeat == RepeatMode::All && self.n > 1 {
             let mut v = self.shuffled_except(None);
@@ -130,8 +130,8 @@ impl Sequencer {
         }
     }
 
-    /// Ajoute `by` pistes en fin de file (indices `n..n+by`) sans toucher à la piste en cours ni à l'historique.
-    /// Lecture aléatoire : chacune est glissée à une place tirée au hasard dans le reste du cycle.
+    /// Appends `by` tracks at the end of the queue (indices `n..n+by`) without touching the current track or the history.
+    /// Shuffle: each one is slipped into a random place in the rest of the cycle.
     pub fn extend(&mut self, by: usize) {
         let old = self.n;
         self.n += by;
@@ -144,7 +144,7 @@ impl Sequencer {
         self.refill_if_needed();
     }
 
-    /// Enregistre que la piste `i` devient la piste en cours (lecture réellement démarrée).
+    /// Records that track `i` becomes the current track (playback actually started).
     pub fn play(&mut self, i: usize) {
         if i >= self.n {
             return;
@@ -161,17 +161,17 @@ impl Sequencer {
         self.refill_if_needed();
     }
 
-    /// Piste qui suit `x` dans l'ordre prévu (sans modifier l'état).
+    /// Track that follows `x` in the planned order (without modifying the state).
     pub fn after(&self, x: usize) -> Option<usize> {
         if self.n == 0 {
             return None;
         }
         if self.shuffle {
-            // `x` est la piste en cours : son suivant est le prochain du sac.
+            // `x` is the current track: its successor is the next one in the bag.
             if self.current == Some(x) {
                 return self.upcoming.last().copied().or_else(|| (self.repeat == RepeatMode::All && self.n == 1).then_some(x));
             }
-            // Sinon `upcoming` se lit de la fin vers le début : le suivant de `x` est juste avant lui.
+            // Otherwise `upcoming` reads from end to start: the successor of `x` is just before it.
             if let Some(pos) = self.upcoming.iter().position(|&v| v == x) {
                 return pos.checked_sub(1).map(|p| self.upcoming[p]);
             }
@@ -186,7 +186,7 @@ impl Sequencer {
         }
     }
 
-    /// Prochaine piste (bouton « suivant » et enchaînement automatique, hors `RepeatMode::One`).
+    /// Next track (“next” button and automatic chaining, outside `RepeatMode::One`).
     pub fn peek(&self) -> Option<usize> {
         match self.current {
             Some(c) => self.after(c),
@@ -196,8 +196,8 @@ impl Sequencer {
         }
     }
 
-    /// Pistes à essayer, dans l'ordre, pour passer à la suivante en sautant les flux illisibles.
-    /// Fin de file sans répétition : liste vide.
+    /// Tracks to try, in order, to move on to the next one while skipping unreadable streams.
+    /// End of queue without repeat: empty list.
     pub fn candidates(&mut self) -> Vec<usize> {
         let n = self.n;
         if n == 0 {
@@ -207,7 +207,7 @@ impl Sequencer {
         if self.shuffle {
             out.extend(self.upcoming.iter().rev().copied());
             if self.repeat == RepeatMode::All {
-                // Cycle suivant : toutes les autres pistes, puis la piste en cours en dernier recours.
+                // Next cycle: all the other tracks, then the current track as a last resort.
                 let mut rest = self.shuffled_except(None);
                 rest.retain(|i| !out.contains(i) && Some(*i) != self.current);
                 out.extend(rest);
@@ -227,8 +227,8 @@ impl Sequencer {
         out
     }
 
-    /// Cible de « précédent ». Lecture aléatoire : la piste jouée juste avant (historique) ;
-    /// sans historique, ou hors lecture aléatoire, on revient d'une piste (la première se rejoue).
+    /// Target of “previous”. Shuffle: the track played just before (history);
+    /// without history, or outside shuffle, we go back one track (the first one replays).
     pub fn back(&self) -> Option<usize> {
         if self.n == 0 {
             return None;
@@ -239,8 +239,8 @@ impl Sequencer {
         Some(self.current.map_or(0, |c| c.saturating_sub(1)))
     }
 
-    /// Enregistre que « précédent » a bien démarré la piste `i`. Lecture aléatoire : la piste quittée
-    /// redevient la prochaine (« suivant » nous y ramène), sans que l'historique soit réécrit.
+    /// Records that “previous” did start track `i`. Shuffle: the track left
+    /// becomes the next one again (“next” brings us back to it), without the history being rewritten.
     pub fn commit_back(&mut self, i: usize) {
         if i >= self.n {
             return;
@@ -248,7 +248,7 @@ impl Sequencer {
         if self.shuffle && self.current != Some(i) {
             self.history.pop();
             if let Some(c) = self.current {
-                // Elle peut déjà figurer dans le sac (nouveau cycle) : jamais deux fois.
+                // It may already be in the bag (new cycle): never twice.
                 self.upcoming.retain(|&x| x != c);
                 self.upcoming.push(c);
             }
@@ -272,15 +272,15 @@ mod tests {
     }
 
     #[test]
-    fn extend_ajoute_des_pistes_en_fin_de_file() {
-        // Sans aléatoire : la file continue avec les nouvelles pistes, y compris après la dernière.
+    fn extend_appends_tracks_at_the_end_of_the_queue() {
+        // Without shuffle: the queue continues with the new tracks, including after the last one.
         let mut s = seq(3, false, RepeatMode::Off);
         assert_eq!(walk(&mut s, 5), vec![0, 1, 2]);
         assert_eq!(s.peek(), None);
         s.extend(2);
         assert_eq!(s.peek(), Some(3));
         assert_eq!(walk(&mut s, 5), vec![3, 4]);
-        // Aléatoire : les nouvelles pistes rejoignent le cycle en cours, chacune une seule fois.
+        // Shuffle: the new tracks join the current cycle, each only once.
         let mut s = seq(3, true, RepeatMode::Off);
         s.play(0);
         s.extend(2);
@@ -289,7 +289,7 @@ mod tests {
         assert_eq!(played.into_iter().collect::<HashSet<_>>(), HashSet::from([1, 2, 3, 4]));
     }
 
-    /// Joue `steps` pistes en suivant toujours `peek()`.
+    /// Plays `steps` tracks, always following `peek()`.
     fn walk(s: &mut Sequencer, steps: usize) -> Vec<usize> {
         let mut out = vec![];
         for _ in 0..steps {
@@ -301,80 +301,80 @@ mod tests {
     }
 
     #[test]
-    fn ordre_sequentiel_et_fin() {
+    fn sequential_order_and_end() {
         let mut s = seq(3, false, RepeatMode::Off);
-        assert_eq!(s.peek(), Some(0)); // rien de joué : on commence au début
+        assert_eq!(s.peek(), Some(0)); // nothing played: we start at the beginning
         s.play(0);
         assert_eq!(s.peek(), Some(1));
         s.play(2);
-        assert_eq!(s.peek(), None); // fin de file
+        assert_eq!(s.peek(), None); // end of queue
         assert!(s.candidates().is_empty());
         assert_eq!(seq(0, false, RepeatMode::Off).peek(), None);
     }
 
     #[test]
-    fn sequentiel_repeter_tout_reboucle() {
+    fn sequential_repeat_all_loops() {
         let mut s = seq(3, false, RepeatMode::All);
         s.play(2);
         assert_eq!(s.peek(), Some(0));
         let mut one = seq(1, false, RepeatMode::All);
         one.play(0);
-        assert_eq!(one.peek(), Some(0)); // un seul morceau : il se rejoue
+        assert_eq!(one.peek(), Some(0)); // a single track: it replays
     }
 
     #[test]
-    fn candidats_sequentiels_ordre_apres_saut() {
+    fn sequential_candidates_order_after_a_jump() {
         let mut s = seq(5, false, RepeatMode::Off);
         s.play(2);
         assert_eq!(s.candidates(), vec![3, 4]);
         s.set_repeat(RepeatMode::All);
-        assert_eq!(s.candidates(), vec![3, 4, 0, 1, 2]); // la piste en cours en dernier recours
+        assert_eq!(s.candidates(), vec![3, 4, 0, 1, 2]); // the current track as a last resort
         let mut fresh = seq(3, false, RepeatMode::Off);
         assert_eq!(fresh.candidates(), vec![0, 1, 2]);
     }
 
     #[test]
-    fn aleatoire_joue_chaque_piste_une_fois_par_cycle() {
+    fn shuffle_plays_each_track_once_per_cycle() {
         for seed in 1..40u64 {
             let mut s = Sequencer::new(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15));
             s.set_shuffle(true);
             s.reset(20);
-            s.play(7); // démarrage sur la piste 7
+            s.play(7); // start on track 7
             let mut played = vec![7];
             played.extend(walk(&mut s, 100));
-            assert_eq!(played.len(), 20, "un cycle = chaque piste une fois (seed {seed})");
-            assert_eq!(played.iter().collect::<HashSet<_>>().len(), 20, "aucune répétition (seed {seed})");
-            assert_eq!(s.peek(), None, "fin de cycle sans répétition");
+            assert_eq!(played.len(), 20, "one cycle = each track once (seed {seed})");
+            assert_eq!(played.iter().collect::<HashSet<_>>().len(), 20, "no repetition (seed {seed})");
+            assert_eq!(s.peek(), None, "end of cycle without repeat");
         }
     }
 
     #[test]
-    fn aleatoire_repeter_tout_nouveau_cycle_sans_repetition_immediate() {
+    fn shuffle_repeat_all_new_cycle_without_immediate_repetition() {
         let mut s = seq(6, true, RepeatMode::All);
         let first_cycle = walk(&mut s, 6);
         assert_eq!(first_cycle.iter().collect::<HashSet<_>>().len(), 6);
         let last = *first_cycle.last().unwrap();
-        let next = s.peek().expect("le cycle suivant doit exister");
-        assert_ne!(next, last, "la dernière piste n'est pas rejouée tout de suite");
+        let next = s.peek().expect("the next cycle must exist");
+        assert_ne!(next, last, "the last track is not replayed right away");
         let second_cycle = walk(&mut s, 6);
         assert_eq!(second_cycle.iter().collect::<HashSet<_>>().len(), 6);
     }
 
     #[test]
-    fn aleatoire_repeter_tout_cycles_complets_sans_repetition_immediate() {
+    fn shuffle_repeat_all_complete_cycles_without_immediate_repetition() {
         for n in [2usize, 3, 5, 12] {
             let mut s = seq(n, true, RepeatMode::All);
             let plays = walk(&mut s, n * 6);
-            assert_eq!(plays.len(), n * 6, "la lecture ne doit jamais s'arrêter (n = {n})");
+            assert_eq!(plays.len(), n * 6, "playback must never stop (n = {n})");
             for (k, cycle) in plays.chunks(n).enumerate() {
-                assert_eq!(cycle.iter().collect::<HashSet<_>>().len(), n, "cycle {k} incomplet pour n = {n} : {cycle:?}");
+                assert_eq!(cycle.iter().collect::<HashSet<_>>().len(), n, "cycle {k} incomplete for n = {n}: {cycle:?}");
             }
-            assert!(plays.windows(2).all(|w| w[0] != w[1]), "répétition immédiate (n = {n}) : {plays:?}");
+            assert!(plays.windows(2).all(|w| w[0] != w[1]), "immediate repetition (n = {n}): {plays:?}");
         }
     }
 
     #[test]
-    fn aleatoire_repeter_tout_piste_unique_rejouee() {
+    fn shuffle_repeat_all_single_track_replayed() {
         let mut s = seq(1, true, RepeatMode::All);
         s.play(0);
         assert_eq!(s.peek(), Some(0));
@@ -384,68 +384,68 @@ mod tests {
     }
 
     #[test]
-    fn saut_retire_la_piste_du_sac() {
+    fn jump_removes_the_track_from_the_bag() {
         let mut s = seq(10, true, RepeatMode::Off);
         s.play(3);
         let next = s.peek().unwrap();
-        // L'utilisateur saute sur une autre piste que la prochaine prévue.
+        // The user jumps to a track other than the planned next one.
         let target = (0..10).find(|i| *i != 3 && *i != next).unwrap();
         s.play(target);
         let rest = walk(&mut s, 100);
-        assert!(!rest.contains(&target) && !rest.contains(&3), "pistes déjà jouées exclues : {rest:?}");
+        assert!(!rest.contains(&target) && !rest.contains(&3), "tracks already played excluded: {rest:?}");
         assert_eq!(rest.len(), 10 - 2);
     }
 
     #[test]
-    fn retour_utilise_l_historique_et_suivant_revient() {
+    fn back_uses_the_history_and_next_returns() {
         let mut s = seq(8, true, RepeatMode::Off);
         s.play(1);
         let b = s.peek().unwrap();
         s.play(b);
         let c = s.peek().unwrap();
         s.play(c);
-        // précédent : la piste jouée juste avant
+        // previous: the track played just before
         assert_eq!(s.back(), Some(b));
         s.commit_back(b);
         assert_eq!(s.current(), Some(b));
-        // « suivant » nous ramène à la piste quittée
+        // “next” brings us back to the track left
         assert_eq!(s.peek(), Some(c));
         s.play(c);
-        // et l'historique est cohérent : précédent redonne b, puis 1
+        // and the history is consistent: previous gives back b, then 1
         assert_eq!(s.back(), Some(b));
         s.commit_back(b);
         assert_eq!(s.back(), Some(1));
         s.commit_back(1);
-        // plus d'historique : « précédent » rejoue la piste en cours
+        // no more history: “previous” replays the current track
         assert_eq!(s.back(), Some(1));
     }
 
     #[test]
-    fn retour_sequentiel() {
+    fn sequential_back() {
         let mut s = seq(4, false, RepeatMode::Off);
         s.play(2);
         assert_eq!(s.back(), Some(1));
         s.commit_back(1);
         assert_eq!(s.current(), Some(1));
         s.play(0);
-        assert_eq!(s.back(), Some(0)); // la première se rejoue
+        assert_eq!(s.back(), Some(0)); // the first one replays
     }
 
     #[test]
-    fn bascule_de_l_aleatoire_en_cours_de_route() {
+    fn toggling_shuffle_midway() {
         let mut s = seq(6, false, RepeatMode::Off);
         s.play(2);
         s.set_shuffle(true);
         let rest = walk(&mut s, 100);
         assert_eq!(rest.len(), 5);
-        assert!(!rest.contains(&2), "la piste en cours n'est pas rejouée");
+        assert!(!rest.contains(&2), "the current track is not replayed");
         s.set_shuffle(false);
         s.play(1);
-        assert_eq!(s.peek(), Some(2)); // retour à l'ordre normal depuis la piste en cours
+        assert_eq!(s.peek(), Some(2)); // back to normal order from the current track
     }
 
     #[test]
-    fn reinitialisation_pour_une_nouvelle_file() {
+    fn reset_for_a_new_queue() {
         let mut s = seq(5, true, RepeatMode::Off);
         walk(&mut s, 3);
         s.reset(3);
@@ -457,37 +457,37 @@ mod tests {
     }
 
     #[test]
-    fn after_concorde_avec_peek_et_le_deuxieme_en_file() {
+    fn after_agrees_with_peek_and_the_second_in_queue() {
         let mut s = seq(9, true, RepeatMode::Off);
         s.play(4);
         let first = s.peek().unwrap();
         let second = s.after(first);
         s.play(first);
-        assert_eq!(s.peek(), second, "ce que `after` annonce est bien la piste suivante");
+        assert_eq!(s.peek(), second, "what `after` announces is indeed the next track");
         let q = seq(4, false, RepeatMode::All);
         assert_eq!(q.after(3), Some(0));
         assert_eq!(q.after(1), Some(2));
     }
 
     #[test]
-    fn candidats_aleatoires_liste_complete_et_sans_doublon() {
+    fn shuffled_candidates_complete_list_without_duplicates() {
         let mut s = seq(7, true, RepeatMode::All);
         s.play(3);
         s.play(s.peek().unwrap());
         let c = s.candidates();
-        assert_eq!(c.first().copied(), s.peek(), "la première candidate est la prochaine du sac");
-        assert_eq!(c.iter().collect::<HashSet<_>>().len(), c.len(), "pas de doublon : {c:?}");
+        assert_eq!(c.first().copied(), s.peek(), "the first candidate is the next one in the bag");
+        assert_eq!(c.iter().collect::<HashSet<_>>().len(), c.len(), "no duplicates: {c:?}");
         assert!(c.iter().all(|i| *i < 7));
-        assert_eq!(c.len(), 7, "répétition : toutes les pistes, la courante en dernier");
+        assert_eq!(c.len(), 7, "repeat: all the tracks, the current one last");
         assert_eq!(c.last().copied(), s.current());
         let mut off = seq(7, true, RepeatMode::Off);
         off.play(0);
-        assert_eq!(off.candidates().len(), 6, "sans répétition : seulement celles qui restent");
+        assert_eq!(off.candidates().len(), 6, "without repeat: only those that remain");
     }
 
-    /// Marche aléatoire d'opérations : les invariants doivent toujours tenir.
+    /// Random walk of operations: the invariants must always hold.
     #[test]
-    fn operations_aleatoires_gardent_les_invariants() {
+    fn random_operations_keep_the_invariants() {
         for seed in 1..60u64 {
             let mut rng = Sequencer::new(seed.wrapping_mul(0xD134_2543_DE82_EF95));
             let mut s = Sequencer::new(seed ^ 0xABCD);
@@ -522,9 +522,9 @@ mod tests {
                     }
                 }
                 let ups: HashSet<_> = s.upcoming.iter().collect();
-                assert_eq!(ups.len(), s.upcoming.len(), "doublon dans le sac (seed {seed}) : {:?}", s.upcoming);
-                assert!(s.upcoming.iter().all(|i| *i < s.n), "indice hors file dans le sac");
-                assert!(s.history.iter().all(|i| *i < s.n), "indice hors file dans l'historique");
+                assert_eq!(ups.len(), s.upcoming.len(), "duplicate in the bag (seed {seed}): {:?}", s.upcoming);
+                assert!(s.upcoming.iter().all(|i| *i < s.n), "index outside the queue in the bag");
+                assert!(s.history.iter().all(|i| *i < s.n), "index outside the queue in the history");
                 if let Some(c) = s.current {
                     assert!(c < s.n);
                 }

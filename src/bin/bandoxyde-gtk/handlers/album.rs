@@ -1,8 +1,8 @@
-//! Chargement d'un album ou d'une playlist dans l'onglet Lecteur, et ajout à la file.
+//! Loading an album or a playlist into the Player tab, and adding to the queue.
 
 use crate::prelude::*;
 
-/// Ajoute à la liste de l'onglet Lecteur les lignes des pistes `new`, qui occupent les places `start..` de la file.
+/// Adds to the Player tab's list the rows of the tracks `new`, which take places `start..` of the queue.
 fn append_track_rows(
     list: &gtk::ListBox,
     rows: &Rc<RefCell<Vec<(adw::ActionRow, gtk::Label)>>>,
@@ -36,7 +36,7 @@ fn append_track_rows(
     }
 }
 
-/// Chargement d'un album ou d'une playlist dans l'onglet Lecteur.
+/// Loading an album or a playlist into the Player tab.
 pub(super) fn on_album(ui: &Ui, ev: Event) {
     let Ui { toasts, covers, queue: QueueView { album_header, .. }, playback: PlaybackState { header_url, current_page_url, .. }, .. } = ui;
     match ev {
@@ -48,14 +48,14 @@ pub(super) fn on_album(ui: &Ui, ev: Event) {
             toasts.add_toast(toast(&msg));
         }
         Event::AlbumInfo { url, result } => {
-            // Une autre piste est passée entre-temps : on ignore.
+            // Another track has been started in the meantime: ignored.
             if url != *header_url.borrow() {
                 return;
             }
             match result {
                 Ok(info) => {
                     set_album(album_header, &info, covers);
-                    // Les boutons de l'en-tête (♥, +, téléchargement) doivent viser l'album affiché.
+                    // The header buttons (♥, +, download) must target the displayed album.
                     *current_page_url.borrow_mut() = bandcamp::page_kind(&url).map(|_| url.clone()).unwrap_or_default();
                     sync_header_buttons(ui);
                 }
@@ -66,7 +66,7 @@ pub(super) fn on_album(ui: &Ui, ev: Event) {
     }
 }
 
-/// Ajoute les pistes d'un album à la fin de la file (une file vide charge l'album comme d'habitude).
+/// Appends an album's tracks to the end of the queue (an empty queue loads the album as usual).
 fn enqueue_album(ui: &Ui, album: Album) {
     let Ui {
         toasts,
@@ -75,15 +75,15 @@ fn enqueue_album(ui: &Ui, album: Album) {
         queue: QueueView { tracks, rows, list, search: queue_search, .. },
         ..
     } = ui;
-    // File vide : rien à compléter, l'album est chargé et lu comme d'habitude.
+    // Empty queue: nothing to complete, the album is loaded and played as usual.
     if tracks.borrow().is_empty() {
         return load_album(ui, album);
     }
     let start = tracks.borrow().len();
-    // Les pistes d'un album chargé seul n'ont pas d'`album_url` (« l'album est déjà affiché en entier ») :
-    // sans elle, `Event::Now` ne sait pas que l'en-tête doit changer quand la lecture passe d'un album
-    // à l'autre. On la renseigne donc des deux côtés : pour les pistes déjà en file (album affiché
-    // actuellement) et pour celles qu'on ajoute (leur propre album).
+    // The tracks of an album loaded alone have no `album_url` (“the album is already shown in full”):
+    // without it, `Event::Now` does not know that the header must change when playback moves from one album
+    // to the next. It is therefore filled in on both sides: for the tracks already in the queue (album displayed
+    // at the moment) and for those being added (their own album).
     {
         let shown = header_url.borrow().clone();
         if !shown.is_empty() {
@@ -95,7 +95,7 @@ fn enqueue_album(ui: &Ui, album: Album) {
     let new_url = album.info.url.clone();
     let mut added = album.tracks;
     for (k, t) in added.iter_mut().enumerate() {
-        t.number = (start + k) as u32 + 1; // numérotation à la suite de la file
+        t.number = (start + k) as u32 + 1; // numbering follows on from the queue
         if t.album_url.is_none() && !new_url.is_empty() {
             t.album_url = Some(new_url.clone());
         }
@@ -105,11 +105,11 @@ fn enqueue_album(ui: &Ui, album: Album) {
     sync_queue_buttons(ui);
     let n = added.len();
     let _ = tx.send(Cmd::Enqueue(added));
-    queue_search.emit_by_name::<()>("search-changed", &[]); // le filtre de la file s'applique aussi aux nouvelles lignes
-    toasts.add_toast(toast(&format!("{n} piste(s) ajoutée(s) à la file")));
+    queue_search.emit_by_name::<()>("search-changed", &[]); // the queue's filter also applies to the new rows
+    toasts.add_toast(toast(&format!("{n} track(s) added to the queue")));
 }
 
-/// Remplace la file par les pistes d'un album ou d'une playlist, et met l'en-tête à jour.
+/// Replaces the queue with the tracks of an album or a playlist, and updates the header.
 fn load_album(ui: &Ui, album: Album) {
     let Ui {
         covers,
@@ -124,14 +124,14 @@ fn load_album(ui: &Ui, album: Album) {
     let Album { info, tracks: new_tracks } = album;
     set_album(album_header, &info, covers);
     *header_url.borrow_mut() = info.url.clone();
-    // Page album/morceau chargée (vide si playlist) : active le « + » de l'en-tête.
+    // Album/track page loaded (empty for a playlist): enables the header's “+”.
     *current_page_url.borrow_mut() = bandcamp::page_kind(&info.url).map(|_| info.url.clone()).unwrap_or_default();
     sync_header_buttons(ui);
     covers.show(now_cover, info.art_url.as_deref());
     *album_art.borrow_mut() = info.art_url.clone();
     ui.set_loading(false);
-    // L'onglet affiché ne change pas : la barre du bas montre ce qui joue (un clic dessus ouvre le Lecteur).
-    start_tab_pending.set(false); // lancer un album vaut choix d'onglet : la vérification de session ne doit plus déplacer la personne
+    // The displayed tab does not change: the bottom bar shows what is playing (a click on it opens the Player).
+    start_tab_pending.set(false); // starting an album counts as choosing a tab: the session check must no longer move the person
     while let Some(child) = list.first_child() {
         list.remove(&child);
     }
@@ -139,7 +139,7 @@ fn load_album(ui: &Ui, album: Album) {
     append_track_rows(list, rows, tx, 0, &new_tracks);
     *tracks.borrow_mut() = new_tracks.clone();
     sync_queue_buttons(ui);
-    // Pré-chargement des infos d'album des premières pistes distinctes (lecture de playlist).
+    // Preloading the album infos of the first distinct tracks (playlist playback).
     {
         let identity = identity(state);
         let mut seen: HashSet<String> = HashSet::new();

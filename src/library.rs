@@ -1,9 +1,9 @@
-//! Bibliothèque locale : cache disque de la collection / des souhaits + synchronisation incrémentale.
+//! Local library: disk cache of the collection / wishlist + incremental synchronization.
 //!
-//! Bandcamp renvoie les éléments du plus récent au plus ancien. On garde la liste complète sur
-//! disque (affichage instantané au lancement) et on ne va chercher que les nouveautés : on s'arrête
-//! dès qu'on retombe sur un élément déjà connu. Une synchronisation complète a lieu périodiquement
-//! (les souhaits disparaissent quand on achète) ou à la demande.
+//! Bandcamp returns items from newest to oldest. The full list is kept on
+//! disk (instant display at launch) and only the new items are fetched: we stop
+//! as soon as we come across an already known item. A full synchronization happens periodically
+//! (wishlist items disappear when bought) or on demand.
 
 use crate::account::{Account, Item, ListKind, Page};
 use crate::text::{fold, words_match};
@@ -14,26 +14,26 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-/// Taille de page demandée (repli à 20 si Bandcamp la refuse).
+/// Requested page size (falls back to 20 if Bandcamp refuses it).
 const PAGE_SIZE: u32 = 100;
 const FALLBACK_PAGE_SIZE: u32 = 20;
-/// Âge maximal du cache de la collection avant une resynchronisation complète automatique.
+/// Maximum age of the collection cache before an automatic full resynchronization.
 const COLLECTION_MAX_AGE_SECS: u64 = 7 * 86_400;
-/// Idem pour les souhaits, qui perdent des éléments quand on les achète : on les revérifie plus souvent.
+/// Same for the wishlist, which loses items when they are bought: it is rechecked more often.
 const WISHLIST_MAX_AGE_SECS: u64 = 86_400;
-/// Éléments par liste pré-téléchargés par défaut (appli et `bandoxyde offline`).
+/// Items per list pre-downloaded by default (app and `bandoxyde offline`).
 pub const DEFAULT_PREFETCH_MAX: usize = 100;
 
-/// Opération à appliquer à la liste affichée.
+/// Operation to apply to the displayed list.
 #[derive(Debug, Clone)]
 pub enum Msg {
-    /// Remplace toute la liste.
+    /// Replaces the whole list.
     Replace(Vec<Item>),
-    /// Insère des éléments à la position donnée.
+    /// Inserts items at the given position.
     Insert { at: usize, items: Vec<Item> },
 }
 
-/// Source de pages (implémentée par `Account` ; simulée dans les tests).
+/// Page source (implemented by `Account`; simulated in tests).
 pub trait Fetch {
     fn page(&self, kind: ListKind, fan_id: i64, token: Option<&str>, count: u32) -> Result<Page>;
 }
@@ -44,15 +44,15 @@ impl Fetch for Account {
     }
 }
 
-/// Contenu du cache disque d'une liste du compte : les éléments et la date de la dernière synchronisation complète.
+/// Contents of the disk cache of an account list: the items and the date of the last full synchronization.
 #[derive(Serialize, Deserialize)]
 pub struct Cached {
-    /// Date (secondes Unix) de la dernière synchronisation *complète*.
+    /// Date (Unix seconds) of the last *full* synchronization.
     pub full_at: u64,
     pub items: Vec<Item>,
 }
 
-/// Clé d'unicité d'un élément : son adresse, à défaut « artiste|titre ».
+/// Uniqueness key of an item: its address, or else “artist|title”.
 pub fn key(it: &Item) -> String {
     match &it.url {
         Some(u) => u.clone(),
@@ -60,14 +60,14 @@ pub fn key(it: &Item) -> String {
     }
 }
 
-/// Texte dans lequel on cherche un élément : titre + artiste, passés par `fold`. À calculer une fois par
-/// élément (à son insertion dans la liste) et à réutiliser avec `words_match` à chaque saisie.
+/// Text in which an item is searched: title + artist, passed through `fold`. To compute once per
+/// item (when it is inserted in the list) and reuse with `words_match` on every keystroke.
 pub fn search_text(item: &Item) -> String {
     fold(&format!("{} {}", item.title, item.artist))
 }
 
-/// Vrai si `item` correspond à la requête (déjà passée par `fold`). Tous les mots doivent être présents.
-/// Recalcule le texte de recherche à chaque appel : pour filtrer une longue liste, précalculer `search_text`.
+/// True if `item` matches the query (already passed through `fold`). All words must be present.
+/// Recomputes the search text on every call: to filter a long list, precompute `search_text`.
 pub fn matches(item: &Item, folded_query: &str) -> bool {
     if folded_query.is_empty() {
         return true;
@@ -82,8 +82,8 @@ fn kind_name(kind: ListKind) -> &'static str {
     }
 }
 
-/// Dossier des caches de l'appli (`$XDG_CACHE_HOME/bandoxyde`, sinon `~/.cache/bandoxyde`), pour l'afficher à la personne ;
-/// `None` si ni `XDG_CACHE_HOME` ni `HOME` ne sont définis.
+/// App cache folder (`$XDG_CACHE_HOME/bandoxyde`, otherwise `~/.cache/bandoxyde`), to show it to the person;
+/// `None` if neither `XDG_CACHE_HOME` nor `HOME` is set.
 pub fn cache_dir() -> Option<PathBuf> {
     Some(crate::fsutil::cache_base()?.join("bandoxyde"))
 }
@@ -96,13 +96,13 @@ fn path(kind: ListKind, fan_id: i64) -> Option<PathBuf> {
     Some(dir()?.join(format!("{}-{fan_id}.json", kind_name(kind))))
 }
 
-/// Pré-télécharge, pour la consultation hors ligne, les infos d'album et les pochettes
-/// des `max` premières entrées de la collection et des souhaits (déjà en cache disque :
-/// rien n'est retéléchargé). Une petite pause entre deux téléchargements réseau
-/// pour rester discret avec Bandcamp. Renvoie le nombre d'éléments parcourus.
+/// Pre-downloads, for offline consultation, the album info and covers
+/// of the first `max` entries of the collection and wishlist (already in the disk cache:
+/// nothing is downloaded again). A short pause between two network downloads
+/// to stay discreet with Bandcamp. Returns the number of items processed.
 ///
-/// Le travail dure plusieurs minutes : la génération des caches (`generation`) est relevée au départ et comparée avant chaque élément. Si
-/// `clear` est passé entre-temps (déconnexion), la boucle s'arrête sans rien envoyer de plus avec l'ancien cookie.
+/// The job lasts several minutes: the cache generation (`generation`) is read at the start and compared before each item. If
+/// `clear` was called in the meantime (logout), the loop stops without sending anything more with the old cookie.
 pub fn prefetch_offline(identity: Option<&str>, fan_id: i64, max: usize) -> usize {
     let started = generation();
     let mut n = 0;
@@ -110,24 +110,24 @@ pub fn prefetch_offline(identity: Option<&str>, fan_id: i64, max: usize) -> usiz
         let Some(cached) = load(kind, fan_id) else { continue };
         for it in cached.items.iter().take(max) {
             if generation() != started {
-                return n; // déconnexion pendant le pré-téléchargement : on abandonne
+                return n; // logout during the pre-download: give up
             }
-            let mut reseau = false;
+            let mut network = false;
             if let Some(u) = &it.url {
                 if !crate::infocache::cached(u) {
-                    crate::infocache::prefetch_now(u, identity); // dans ce thread : une requête à la fois
-                    reseau = true;
+                    crate::infocache::prefetch_now(u, identity); // in this thread: one request at a time
+                    network = true;
                 }
             }
             if let Some(a) = &it.art_url {
                 if !crate::covers::is_cached(a) {
                     let _ = crate::covers::fetch(a);
-                    reseau = true;
+                    network = true;
                 }
             }
-            if reseau {
-                // Bandcamp limite le volume de pages HTML (~100 requêtes avant 429) :
-                // tâche d'arrière-plan, on espace pour ne jamais saturer.
+            if network {
+                // Bandcamp limits the volume of HTML pages (~100 requests before a 429):
+                // background task, so we space them out to never saturate.
                 crate::bandcamp::bulk_pause();
             }
             n += 1;
@@ -136,20 +136,20 @@ pub fn prefetch_offline(identity: Option<&str>, fan_id: i64, max: usize) -> usiz
     n
 }
 
-/// Lit le cache disque de la liste `kind` du fan `fan_id` ; `None` s'il est absent ou illisible.
+/// Reads the disk cache of list `kind` of fan `fan_id`; `None` if it is missing or unreadable.
 pub fn load(kind: ListKind, fan_id: i64) -> Option<Cached> {
-    crate::fsutil::load_json(&path(kind, fan_id)?) // fichier illisible ou ancien format : on repart de zéro
+    crate::fsutil::load_json(&path(kind, fan_id)?) // unreadable file or old format: start from scratch
 }
 
-/// Écrit le cache disque de la liste (écriture atomique, droits 0600).
+/// Writes the list's disk cache (atomic write, mode 0600).
 pub fn save(kind: ListKind, fan_id: i64, cached: &Cached) -> Result<()> {
-    let p = path(kind, fan_id).context("dossier de cache introuvable")?;
-    // Données personnelles (ta collection) : dossier et fichier réservés à ton utilisateur.
-    crate::fsutil::save_json(&p, cached) // dossier 0700, fichier 0600, atomique
+    let p = path(kind, fan_id).context("cache folder not found")?;
+    // Personal data (your collection): folder and file reserved to your user.
+    crate::fsutil::save_json(&p, cached) // folder 0700, file 0600, atomic
 }
 
-/// Retire du cache disque l'élément d'URL `url` (ex. : retiré des souhaits) ; renvoie vrai s'il y était.
-/// Sans cela, la synchro incrémentale ne s'en apercevrait qu'à la prochaine synchro complète.
+/// Removes from the disk cache the item with URL `url` (e.g. removed from the wishlist); returns true if it was there.
+/// Without this, incremental sync would only notice at the next full sync.
 pub fn remove_cached(kind: ListKind, fan_id: i64, url: &str) -> Result<bool> {
     let Some(mut c) = load(kind, fan_id) else { return Ok(false) };
     let before = c.items.len();
@@ -161,20 +161,20 @@ pub fn remove_cached(kind: ListKind, fan_id: i64, url: &str) -> Result<bool> {
     Ok(changed)
 }
 
-/// Génération des caches du compte : `clear` l'incrémente. Un thread de fond qui réécrit une table entière (listes, tags, lieux) relève la
-/// génération en démarrant et n'écrit que si elle n'a pas changé (`write_if_current`) : un cache effacé à la déconnexion ne peut pas
-/// réapparaître sous la plume d'un thread encore en cours.
+/// Generation of the account caches: `clear` increments it. A background thread that rewrites a whole table (lists, tags, locations) reads the
+/// generation when starting and only writes if it has not changed (`write_if_current`): a cache erased at logout cannot
+/// reappear from the pen of a thread still running.
 static GENERATION: AtomicU64 = AtomicU64::new(0);
 
-/// Génération actuelle des caches du compte, à relever au lancement d'un travail de fond (avant de lire la moindre donnée) puis à
-/// passer à `write_if_current`.
+/// Current generation of the account caches, to read when launching a background job (before reading any data) and then to
+/// pass to `write_if_current`.
 pub fn generation() -> u64 {
     GENERATION.load(Ordering::SeqCst)
 }
 
-/// Exécute `write` (écriture d'un cache du compte) si `clear` n'a pas été appelé depuis que `expected` a été relevé par `generation` ;
-/// sinon n'écrit rien et renvoie `Ok`. La vérification et l'écriture se font sous `store_lock`, comme l'effacement de `clear` : l'écriture
-/// a donc lieu avant l'effacement (qui l'emporte) ou n'a pas lieu. `write` ne prend pas `store_lock` (non réentrant) et ne fait pas de réseau.
+/// Runs `write` (writing of an account cache) if `clear` has not been called since `expected` was read by `generation`;
+/// otherwise writes nothing and returns `Ok`. The check and the write happen under `store_lock`, like the erasing of `clear`: the write
+/// therefore happens before the erasing (which wins) or does not happen. `write` does not take `store_lock` (not reentrant) and does no network.
 pub fn write_if_current(expected: u64, write: impl FnOnce() -> Result<()>) -> Result<()> {
     write_if(&GENERATION, expected, write)
 }
@@ -187,10 +187,10 @@ fn write_if(epoch: &AtomicU64, expected: u64, write: impl FnOnce() -> Result<()>
     write()
 }
 
-/// Supprime tout ce que le compte a laissé en cache (à la déconnexion) : listes, tags (ils révèlent le contenu de la collection), lieux
-/// (les artistes suivis), infos d'album (`infocache`, alimentées par le pré-téléchargement) et pochettes. Les écritures de fond encore en
-/// cours sont neutralisées par la génération (`write_if_current`), y compris celles d'`infocache` et de `covers` ; le pré-téléchargement
-/// (`prefetch_offline`) s'arrête de lui-même. Seule une écriture déjà commencée au moment de l'effacement peut encore laisser un fichier.
+/// Deletes everything the account left in cache (at logout): lists, tags (they reveal the contents of the collection), locations
+/// (followed artists), album infos (`infocache`, fed by the pre-download) and covers. Background writes still in
+/// progress are neutralized by the generation (`write_if_current`), including those of `infocache` and `covers`; the pre-download
+/// (`prefetch_offline`) stops by itself. Only a write already started at the time of the erasing can still leave a file.
 pub fn clear() {
     {
         let _guard = crate::fsutil::store_lock();
@@ -205,7 +205,7 @@ pub fn clear() {
     crate::covers::clear();
 }
 
-/// `save`, sauf si `clear` est passé depuis que `generation` a été relevée (voir `write_if_current`).
+/// `save`, unless `clear` has been called since `generation` was read (see `write_if_current`).
 fn save_if_current(generation: u64, kind: ListKind, fan_id: i64, cached: &Cached) -> Result<()> {
     write_if_current(generation, || save(kind, fan_id, cached))
 }
@@ -224,14 +224,14 @@ fn keys(items: &[Item]) -> Vec<String> {
     items.iter().map(key).collect()
 }
 
-/// Synchronise une liste. `emit` reçoit les mises à jour à appliquer à l'affichage, au fil de l'eau.
-/// `now` = secondes Unix. Les pages se suivent à la cadence minimale des requêtes (`bandcamp/http.rs`), sans pause de plus.
-/// Cache récent et pas de demande explicite : `sync_incremental` (les nouveautés seulement) ; sinon `sync_full` (toute la liste).
+/// Synchronizes a list. `emit` receives the updates to apply to the display, as they come.
+/// `now` = Unix seconds. Pages follow each other at the minimum request pacing (`bandcamp/http.rs`), without any extra pause.
+/// Recent cache and no explicit request: `sync_incremental` (new items only); otherwise `sync_full` (the whole list).
 pub fn sync(f: &dyn Fetch, kind: ListKind, fan_id: i64, full_refresh: bool, now: u64, emit: &mut dyn FnMut(Msg)) -> Result<()> {
-    let generation = generation(); // relevée avant de lire le cache : une déconnexion en cours de synchro empêche l'écriture finale
+    let generation = generation(); // read before reading the cache: a logout during the sync prevents the final write
     let cached = load(kind, fan_id);
     if let Some(c) = &cached {
-        emit(Msg::Replace(c.items.clone())); // affichage immédiat
+        emit(Msg::Replace(c.items.clone())); // immediate display
     }
     let max_age: u64 = match kind {
         ListKind::Collection => COLLECTION_MAX_AGE_SECS,
@@ -245,7 +245,7 @@ pub fn sync(f: &dyn Fetch, kind: ListKind, fan_id: i64, full_refresh: bool, now:
     }
 }
 
-/// Synchronisation incrémentale : lit les pages depuis le haut jusqu'au premier élément déjà connu, et insère les nouveautés en tête.
+/// Incremental synchronization: reads pages from the top up to the first already known item, and inserts the new items at the head.
 fn sync_incremental(f: &dyn Fetch, kind: ListKind, fan_id: i64, generation: u64, cached: Cached, emit: &mut dyn FnMut(Msg)) -> Result<()> {
     let mut size = PAGE_SIZE;
     let mut token: Option<String> = None;
@@ -282,7 +282,7 @@ fn sync_incremental(f: &dyn Fetch, kind: ListKind, fan_id: i64, generation: u64,
     Ok(())
 }
 
-/// Synchronisation complète : première fois, cache périmé ou demande explicite. `cached` : le cache déjà affiché, s'il existe.
+/// Full synchronization: first time, stale cache or explicit request. `cached`: the cache already displayed, if any.
 fn sync_full(
     f: &dyn Fetch,
     kind: ListKind,
@@ -302,7 +302,7 @@ fn sync_full(
         let page = fetch_page(f, kind, fan_id, token.as_deref(), &mut size)?;
         let fresh: Vec<Item> = page.items.into_iter().filter(|it| seen.insert(key(it))).collect();
         if first_time && !fresh.is_empty() {
-            // Rien d'affiché : on montre les éléments au fur et à mesure.
+            // Nothing displayed: items are shown as they arrive.
             emit(Msg::Insert { at: all.len(), items: fresh.clone() });
         }
         all.extend(fresh);
@@ -311,7 +311,7 @@ fn sync_full(
             break;
         }
     }
-    // Cache déjà affiché : on ne remplace que si quelque chose a changé.
+    // Cache already displayed: replaced only if something changed.
     if !first_time && keys(&all) != old_keys {
         emit(Msg::Replace(all.clone()));
     }
@@ -334,7 +334,7 @@ mod tests {
         }
     }
 
-    /// Faux serveur : `items` du plus récent au plus ancien, pages de `cap` éléments maximum.
+    /// Fake server: `items` from newest to oldest, pages of at most `cap` items.
     struct Mock {
         items: RefCell<Vec<Item>>,
         cap: usize,
@@ -346,7 +346,7 @@ mod tests {
             self.calls.set(self.calls.get() + 1);
             if let Some(max) = self.fail_above {
                 if count > max {
-                    anyhow::bail!("count trop grand");
+                    anyhow::bail!("count too large");
                 }
             }
             let start: usize = token.map(|t| t.parse().unwrap()).unwrap_or(0);
@@ -357,8 +357,8 @@ mod tests {
         }
     }
 
-    /// `XDG_CACHE_HOME` est une variable d'environnement du processus entier, et les tests s'exécutent en parallèle :
-    /// ce verrou fait passer un seul test à la fois dans un dossier de cache temporaire.
+    /// `XDG_CACHE_HOME` is an environment variable of the whole process, and tests run in parallel:
+    /// this lock lets only one test at a time through a temporary cache folder.
     static CACHE_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     fn with_cache_dir<T>(name: &str, f: impl FnOnce() -> T) -> T {
@@ -378,7 +378,7 @@ mod tests {
     }
 
     #[test]
-    fn write_if_n_ecrit_plus_quand_la_generation_a_change() {
+    fn write_if_no_longer_writes_when_the_generation_changed() {
         let epoch = AtomicU64::new(0);
         let written = Cell::new(0);
         let current = epoch.load(Ordering::SeqCst);
@@ -387,23 +387,23 @@ mod tests {
             Ok(())
         })
         .unwrap();
-        assert_eq!(written.get(), 1, "génération inchangée : on écrit");
-        epoch.fetch_add(1, Ordering::SeqCst); // ce que fait `clear`
+        assert_eq!(written.get(), 1, "generation unchanged: we write");
+        epoch.fetch_add(1, Ordering::SeqCst); // what `clear` does
         write_if(&epoch, current, || {
             written.set(written.get() + 1);
             Ok(())
         })
         .unwrap();
-        assert_eq!(written.get(), 1, "cache effacé depuis : rien n'est écrit");
-        assert!(write_if(&epoch, epoch.load(Ordering::SeqCst), || anyhow::bail!("échec")).is_err(), "l'erreur d'écriture est rendue");
+        assert_eq!(written.get(), 1, "cache cleared since: nothing is written");
+        assert!(write_if(&epoch, epoch.load(Ordering::SeqCst), || anyhow::bail!("failure")).is_err(), "the write error is returned");
     }
 
     #[test]
-    fn effacement_retire_tout_le_cache_du_compte_et_empeche_une_synchro_perimee_de_le_reecrire() {
+    fn clearing_removes_the_whole_account_cache_and_stops_a_stale_sync_from_rewriting_it() {
         with_cache_dir("clear", || {
             let base = crate::fsutil::cache_base().unwrap().join("bandoxyde");
             let m = Mock { items: RefCell::new((0..3).map(item).collect()), cap: 10, calls: Cell::new(0), fail_above: None };
-            run(&m, true, 1); // écrit library/collection-7.json
+            run(&m, true, 1); // writes library/collection-7.json
             crate::tags::save(&[("https://a.bandcamp.com/album/1".to_string(), vec!["ambient".to_string()])].into()).unwrap();
             crate::locations::save(&[("https://a.bandcamp.com".to_string(), "Lille".to_string())].into()).unwrap();
             for sub in ["albums", "covers"] {
@@ -413,39 +413,39 @@ mod tests {
             let before = generation();
             clear();
             for gone in ["library", "tags.json", "locations.json", "albums", "covers"] {
-                assert!(!base.join(gone).exists(), "{gone} doit avoir disparu");
+                assert!(!base.join(gone).exists(), "{gone} must have disappeared");
             }
-            // Une écriture décidée avant `clear` (génération périmée) ne ressuscite rien.
+            // A write decided before `clear` (stale generation) revives nothing.
             save_if_current(before, ListKind::Collection, 7, &Cached { full_at: 1, items: vec![item(0)] }).unwrap();
-            assert!(!base.join("library").exists(), "l'écriture d'avant la déconnexion est écartée");
-            // Une écriture décidée après (nouvelle connexion) passe.
+            assert!(!base.join("library").exists(), "the write from before the logout is dropped");
+            // A write decided after (new login) goes through.
             save_if_current(generation(), ListKind::Collection, 7, &Cached { full_at: 1, items: vec![item(0)] }).unwrap();
             assert!(load(ListKind::Collection, 7).is_some());
         });
     }
 
     #[test]
-    fn texte_de_recherche_et_correspondance() {
+    fn search_text_and_matching() {
         let it = Item { title: "Resurrection Song".into(), artist: "BÄRLIN".into(), url: None, kind: ItemKind::Track, art_url: None };
         assert!(matches(&it, ""));
         assert!(matches(&it, "barlin"));
-        assert!(matches(&it, "resurrection barlin")); // mots dans le désordre
+        assert!(matches(&it, "resurrection barlin")); // words out of order
         assert!(matches(&it, "res song"));
         assert!(!matches(&it, "barlin xyz"));
-        // texte précalculé : même résultat que `matches`
+        // precomputed text: same result as `matches`
         let hay = search_text(&it);
         assert_eq!(hay, "resurrection song barlin");
         for q in ["", "barlin", "resurrection barlin", "res song", "barlin xyz"] {
-            assert_eq!(words_match(&hay, q), matches(&it, q), "requête {q:?}");
+            assert_eq!(words_match(&hay, q), matches(&it, q), "query {q:?}");
         }
     }
 
     #[test]
-    fn scenarios_de_synchro() {
+    fn sync_scenarios() {
         with_cache_dir("sync", || {
             let m = Mock { items: RefCell::new((0..250).map(item).collect()), cap: 100, calls: Cell::new(0), fail_above: None };
 
-            // 1. Premier lancement : tout est chargé par morceaux, 3 pages de 100/100/50.
+            // 1. First launch: everything is loaded in chunks, 3 pages of 100/100/50.
             let msgs = run(&m, false, 1_000);
             assert_eq!(m.calls.get(), 3);
             let shown: usize = msgs
@@ -458,53 +458,53 @@ mod tests {
             assert_eq!(shown, 250);
             assert_eq!(load(ListKind::Collection, 7).unwrap().items.len(), 250);
 
-            // 2. Relance sans nouveauté : affichage du cache + 1 seule requête, rien d'inséré.
+            // 2. Relaunch with nothing new: cache display + 1 single request, nothing inserted.
             m.calls.set(0);
             let msgs = run(&m, false, 2_000);
             assert!(matches!(&msgs[0], Msg::Replace(v) if v.len() == 250));
             assert_eq!(msgs.len(), 1);
             assert_eq!(m.calls.get(), 1);
 
-            // 3. Trois nouveautés en tête : insérées tout en haut, sans tout retélécharger.
+            // 3. Three new items at the top: inserted at the very top, without downloading everything again.
             m.items.borrow_mut().splice(0..0, (1000..1003).map(item));
             m.calls.set(0);
             let msgs = run(&m, false, 3_000);
             assert_eq!(m.calls.get(), 1);
             match &msgs[1] {
                 Msg::Insert { at, items } => assert_eq!((*at, items.len()), (0, 3)),
-                _ => panic!("insertion attendue"),
+                _ => panic!("insertion expected"),
             }
             assert_eq!(load(ListKind::Collection, 7).unwrap().items.len(), 253);
 
-            // 4. Plus de 100 nouveautés : les pages suivantes s'insèrent à la suite des précédentes.
+            // 4. More than 100 new items: the following pages are inserted after the previous ones.
             m.items.borrow_mut().splice(0..0, (2000..2150).map(item));
             let msgs = run(&m, false, 4_000);
             let ats: Vec<usize> = msgs.iter().filter_map(|x| if let Msg::Insert { at, .. } = x { Some(*at) } else { None }).collect();
             assert_eq!(ats, vec![0, 100]);
             assert_eq!(load(ListKind::Collection, 7).unwrap().items.len(), 403);
 
-            // 5. Une complète périodique détecte les suppressions.
+            // 5. A periodic full sync detects removals.
             m.items.borrow_mut().remove(10);
             let msgs = run(&m, true, 5_000);
             assert!(msgs.iter().any(|x| matches!(x, Msg::Replace(v) if v.len() == 402)));
             assert_eq!(load(ListKind::Collection, 7).unwrap().items.len(), 402);
 
-            // 6. Cache plus vieux que `COLLECTION_MAX_AGE_SECS` : resynchronisation complète automatique.
+            // 6. Cache older than `COLLECTION_MAX_AGE_SECS`: automatic full resynchronization.
             m.calls.set(0);
             run(&m, false, 5_000 + 8 * 86_400);
             assert!(m.calls.get() >= 5);
 
-            // 7. Si Bandcamp refuse 100 par page, repli sur 20.
+            // 7. If Bandcamp refuses 100 per page, fall back to 20.
             let m2 = Mock { items: RefCell::new((0..45).map(item).collect()), cap: 100, calls: Cell::new(0), fail_above: Some(20) };
             let mut got = vec![];
             sync(&m2, ListKind::Wishlist, 7, false, 1, &mut |x| got.push(x)).unwrap();
             assert_eq!(load(ListKind::Wishlist, 7).unwrap().items.len(), 45);
 
-            // 8. Fichier de cache illisible : on repart de zéro sans planter.
-            fs::write(path(ListKind::Collection, 7).unwrap(), b"pas du json").unwrap();
+            // 8. Unreadable cache file: start from scratch without crashing.
+            fs::write(path(ListKind::Collection, 7).unwrap(), b"not json").unwrap();
             assert!(load(ListKind::Collection, 7).is_none());
 
-            // 9. Droits restreints sur le cache.
+            // 9. Restricted permissions on the cache.
             use std::os::unix::fs::PermissionsExt;
             let mode = fs::metadata(path(ListKind::Wishlist, 7).unwrap()).unwrap().permissions().mode() & 0o777;
             assert_eq!(mode, 0o600);
@@ -515,7 +515,7 @@ mod tests {
     }
 
     #[test]
-    fn retrait_du_cache_ne_retire_que_l_adresse_donnee() {
+    fn cache_removal_removes_only_the_given_address() {
         with_cache_dir("remove-cached", || {
             let m = Mock { items: RefCell::new((0..3).map(item).collect()), cap: 10, calls: Cell::new(0), fail_above: None };
             run(&m, false, 1);

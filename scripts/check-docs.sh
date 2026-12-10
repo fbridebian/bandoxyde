@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
-# Cohérence documentation ↔ code, SANS compiler (quelques secondes, aucune dépendance au-delà de bash, grep et sed).
+# Documentation ↔ code consistency, WITHOUT compiling (a few seconds, no dependency beyond bash, grep and sed).
 #
 #   bash scripts/check-docs.sh
 #
-# Vérifie :
-#   1. chaque nom en MAJUSCULES cité entre accents graves dans la doc existe dans le code (`const`, `static` ou variable d'environnement) ;
-#   2. chaque module `.rs` est cité dans `ARCHITECTURE.md` ;
-#   3. les sous-commandes de `USAGE` (src/main.rs) et celles du README sont les mêmes ;
-#   4. aucun vouvoiement dans le code ni la doc (tout le projet tutoie) ;
-#   5. (avertissement seulement) aucun fichier `.rs` ne dépasse MAX_RS_LINES lignes (hors `tests.rs`) : un fichier trop long se découpe.
-# Code de sortie 0 : tout est d'accord ; 1 : au moins un écart (affiché). Les avertissements « ⚠ » ne changent pas le code de sortie.
+# Checks:
+#   1. every UPPERCASE name quoted between backticks in the docs exists in the code (`const`, `static` or environment variable);
+#   2. every `.rs` module is cited in `ARCHITECTURE.md`;
+#   3. the subcommands of `USAGE` (src/main.rs) and those of the README are the same;
+#   4. no French left in the code or the docs (the whole project is in English);
+#   5. (warning only) no `.rs` file exceeds MAX_RS_LINES lines (excluding `tests.rs`): a file that is too long gets split.
+# Exit code 0: everything agrees; 1: at least one discrepancy (printed). The “⚠” warnings do not change the exit code.
 set -u
 cd "$(dirname "$0")/.." || exit 2
 
@@ -21,55 +21,55 @@ problem() {
   status=1
 }
 
-# Mots en majuscules qui ne sont pas des constantes du projet (méthodes HTTP, formats, noms de fichiers…).
-IGNORED=" GET POST HEAD JSON HTML URL HTTP HTTPS TODO README LICENSE PATH "
+# Uppercase words that are not project constants (HTTP methods, formats, file names…).
+IGNORED=" GET POST HEAD JSON HTML URL HTTP HTTPS TODO README LICENSE PATH NAME "
 
-# Seuil de l'avertissement de la section 5 (lignes par fichier `.rs`). Valeur citée nulle part ailleurs : voir CLAUDE.md, « Conventions ».
+# Threshold of the section 5 warning (lines per `.rs` file). Value quoted nowhere else: see CLAUDE.md, “Conventions”.
 MAX_RS_LINES=600
 
-# 1. Constantes citées ------------------------------------------------------------------------------------------------------------
+# 1. Quoted constants ------------------------------------------------------------------------------------------------------------
 names=$(grep -ohE '`[A-Z][A-Z0-9_]{3,}`' "${DOCS[@]}" | tr -d '`' | sort -u)
 for n in $names; do
   case "$IGNORED" in *" $n "*) continue ;; esac
   if grep -rqE "(const|static)( mut)? $n\b" src; then continue; fi
   if grep -rqF "\"$n\"" src; then continue; fi # variable d'environnement (`BANDOXYDE_DEBUG`…)
-  problem "« $n » est cité dans la doc mais n'existe pas dans src/ (constante renommée ou supprimée ?)"
+  problem "“$n” is quoted in the docs but does not exist in src/ (constant renamed or removed?)"
 done
 
-# 2. Modules cités dans ARCHITECTURE.md ---------------------------------------------------------------------------------------------
+# 2. Modules cited in ARCHITECTURE.md ---------------------------------------------------------------------------------------------
 while IFS= read -r f; do
   base=$(basename "$f")
   case "$base" in mod.rs | tests.rs) continue ;; esac
   stem=${base%.rs}
   if ! grep -qE "\`([^\`]*/)?$stem(\.rs|/)" ARCHITECTURE.md; then
-    problem "$f n'est pas décrit dans ARCHITECTURE.md (ajoute-le, voir la règle en tête de ce fichier)"
+    problem "$f is not described in ARCHITECTURE.md (add it, see the rule at the top of that file)"
   fi
 done < <(find src -name '*.rs' | sort)
 
-# 3. Sous-commandes du client terminal ---------------------------------------------------------------------------------------------
+# 3. Subcommands of the terminal client ---------------------------------------------------------------------------------------------
 usage=$(sed -n '/^const USAGE/,/";$/p' src/main.rs | grep -oE '^  bandoxyde [a-z][a-z-]*( |$)' | awk '{print $2}' | sort -u)
 readme=$(grep -oE '^    bandoxyde [a-z][a-z-]*( |$)' README.md | awk '{print $2}' | sort -u)
 for c in $usage; do
-  echo "$readme" | grep -qx "$c" || problem "la sous-commande « $c » est dans USAGE (src/main.rs) mais pas dans la liste du README"
+  echo "$readme" | grep -qx "$c" || problem "subcommand “$c” is in USAGE (src/main.rs) but not in the README list"
 done
 for c in $readme; do
-  echo "$usage" | grep -qx "$c" || problem "la sous-commande « $c » est dans le README mais pas dans USAGE (src/main.rs)"
+  echo "$usage" | grep -qx "$c" || problem "subcommand “$c” is in the README but not in USAGE (src/main.rs)"
 done
 
-# 4. Tutoiement ----------------------------------------------------------------------------------------------------------------------
-if hits=$(grep -rnwE '(tapez|choisissez|saisissez|cliquez|utilisez|entrez|vérifiez|relancez|collez|copiez|appuyez|sélectionnez|votre|vos|vous)' \
+# 4. Language: no French left ---------------------------------------------------------------------------------------------------------
+if hits=$(grep -rnwE '(les|des|une|est|pour|dans|avec|sont|nous|vous|cette|aussi|mais|donc|chaque|tapez|cliquez|utilisez|votre|vos)' \
   src "${DOCS[@]}" scripts 2>/dev/null | grep -v 'scripts/check-docs.sh'); then
-  echo "$hits" | while IFS= read -r l; do echo "✗ vouvoiement : $l"; done
+  echo "$hits" | while IFS= read -r l; do echo "✗ French text: $l"; done
   status=1
 fi
 
-# 5. Taille des fichiers (avertissement : n'échoue pas) ---------------------------------------------------------------------------
+# 5. File size (warning: does not fail) ---------------------------------------------------------------------------------------
 while IFS= read -r f; do
   lines=$(wc -l <"$f")
   if [ "$lines" -gt "$MAX_RS_LINES" ]; then
-    echo "⚠ $f fait $lines lignes (plus de $MAX_RS_LINES) : à découper en sous-modules (voir CLAUDE.md, « Conventions »)"
+    echo "⚠ $f is $lines lines long (more than $MAX_RS_LINES): to be split into submodules (see CLAUDE.md, “Conventions”)"
   fi
 done < <(find src -name '*.rs' -not -name tests.rs | sort)
 
-[ "$status" -eq 0 ] && echo "OK : la doc et le code sont d'accord."
+[ "$status" -eq 0 ] && echo "OK: the docs and the code agree."
 exit "$status"

@@ -1,12 +1,12 @@
-//! Stockage du cookie `identity`.
+//! Storage of the `identity` cookie.
 //!
-//! D'abord le trousseau du système (Secret Service : GNOME Keyring, KWallet, KeePassXC…).
-//! S'il n'est pas disponible, repli sur un fichier en lecture seule pour l'utilisateur
+//! First the system keyring (Secret Service: GNOME Keyring, KWallet, KeePassXC…).
+//! If it is not available, fall back to a file readable only by the user
 //! (`~/.config/bandoxyde/identity`, droits 0600).
 //!
-//! À la lecture, le fichier passe avant le trousseau : `save` le supprime chaque fois que l'écriture dans le trousseau réussit, donc un
-//! fichier présent est toujours plus récent que ce que le trousseau contient (une connexion faite pendant que le trousseau était
-//! verrouillé ou absent ne doit pas être masquée par l'ancien cookie qu'il garde).
+//! On read, the file takes precedence over the keyring: `save` deletes it each time the write to the keyring succeeds, so a
+//! file that is present is always more recent than what the keyring holds (a login made while the keyring was
+//! locked or absent must not be hidden by the old cookie it keeps).
 
 use anyhow::{bail, Context, Result};
 use std::fs;
@@ -15,19 +15,19 @@ use std::path::PathBuf;
 const SERVICE: &str = "bandoxyde";
 const USER: &str = "bandcamp-identity";
 
-/// Où le secret a été enregistré (pour informer l'utilisateur).
+/// Where the secret was saved (to inform the user).
 pub enum Stored {
     Keyring,
     File(PathBuf),
 }
 
 fn file_path() -> Result<PathBuf> {
-    let base = crate::fsutil::config_base().context("HOME non défini")?;
+    let base = crate::fsutil::config_base().context("HOME not set")?;
     Ok(base.join("bandoxyde").join("identity"))
 }
 
-/// Nettoie ce que l'utilisateur a collé (espaces, guillemets, préfixe `identity=`), puis vérifie que le reste peut être la valeur d'un
-/// cookie : voir `check_cookie_value`. Une valeur vide reste `Ok("")` : c'est à l'appelant de dire « rien de collé ».
+/// Cleans what the user pasted (spaces, quotes, `identity=` prefix), then checks that the rest can be the value of a
+/// cookie: see `check_cookie_value`. An empty value stays `Ok("")`: it is up to the caller to say “nothing pasted”.
 pub fn clean(raw: &str) -> Result<String> {
     let s = raw.trim().trim_matches(|c| c == '"' || c == '\'');
     let s = s.strip_prefix("identity=").unwrap_or(s);
@@ -36,68 +36,66 @@ pub fn clean(raw: &str) -> Result<String> {
     Ok(value)
 }
 
-/// Refuse une valeur qui n'est pas un cookie utilisable : seuls les caractères ASCII visibles sont admis, sans guillemet, virgule,
-/// point-virgule ni barre oblique inverse (octets de cookie de la RFC 6265). Sans ce contrôle, `ureq` refuse l'en-tête avec un message
-/// obscur, et un `;` collé avec d'autres cookies enverrait plus que `identity`. Les messages ne citent jamais la valeur (c'est un
-/// secret) : seulement la position, comptée dans la valeur nettoyée.
+/// Refuses a value that is not a usable cookie: only visible ASCII characters are accepted, with no quote, comma,
+/// semicolon or backslash (cookie octets of RFC 6265). Without this check, `ureq` rejects the header with an
+/// obscure message, and a `;` pasted with other cookies would send more than `identity`. Messages never quote the value (it is a
+/// secret): only the position, counted in the cleaned value.
 fn check_cookie_value(value: &str) -> Result<()> {
-    const HINT: &str = "colle seulement la valeur de « identity »";
+    const HINT: &str = "paste only the value of “identity”";
     for (i, c) in value.chars().enumerate() {
         let pos = i + 1;
         match c {
             c if c.is_whitespace() || c.is_control() => {
-                bail!("le cookie contient une espace ou un saut de ligne (position {pos}) : {HINT}, sur une seule ligne")
+                bail!("the cookie contains a space or a line break (position {pos}): {HINT}, on a single line")
             }
-            ';' | ',' => bail!("le cookie contient « {c} » (position {pos}) : {HINT}, pas toute la ligne de cookies"),
-            '"' | '\\' => bail!("le cookie contient un caractère interdit (position {pos}) : {HINT}"),
-            c if !c.is_ascii_graphic() => bail!("le cookie contient un caractère hors ASCII imprimable (position {pos}) : {HINT}"),
+            ';' | ',' => bail!("the cookie contains “{c}” (position {pos}): {HINT}, not the whole cookie line"),
+            '"' | '\\' => bail!("the cookie contains a forbidden character (position {pos}): {HINT}"),
+            c if !c.is_ascii_graphic() => bail!("the cookie contains a non-printable-ASCII character (position {pos}): {HINT}"),
             _ => {}
         }
     }
     Ok(())
 }
 
-/// Enregistre le cookie dans le trousseau du système, sinon dans un fichier 0600 (`Stored` dit où) ;
-/// un ancien fichier de repli est supprimé quand le trousseau convient. Si ce fichier ne peut pas être supprimé, c'est une erreur : `load`
-/// le lirait avant le trousseau, et rendrait l'ancien cookie à la place du nouveau.
+/// Saves the cookie in the system keyring, otherwise in a 0600 file (`Stored` says where);
+/// an old fallback file is deleted when the keyring is suitable. If this file cannot be deleted, it is an error: `load`
+/// would read it before the keyring, and return the old cookie instead of the new one.
 pub fn save(identity: &str) -> Result<Stored> {
     let kr = keyring::Entry::new(SERVICE, USER).and_then(|e| e.set_password(identity));
     if kr.is_ok() {
-        // Si un ancien fichier de repli existe, on le supprime : une seule copie du secret.
+        // If an old fallback file exists, we delete it: a single copy of the secret.
         if let Ok(p) = file_path() {
             match fs::remove_file(&p) {
                 Ok(()) => {}
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                Err(e) => bail!(
-                    "cookie enregistré dans le trousseau, mais {} n'a pas pu être supprimé ({e}) : ce fichier serait lu à la place",
-                    p.display()
-                ),
+                Err(e) => {
+                    bail!("cookie saved in the keyring, but {} could not be deleted ({e}): that file would be read instead", p.display())
+                }
             }
         }
         return Ok(Stored::Keyring);
     }
     let path = file_path()?;
-    // Écriture atomique directement en 0600 (dossier en 0700).
-    crate::fsutil::save_private_durable(&path, identity.as_bytes())
-        .with_context(|| format!("écriture de {} impossible", path.display()))?;
+    // Atomic write directly as 0600 (folder as 0700).
+    crate::fsutil::save_private_durable(&path, identity.as_bytes()).with_context(|| format!("cannot write {}", path.display()))?;
     Ok(Stored::File(path))
 }
 
-/// Cookie enregistré (fichier de repli d'abord, puis trousseau : voir l'en-tête du module) ; `None` s'il n'y en a pas.
+/// Saved cookie (fallback file first, then keyring: see the module header); `None` if there is none.
 pub fn load() -> Option<String> {
     let file = file_path().ok().and_then(|p| fs::read_to_string(p).ok());
     prefer_file(file, || keyring::Entry::new(SERVICE, USER).and_then(|e| e.get_password()).ok())
 }
 
-/// Le contenu du fichier de repli s'il n'est pas vide, sinon ce que rend `keyring` (qui n'est même pas appelé dans le premier cas : pas de
-/// requête D-Bus ni de boîte de déverrouillage quand le fichier suffit).
+/// The content of the fallback file if it is not empty, otherwise what `keyring` returns (which is not even called in the first case: no
+/// D-Bus request or unlock dialog when the file is enough).
 fn prefer_file(file: Option<String>, keyring: impl FnOnce() -> Option<String>) -> Option<String> {
     let file = file.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
     file.or_else(|| keyring().filter(|pw| !pw.is_empty()))
 }
 
-/// Supprime le secret partout où il pourrait être (fichier de repli, puis trousseau). `Err` si une copie n'a pas pu être effacée : le
-/// cookie peut alors revenir au prochain lancement, et l'appelant doit le dire à la personne. Rien à effacer n'est pas une erreur.
+/// Deletes the secret everywhere it could be (fallback file, then keyring). `Err` if a copy could not be erased: the
+/// cookie may then come back at the next launch, and the caller must tell the person. Nothing to erase is not an error.
 pub fn delete() -> Result<()> {
     let mut errors: Vec<String> = vec![];
     let file_removed = match file_path() {
@@ -109,19 +107,19 @@ pub fn delete() -> Result<()> {
                 false
             }
         },
-        Err(_) => false, // HOME non défini : aucun fichier de repli possible
+        Err(_) => false, // HOME not set: no fallback file possible
     };
     match keyring::Entry::new(SERVICE, USER).and_then(|e| e.delete_credential()) {
         Ok(()) | Err(keyring::Error::NoEntry) => {}
-        // `save` supprime le fichier de repli dès que le trousseau convient : un fichier qui existait prouve que le cookie n'était
-        // pas dans le trousseau, absent ou verrouillé. Ce n'est pas un échec de la déconnexion.
+        // `save` deletes the fallback file as soon as the keyring is suitable: a file that existed proves that the cookie was not
+        // in the keyring, absent or locked. It is not a failure of the logout.
         Err(_) if file_removed => {}
-        Err(e) => errors.push(format!("trousseau : {e}")),
+        Err(e) => errors.push(format!("keyring: {e}")),
     }
     if errors.is_empty() {
         Ok(())
     } else {
-        bail!("le cookie n'a pas pu être supprimé ({})", errors.join(" ; "))
+        bail!("the cookie could not be deleted ({})", errors.join("; "))
     }
 }
 
@@ -130,21 +128,21 @@ mod tests {
     use super::{clean, prefer_file};
 
     #[test]
-    fn le_fichier_de_repli_passe_avant_le_trousseau() {
-        // Fichier présent : il est plus récent que le trousseau (voir l'en-tête du module), et le trousseau n'est pas interrogé.
-        let got = prefer_file(Some("nouveau\n".into()), || panic!("le trousseau ne doit pas être interrogé"));
-        assert_eq!(got.as_deref(), Some("nouveau"));
-        // Fichier absent, vide ou blanc : le trousseau répond.
+    fn the_fallback_file_takes_precedence_over_the_keyring() {
+        // File present: it is more recent than the keyring (see the module header), and the keyring is not queried.
+        let got = prefer_file(Some("new\n".into()), || panic!("the keyring must not be queried"));
+        assert_eq!(got.as_deref(), Some("new"));
+        // File missing, empty or blank: the keyring answers.
         for file in [None, Some(String::new()), Some("  \n".into())] {
-            assert_eq!(prefer_file(file, || Some("ancien".into())).as_deref(), Some("ancien"));
+            assert_eq!(prefer_file(file, || Some("old".into())).as_deref(), Some("old"));
         }
-        // Rien nulle part, ou un trousseau qui rend une valeur vide : pas de cookie.
+        // Nothing anywhere, or a keyring that returns an empty value: no cookie.
         assert_eq!(prefer_file(None, || None), None);
         assert_eq!(prefer_file(None, || Some(String::new())), None);
     }
 
     #[test]
-    fn clean_variantes() {
+    fn clean_variants() {
         assert_eq!(clean("  7%09abc  ").unwrap(), "7%09abc");
         assert_eq!(clean("\"7%09abc\"").unwrap(), "7%09abc");
         assert_eq!(clean("identity=7%09abc;").unwrap(), "7%09abc");
@@ -152,27 +150,27 @@ mod tests {
     }
 
     #[test]
-    fn clean_garde_une_valeur_vide_vide() {
+    fn clean_keeps_an_empty_value_empty() {
         assert_eq!(clean("").unwrap(), "");
         assert_eq!(clean("   ").unwrap(), "");
         assert_eq!(clean("\"\"").unwrap(), "");
     }
 
     #[test]
-    fn clean_accepte_valeurs_encodees_et_de_type_base64() {
+    fn clean_accepts_encoded_and_base64_like_values() {
         assert_eq!(clean("7%09AbC-_.~=/+9%7B%22id%22%7D").unwrap(), "7%09AbC-_.~=/+9%7B%22id%22%7D");
     }
 
     #[test]
-    fn clean_refuse_ce_qui_n_est_pas_un_cookie() {
-        // Plusieurs cookies collés d'un coup : le message le dit, sans citer la valeur.
+    fn clean_refuses_what_is_not_a_cookie() {
+        // Several cookies pasted at once: the message says so, without quoting the value.
         let e = clean("identity=abc; session=def").unwrap_err().to_string();
-        assert!(e.contains("ligne de cookies") && !e.contains("abc") && !e.contains("def"), "{e}");
+        assert!(e.contains("cookie line") && !e.contains("abc") && !e.contains("def"), "{e}");
         assert!(clean("a,b").is_err());
-        // Espace ou retour à la ligne au milieu (collage sur plusieurs lignes).
-        assert!(clean("abc def").unwrap_err().to_string().contains("espace"));
+        // Space or line break in the middle (paste over several lines).
+        assert!(clean("abc def").unwrap_err().to_string().contains("space"));
         assert!(clean("abc\ndef").is_err());
-        // Guillemet ou barre oblique inverse au milieu, caractère hors ASCII.
+        // Quote or backslash in the middle, non-ASCII character.
         assert!(clean("a\"b").is_err());
         assert!(clean("a\\b").is_err());
         assert!(clean("abc\u{e9}").unwrap_err().to_string().contains("ASCII"));

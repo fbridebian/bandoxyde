@@ -1,14 +1,14 @@
-//! Câblage de la fenêtre : compte, onglet de départ, menu d'en-tête, téléchargement de l'album affiché.
+//! Window wiring: account, starting tab, header menu, download of the displayed album.
 
 use crate::prelude::*;
 
-/// Entrée de compte du menu (connexion / déconnexion) et vérification de la session au démarrage.
+/// Account entry of the menu (login / logout) and session check at startup.
 pub(crate) fn wire_account(ui: &Ui) {
     let Ui { state, window, ev_tx, pages: PageViews { col_view, .. }, .. } = ui.clone();
     let HeaderMenu { account_btn, account_item, .. } = ui.menu.as_ref().clone();
-    // Lecteurs de fond des lieux et des tags : arrêtés dès le clic sur « Se déconnecter » (voir `Event::NoAccount`, qui les arrête aussi).
+    // Background readers of locations and tags: stopped as soon as “Log out” is clicked (see `Event::NoAccount`, which also stops them).
     let readers_stop = [col_view.locs.loc_read.stop.clone(), col_view.locs.tag_read.stop.clone()];
-    // --- Compte : entrée du menu d'en-tête (connexion / déconnexion) et vérification au démarrage
+    // --- Account: header menu entry (login / logout) and check at startup
     account_item.connect_clicked(glib::clone!(
         #[strong]
         state,
@@ -26,12 +26,12 @@ pub(crate) fn wire_account(ui: &Ui) {
             let who = state.fan.borrow().as_ref().map(|f| f.username.clone()).unwrap_or_default();
             confirm_dialog(
                 &window,
-                &format!("Connecté en tant que « {who} »"),
+                &format!("Logged in as “{who}”"),
                 concat!(
-                    "Se déconnecter supprime le cookie enregistré sur cet ordinateur, ",
-                    "ainsi que les listes, tags, lieux, infos d'album et pochettes gardés en cache."
+                    "Logging out deletes the cookie saved on this computer, ",
+                    "as well as the lists, tags, locations, album infos and covers kept in cache."
                 ),
-                "Se déconnecter",
+                "Log out",
                 adw::ResponseAppearance::Destructive,
                 glib::clone!(
                     #[strong]
@@ -42,14 +42,14 @@ pub(crate) fn wire_account(ui: &Ui) {
                         for stop in &readers_stop {
                             stop.store(true, std::sync::atomic::Ordering::Relaxed);
                         }
-                        // Trousseau (D-Bus : peut attendre un déverrouillage) et suppression des caches du compte :
-                        // jamais dans le fil de l'interface, sous peine de geler la fenêtre. Un cookie qui n'a pas pu être
-                        // supprimé est signalé (il reviendrait au prochain lancement) ; la session, elle, se termine quand même.
+                        // Keyring (D-Bus: may wait for an unlock) and deletion of the account caches:
+                        // never on the interface thread, or the window would freeze. A cookie that could not be
+                        // deleted is reported (it would come back at the next launch); the session still ends anyway.
                         spawn_events(&ev_tx, |ev_tx| {
                             let cookie = secrets::delete();
                             library::clear();
                             if let Err(e) = cookie {
-                                let _ = ev_tx.send_blocking(Event::Info(format!("Déconnecté, mais {}", err_text(e))));
+                                let _ = ev_tx.send_blocking(Event::Info(format!("Logged out, but {}", err_text(e))));
                             }
                             let _ = ev_tx.send_blocking(Event::NoAccount);
                         });
@@ -62,12 +62,12 @@ pub(crate) fn wire_account(ui: &Ui) {
         None => Event::NoAccount,
         Some(id) => match Account::new(&id).fan() {
             Ok((fan, _)) => Event::Account(Ok(VerifiedAccount { fan, id, stored_in_file: None })),
-            Err(e) => Event::Account(Err(format!("Session Bandcamp refusée ({e:#}). Reconnecte-toi."))),
+            Err(e) => Event::Account(Err(format!("Bandcamp session refused ({e:#}). Log in again."))),
         },
     });
 }
 
-/// Dès que l'onglet affiché change (clic, raccourci, lecture d'un album…), l'onglet de départ n'est plus à choisir : voir `pick_start_tab`.
+/// As soon as the displayed tab changes (click, shortcut, playing an album…), the starting tab is no longer to be chosen: see `pick_start_tab`.
 pub(crate) fn wire_start_tab(ui: &Ui) {
     let Ui { start_tab_pending, pages: PageViews { view_stack, .. }, .. } = ui.clone();
     view_stack.connect_visible_child_name_notify(glib::clone!(
@@ -77,7 +77,7 @@ pub(crate) fn wire_start_tab(ui: &Ui) {
     ));
 }
 
-/// Entrées « Raccourcis clavier » et « À propos » du menu d'en-tête.
+/// “Keyboard shortcuts” and “About” entries of the header menu.
 pub(crate) fn wire_menu(ui: &Ui) {
     let Ui { window, .. } = ui.clone();
     let HeaderMenu { account_btn, shortcuts_item, about_item, .. } = ui.menu.as_ref().clone();
@@ -103,9 +103,9 @@ pub(crate) fn wire_menu(ui: &Ui) {
     ));
 }
 
-/// Téléchargement mp3 de l'album affiché et dossier de téléchargement (entrée du menu d'en-tête).
+/// mp3 download of the displayed album and download folder (header menu entry).
 pub(crate) fn wire_downloads(ui: &Ui) {
-    let ui = ui.clone(); // valeur possédée : `glib::clone!` ne s'applique pas à une référence
+    let ui = ui.clone(); // owned value: `glib::clone!` does not apply to a reference
     let Ui {
         queue: QueueView { album_header, .. },
         playback: PlaybackState { current_page_url, .. },
@@ -113,18 +113,18 @@ pub(crate) fn wire_downloads(ui: &Ui) {
         ..
     } = ui.clone();
     let HeaderMenu { account_btn, dir_item, .. } = ui.menu.as_ref().clone();
-    // --- Téléchargement (album seul ou lot) : le bouton du bandeau demande l'arrêt (effectif après la piste en cours).
+    // --- Download (single album or batch): the banner's button requests the stop (effective after the current track).
     batch_banner.connect_button_clicked(glib::clone!(
         #[strong]
         batch_banner,
         move |_| {
             batch_stop.store(true, std::sync::atomic::Ordering::Relaxed);
-            batch_banner.set_title("Annulation après la piste en cours…");
+            batch_banner.set_title("Cancelling after the current track…");
             batch_banner.set_button_label(None);
         }
     ));
-    // --- Explorer : le bouton ⤓ télécharge les résultats affichés (même confirmation et même bandeau que les autres lots).
-    // Deux boutons, une action : celui du discover (ligne des filtres) et celui de la recherche (ligne Tout / Albums / Morceaux).
+    // --- Explorer: the ⤓ button downloads the displayed results (same confirmation and same banner as the other batches).
+    // Two buttons, one action: the discover's (filters row) and the search's (All / Albums / Tracks row).
     for btn in [&ui.pages.explorer_view.dl_btn, &ui.pages.explorer_view.kind_dl_btn] {
         btn.connect_clicked(glib::clone!(
             #[strong]
@@ -132,7 +132,7 @@ pub(crate) fn wire_downloads(ui: &Ui) {
             move |_| download_explorer_results(&ui, &ui.pages.explorer_view)
         ));
     }
-    // --- Téléchargement de l'album affiché en mp3 (hors ligne), dans le dossier de téléchargement
+    // --- Download of the displayed album as mp3 (offline), into the download folder
     album_header.dl_btn.connect_clicked(glib::clone!(
         #[strong]
         current_page_url,
@@ -146,7 +146,7 @@ pub(crate) fn wire_downloads(ui: &Ui) {
             download_page(&ui, url);
         }
     ));
-    // --- Dossier de téléchargement mp3 (entrée du menu d'en-tête)
+    // --- mp3 download folder (header menu entry)
     dir_item.connect_clicked(glib::clone!(
         #[strong]
         ui,

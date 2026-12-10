@@ -1,5 +1,5 @@
-//! Lecture de l'attribut `data-tralbum` : types désérialisés (`TrAlbum`, `Current`, `TrackInfo`), `tralbum_json` et petits décodeurs
-//! de champs optionnels (`text_of`, `art_id_of`). Aucun accès réseau.
+//! Reading the `data-tralbum` attribute: deserialized types (`TrAlbum`, `Current`, `TrackInfo`), `tralbum_json` and small decoders
+//! for optional fields (`text_of`, `art_id_of`). No network access.
 
 use crate::bandcamp::html::extract_attr;
 use anyhow::{anyhow, Context, Result};
@@ -10,11 +10,11 @@ use std::collections::HashMap;
 pub(super) struct TrAlbum {
     pub(super) artist: Option<String>,
     pub(super) current: Option<Current>,
-    /// Sur une page de morceau : URL (souvent relative) de l'album d'origine.
+    /// On a track page: URL (often relative) of the original album.
     pub(super) album_url: Option<String>,
     #[serde(default)]
     pub(super) trackinfo: Vec<TrackInfo>,
-    // Champs optionnels lus en `Value` : un type inattendu ne doit jamais empêcher la lecture.
+    // Optional fields read as `Value`: an unexpected type must never prevent reading.
     pub(super) album_release_date: Option<serde_json::Value>,
     pub(super) art_id: Option<serde_json::Value>,
 }
@@ -38,13 +38,13 @@ pub(super) struct TrackInfo {
     pub(super) file: Option<HashMap<String, String>>,
 }
 
-/// Décode l'attribut `data-tralbum` de la page, seul point de lecture de cet attribut : soit en un type précis (`TrAlbum`), soit en
-/// `serde_json::Value` (identifiants de `collect.rs`, noms de champs de `describe_keys`). Échoue si l'attribut est absent ou si son
-/// JSON est invalide.
+/// Decodes the page's `data-tralbum` attribute, the only place this attribute is read: either into a precise type (`TrAlbum`), or into
+/// `serde_json::Value` (identifiers in `collect.rs`, field names for `describe_keys`). Fails if the attribute is missing or if its
+/// JSON is invalid.
 pub(crate) fn tralbum_json<T: serde::de::DeserializeOwned>(html: &str) -> Result<T> {
     let raw = extract_attr(html, "data-tralbum")
-        .ok_or_else(|| anyhow!("données data-tralbum introuvables (page non Bandcamp ou format changé ?)"))?;
-    serde_json::from_str(&raw).context("JSON data-tralbum invalide")
+        .ok_or_else(|| anyhow!("data-tralbum data not found (not a Bandcamp page or format changed?)"))?;
+    serde_json::from_str(&raw).context("invalid data-tralbum JSON")
 }
 
 pub(super) fn text_of(v: &Option<serde_json::Value>) -> Option<String> {

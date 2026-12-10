@@ -1,54 +1,54 @@
-//! Garde RAII des threads de fond : l'événement de fin part toujours, même si le thread panique.
+//! RAII guard of the background threads: the end event is always sent, even if the thread panics.
 //!
-//! Sans elle, une panique avant l'envoi de l'événement de fin (`BatchDone`, `SyncDone`, `Playlists`,
-//! `TagsDone`, `LocationsDone`) laisserait l'interface bloquée jusqu'au redémarrage : les verrous `ui.download.downloading`,
-//! `ListView::syncing` et `BgRead::busy` ne sont relâchés que par ces événements.
+//! Without it, a panic before the end event is sent (`BatchDone`, `SyncDone`, `Playlists`,
+//! `TagsDone`, `LocationsDone`) would leave the interface stuck until restart: the locks `ui.download.downloading`,
+//! `ListView::syncing` and `BgRead::busy` are only released by these events.
 //!
-//! Usage : on crée la garde **dans le thread**, avec l'état « pessimiste » (échec) ; le chemin normal le remplace
-//! (`*garde = résultat`), et la garde envoie l'événement correspondant quand elle est détruite (fin normale, `return`
-//! anticipé ou panique).
+//! Usage: the guard is created **in the thread**, with the “pessimistic” (failure) state; the normal path replaces it
+//! (`*guard = result`), and the guard sends the matching event when it is dropped (normal end, early `return`
+//! or panic).
 
 use crate::prelude::*;
 use std::ops::{Deref, DerefMut};
 
-/// Cause affichée à l'utilisateur quand un thread de fond a paniqué (le détail est dans le terminal).
-pub(crate) const INTERNAL_ERROR: &str = "erreur interne, voir le terminal";
+/// Cause shown to the user when a background thread panicked (the detail is in the terminal).
+pub(crate) const INTERNAL_ERROR: &str = "internal error, see the terminal";
 
 pub(crate) struct DoneGuard<S> {
     ev_tx: async_channel::Sender<Event>,
-    /// `None` seulement pendant `drop`.
+    /// `None` only during `drop`.
     state: Option<S>,
     end: Option<Box<dyn FnOnce(S) -> Option<Event>>>,
 }
 
 impl<S> DoneGuard<S> {
-    /// `state` : valeur envoyée si le thread s'arrête avant de la remplacer (typiquement une erreur). `end` la transforme
-    /// en événement de fin, toujours envoyé à la destruction de la garde.
+    /// `state`: value sent if the thread stops before replacing it (typically an error). `end` turns it
+    /// into the end event, always sent when the guard is dropped.
     pub(crate) fn new(ev_tx: &async_channel::Sender<Event>, state: S, end: impl FnOnce(S) -> Event + 'static) -> Self {
         Self { ev_tx: ev_tx.clone(), state: Some(state), end: Some(Box::new(move |s| Some(end(s)))) }
     }
 }
 
 impl DoneGuard<()> {
-    /// Variante sans état : `end` n'est envoyé que si le thread panique (le chemin normal envoie ses propres événements).
+    /// Stateless variant: `end` is only sent if the thread panics (the normal path sends its own events).
     pub(crate) fn on_panic(ev_tx: &async_channel::Sender<Event>, end: impl FnOnce() -> Event + 'static) -> Self {
         Self { ev_tx: ev_tx.clone(), state: Some(()), end: Some(Box::new(move |()| thread::panicking().then(end))) }
     }
 }
 
-// `state` n'est `None` que pendant `drop` : personne ne peut déréférencer la garde à ce moment-là, l'invariant ne peut pas être violé.
+// `state` is only `None` during `drop`: nobody can dereference the guard at that moment, the invariant cannot be violated.
 #[allow(clippy::expect_used)]
 impl<S> Deref for DoneGuard<S> {
     type Target = S;
     fn deref(&self) -> &S {
-        self.state.as_ref().expect("état présent hors `drop`")
+        self.state.as_ref().expect("state present outside `drop`")
     }
 }
 
-#[allow(clippy::expect_used)] // même invariant que `Deref`
+#[allow(clippy::expect_used)] // same invariant as `Deref`
 impl<S> DerefMut for DoneGuard<S> {
     fn deref_mut(&mut self) -> &mut S {
-        self.state.as_mut().expect("état présent hors `drop`")
+        self.state.as_mut().expect("state present outside `drop`")
     }
 }
 
@@ -56,7 +56,7 @@ impl<S> Drop for DoneGuard<S> {
     fn drop(&mut self) {
         if let (Some(state), Some(end)) = (self.state.take(), self.end.take()) {
             if let Some(ev) = end(state) {
-                let _ = self.ev_tx.send_blocking(ev); // canal non borné : ne bloque pas ; fermé = application en cours d'arrêt
+                let _ = self.ev_tx.send_blocking(ev); // unbounded channel: does not block; closed = application shutting down
             }
         }
     }

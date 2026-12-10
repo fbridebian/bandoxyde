@@ -1,11 +1,11 @@
-//! Câblage de la barre du lecteur : lecture, volume, progression, boutons « + » et recherche dans la file.
+//! Wiring of the player bar: playback, volume, progress, “+” buttons and queue search.
 
 use crate::prelude::*;
 
-/// Délai après le dernier déplacement du curseur de progression avant d'envoyer la position au lecteur.
+/// Delay after the last move of the progress slider before sending the position to the player.
 const SEEK_DELAY: Duration = Duration::from_millis(200);
 
-/// Envoie `cmd` au thread audio à chaque clic sur `btn`.
+/// Sends `cmd` to the audio thread on each click on `btn`.
 fn send_on_click(btn: &impl IsA<gtk::Button>, tx: &Sender<Cmd>, cmd: Cmd) {
     let tx = tx.clone();
     btn.connect_clicked(move |_| {
@@ -13,18 +13,18 @@ fn send_on_click(btn: &impl IsA<gtk::Button>, tx: &Sender<Cmd>, cmd: Cmd) {
     });
 }
 
-/// Boutons de lecture, lecture aléatoire, répétition et raccourcis clavier.
+/// Playback, shuffle, repeat buttons and keyboard shortcuts.
 pub(crate) fn wire_playback(ui: &Ui) {
     let Ui { window, tx, .. } = ui.clone();
     let PlayerBar { prev_btn, play_btn, next_btn, shuffle_btn, repeat_btn, .. } = ui.bar.as_ref().clone();
-    // --- Contrôles de lecture
+    // --- Playback controls
     send_on_click(&play_btn, &tx, Cmd::Toggle);
     send_on_click(&next_btn, &tx, Cmd::Next);
     send_on_click(&prev_btn, &tx, Cmd::Prev);
     send_on_click(&shuffle_btn, &tx, Cmd::ToggleShuffle);
     send_on_click(&repeat_btn, &tx, Cmd::CycleRepeat);
 
-    // Raccourcis clavier : Ctrl+S = shuffle, Ctrl+R = cycler la répétition.
+    // Keyboard shortcuts: Ctrl+S = shuffle, Ctrl+R = cycle the repeat mode.
     {
         let keys = gtk::ShortcutController::new();
         keys.set_scope(gtk::ShortcutScope::Global);
@@ -45,11 +45,11 @@ pub(crate) fn wire_playback(ui: &Ui) {
     }
 }
 
-/// Volume : curseur et bouton muet (un seul point d'entrée, `value_changed`).
+/// Volume: slider and mute button (a single entry point, `value_changed`).
 pub(crate) fn wire_volume(ui: &Ui) {
     let Ui { tx, ev_tx, .. } = ui.clone();
     let PlayerBar { mute_btn, volume, .. } = ui.bar.as_ref().clone();
-    // --- Volume (curseur + mute) : un seul point d'entrée, `value_changed`
+    // --- Volume (slider + mute): a single entry point, `value_changed`
     let pre_mute = Rc::new(Cell::new(1.0_f64));
     volume.connect_value_changed(glib::clone!(
         #[strong]
@@ -67,7 +67,7 @@ pub(crate) fn wire_volume(ui: &Ui) {
             }
             mute_btn.set_icon_name(volume_icon(v));
             let _ = tx.send(Cmd::Volume(v as f32));
-            let _ = ev_tx.try_send(Event::Volume(v)); // pour MPRIS
+            let _ = ev_tx.try_send(Event::Volume(v)); // for MPRIS
         }
     ));
     mute_btn.connect_clicked(glib::clone!(
@@ -85,12 +85,12 @@ pub(crate) fn wire_volume(ui: &Ui) {
     ));
 }
 
-/// Barre de progression : déplacement dans le morceau, temporisé.
+/// Progress bar: seek within the track, debounced.
 pub(crate) fn wire_progress(ui: &Ui) {
     let Ui { tx, playback: PlaybackState { seeking, .. }, .. } = ui.clone();
     let PlayerBar { elapsed, progress, .. } = ui.bar.as_ref().clone();
-    // --- Barre de progression : `change_value` ne se déclenche que sur action de
-    // l'utilisateur. On temporise pour ne chercher qu'une fois quand on glisse.
+    // --- Progress bar: `change_value` only fires on a user
+    // action. We debounce so as to seek only once while dragging.
     let seek_gen = Rc::new(Cell::new(0_u32));
     progress.connect_change_value(glib::clone!(
         #[strong]
@@ -129,15 +129,15 @@ pub(crate) fn wire_progress(ui: &Ui) {
     ));
 }
 
-/// Boutons « + » : ajout à une playlist locale (barre du bas et en-tête).
+/// “+” buttons: add to a local playlist (bottom bar and header).
 pub(crate) fn wire_add_buttons(ui: &Ui) {
-    let ui = ui.clone(); // valeur possédée : `glib::clone!` ne s'applique pas à une référence
+    let ui = ui.clone(); // owned value: `glib::clone!` does not apply to a reference
     let Ui {
         state, ev_tx, queue: QueueView { album_header, tracks, now_idx, .. }, playback: PlaybackState { current_page_url, .. }, ..
     } = ui.clone();
     let add_now_btn = ui.bar.add_now_btn.clone();
-    // --- « + » barre du bas : ajoute le morceau en cours (sa page /track/… si connue,
-    // sinon l'album du morceau) à une playlist locale.
+    // --- “+” in the bottom bar: adds the current track (its /track/… page if known,
+    // otherwise the track's album) to a local playlist.
     add_now_btn.connect_clicked(glib::clone!(
         #[strong]
         tracks,
@@ -163,7 +163,7 @@ pub(crate) fn wire_add_buttons(ui: &Ui) {
             }
         }
     ));
-    // --- « + » de l'en-tête : ajoute l'album affiché à une playlist locale.
+    // --- “+” in the header: adds the displayed album to a local playlist.
     album_header.add_btn.connect_clicked(glib::clone!(
         #[strong]
         current_page_url,
@@ -178,8 +178,8 @@ pub(crate) fn wire_add_buttons(ui: &Ui) {
             }
         }
     ));
-    // --- ♥ de l'en-tête : ajoute l'album affiché aux souhaits Bandcamp, ou l'en retire s'il y est déjà.
-    // (Même action que l'entrée « Ajouter aux souhaits » des menus contextuels : voir `toggle_wishlist`.)
+    // --- ♥ in the header: adds the displayed album to the Bandcamp wishlist, or removes it if it is already there.
+    // (Same action as the “Add to wishlist” entry of the context menus: see `toggle_wishlist`.)
     album_header.wish_btn.connect_clicked(glib::clone!(
         #[strong]
         ui,
@@ -191,16 +191,16 @@ pub(crate) fn wire_add_buttons(ui: &Ui) {
             let url = current_page_url.borrow().clone();
             let title = album_header.title.label().to_string();
             if toggle_wishlist(&ui, url, title) {
-                b.set_sensitive(false); // réactivé par `Event::Wishlisted`
+                b.set_sensitive(false); // re-enabled by `Event::Wishlisted`
             }
         }
     ));
 }
 
-/// Recherche dans la file de lecture.
+/// Search in the playback queue.
 pub(crate) fn wire_queue_search(ui: &Ui) {
     let Ui { queue: QueueView { search: queue_search, tracks, rows, .. }, .. } = ui.clone();
-    // --- Recherche dans la file de lecture (lignes filtrées, insensible casse/accents)
+    // --- Search in the playback queue (filtered rows, case/accent insensitive)
     queue_search.connect_search_changed(glib::clone!(
         #[strong]
         tracks,

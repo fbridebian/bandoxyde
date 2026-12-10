@@ -1,4 +1,4 @@
-//! Interface : widgets et états partagés (`Ui`), construits une seule fois.
+//! Interface: shared widgets and states (`Ui`), built only once.
 
 mod header;
 mod player_bar;
@@ -13,7 +13,7 @@ pub(crate) use queue_page::QueueView;
 use queue_page::{build_queue_page, QueuePage};
 use std::sync::atomic::AtomicBool;
 
-/// Les six pages d'onglet (hors « Lecteur », voir `QueueView`) et la pile qui les contient (`Ui::pages`).
+/// The six tab pages (besides “Player”, see `QueueView`) and the stack that contains them (`Ui::pages`).
 #[derive(Clone)]
 pub(crate) struct PageViews {
     pub(crate) col_view: Rc<ListView>,
@@ -25,75 +25,75 @@ pub(crate) struct PageViews {
     pub(crate) view_stack: adw::ViewStack,
 }
 
-/// Ce que l'interface sait de la lecture en cours (`Ui::playback`) : position, état, et l'album ou la playlist que montre l'en-tête.
+/// What the interface knows about the current playback (`Ui::playback`): position, state, and the album or playlist shown by the header.
 #[derive(Clone)]
 pub(crate) struct PlaybackState {
     pub(crate) cur_pos: Rc<Cell<f64>>,
     pub(crate) playing: Rc<Cell<bool>>,
-    /// Vrai pendant que la personne fait glisser la barre de progression.
+    /// True while the person drags the progress bar.
     pub(crate) seeking: Rc<Cell<bool>>,
     pub(crate) album_art: Rc<RefCell<Option<String>>>,
-    /// URL de la page dont l'en-tête affiche actuellement les infos (album ou playlist).
+    /// URL of the page whose info the header currently displays (album or playlist).
     pub(crate) header_url: Rc<RefCell<String>>,
-    /// Page album/morceau actuellement chargée (vide si playlist) : cible du « + » de l'en-tête.
+    /// Album/track page currently loaded (empty if playlist): target of the header's “+”.
     pub(crate) current_page_url: Rc<RefCell<String>>,
 }
 
-/// États propres à l'onglet Explorer qui ne sont pas dans `ExplorerView` (`Ui::explorer`).
+/// States specific to the Explorer tab that are not in `ExplorerView` (`Ui::explorer`).
 #[derive(Clone)]
 pub(crate) struct ExplorerState {
-    /// Prochaine page non lue de la découverte de l'Explorer (peut dépasser la page demandée quand des filtres ont forcé le balayage de
-    /// plusieurs pages).
+    /// Next unread page of the Explorer's discovery (may exceed the requested page when filters forced the sweep of
+    /// several pages).
     pub(crate) discover_next_page: Rc<Cell<u32>>,
     pub(crate) search_gen: Rc<Cell<u32>>,
-    /// Garde-fou « vue artiste » : une recherche avec le même nom que l'artiste affiché est ignorée.
+    /// “Artist view” guard: a search with the same name as the displayed artist is ignored.
     pub(crate) artist_guard: Rc<RefCell<String>>,
 }
 
-/// Verrou et bandeau des téléchargements (`Ui::download`) : voir `downloads/`.
+/// Lock and banner of the downloads (`Ui::download`): see `downloads/`.
 #[derive(Clone)]
 pub(crate) struct DownloadState {
-    /// Vrai tant qu'un téléchargement tourne (un seul à la fois).
+    /// True while a download is running (only one at a time).
     pub(crate) downloading: Rc<Cell<bool>>,
-    /// Bandeau de progression du téléchargement en lot (visible = lot en cours) et demande d'annulation.
+    /// Progress banner of the batch download (visible = batch in progress) and cancellation request.
     pub(crate) batch_banner: adw::Banner,
     pub(crate) batch_stop: Arc<AtomicBool>,
 }
 
-/// Tout ce que partagent les fonctions de câblage et les gestionnaires d'événements, regroupé par page : `queue` (onglet Lecteur),
-/// `pages` (les autres onglets et leur pile), `playback`, `explorer` et `download` (états), `bar` et `menu` (barre du bas, en-tête).
-/// Un champ de groupe se prend par un motif imbriqué, qui garde le nom court :
+/// Everything the wiring functions and event handlers share, grouped by page: `queue` (Player tab),
+/// `pages` (the other tabs and their stack), `playback`, `explorer` and `download` (states), `bar` and `menu` (bottom bar, header).
+/// A group field is taken with a nested pattern, which keeps the short name:
 /// `let Ui { queue: QueueView { list, .. }, ev_tx, .. } = ui.clone();`.
-/// Cloner un `Ui` ne copie rien : ce ne sont que des références comptées vers les mêmes widgets.
+/// Cloning a `Ui` copies nothing: they are only counted references to the same widgets.
 #[derive(Clone)]
 pub(crate) struct Ui {
-    /// Menu de l'en-tête (compte, dossier de téléchargement, raccourcis, à propos) : voir `HeaderMenu`.
+    /// Header menu (account, download folder, shortcuts, about): see `HeaderMenu`.
     pub(crate) menu: Rc<HeaderMenu>,
-    /// Onglet « Lecteur » : en-tête de l'album, liste et contenu de la file : voir `QueueView`.
+    /// “Player” tab: album header, queue list and content: see `QueueView`.
     pub(crate) queue: QueueView,
-    /// Les autres onglets et la pile : voir `PageViews`.
+    /// The other tabs and the stack: see `PageViews`.
     pub(crate) pages: PageViews,
     pub(crate) playback: PlaybackState,
     pub(crate) explorer: ExplorerState,
     pub(crate) download: DownloadState,
-    /// Fine barre animée en haut du contenu pendant le chargement d'un album ou d'une playlist (voir `Ui::set_loading`).
+    /// Thin animated bar at the top of the content while an album or playlist loads (see `Ui::set_loading`).
     pub(crate) loading_bar: gtk::ProgressBar,
     pub(crate) toasts: adw::ToastOverlay,
     pub(crate) covers: Rc<CoverCache>,
     pub(crate) state: Rc<State>,
-    /// Barre du bas : morceau en cours, progression, contrôles de lecture et volume : voir `PlayerBar`.
+    /// Bottom bar: current track, progress, playback controls and volume: see `PlayerBar`.
     pub(crate) bar: Rc<PlayerBar>,
     pub(crate) window: adw::ApplicationWindow,
-    /// Vrai tant que la personne n'a pas changé d'onglet : le premier résultat de la vérification de session choisit alors
-    /// l'onglet de départ (Collection si connecté, Explorer sinon). Voir `pick_start_tab` et `wire_start_tab`.
+    /// True as long as the person has not changed tab: the first result of the session check then chooses
+    /// the starting tab (Collection if logged in, Explorer otherwise). See `pick_start_tab` and `wire_start_tab`.
     pub(crate) start_tab_pending: Rc<Cell<bool>>,
     pub(crate) offline_prefetched: Rc<Cell<bool>>,
     pub(crate) tx: Sender<Cmd>,
     pub(crate) ev_tx: async_channel::Sender<Event>,
 }
 
-/// Fonction « Se connecter » passée à la page Playlists : son bouton est visible tant qu'aucun compte n'est connecté, les playlists locales
-/// restant affichées. Collection, Souhaits et Flux n'en ont pas : leurs onglets sont masqués hors connexion (`set_account_tabs`).
+/// “Log in” function passed to the Playlists page: its button is visible as long as no account is connected, the local playlists
+/// remaining displayed. Collection, Wishlist and Feed have none: their tabs are hidden when logged out (`set_account_tabs`).
 fn login_requester(ev_tx: &async_channel::Sender<Event>) -> impl Fn() + 'static {
     let ev_tx = ev_tx.clone();
     move || {
@@ -101,8 +101,8 @@ fn login_requester(ev_tx: &async_channel::Sender<Event>) -> impl Fn() + 'static 
     }
 }
 
-/// Fine barre de chargement (indéterminée, style `osd` : 3 px), superposée au haut du contenu pour ne rien décaler.
-/// Masquée au départ ; l'animation ne tourne que tant qu'elle est affichée (un rappel d'image n'est appelé que pour un widget visible).
+/// Thin loading bar (indeterminate, `osd` style: 3 px), overlaid on the top of the content so as not to shift anything.
+/// Hidden at the start; the animation only runs while it is displayed (a frame callback is only called for a visible widget).
 fn build_loading_bar() -> gtk::ProgressBar {
     let bar = gtk::ProgressBar::builder()
         .valign(gtk::Align::Start)
@@ -119,15 +119,15 @@ fn build_loading_bar() -> gtk::ProgressBar {
     bar
 }
 
-/// Les onglets (hors « Lecteur »), la pile qui les contient et son sélecteur.
+/// The tabs (besides “Player”), the stack that contains them and its switcher.
 struct Pages {
     views: PageViews,
     switcher_box: gtk::Box,
-    /// Libellés du sélecteur : masqués par le point de rupture de la fenêtre (voir `build_window`).
+    /// Switcher labels: hidden by the window's breakpoint (see `build_window`).
     tab_labels: Vec<gtk::Label>,
 }
 
-/// Onglets : Lecteur | Explorer | Flux | Collection | Souhaits | Playlists | Téléchargés (leurs pages, la pile et le sélecteur centré).
+/// Tabs: Player | Explorer | Feed | Collection | Wishlist | Playlists | Downloads (their pages, the stack and the centered switcher).
 fn build_pages(
     player_page: &gtk::ScrolledWindow,
     search: gtk::SearchEntry,
@@ -135,7 +135,7 @@ fn build_pages(
     covers: &Rc<CoverCache>,
     cfg: &bandoxyde::config::Config,
 ) -> Pages {
-    let locs = LocFilter::load(); // lieux d'artistes et tags (cache disque), partagés par Collection, Souhaits et Flux
+    let locs = LocFilter::load(); // artist locations and tags (disk cache), shared by Collection, Wishlist and Feed
     let col_view = build_list_page(ListKind::Collection, covers.clone(), locs.clone(), cfg);
     let wish_view = build_list_page(ListKind::Wishlist, covers.clone(), locs.clone(), cfg);
     let pl_view = build_playlist_page(covers.clone(), login_requester(ev_tx), cfg);
@@ -143,14 +143,14 @@ fn build_pages(
     let explorer_view = build_explorer_page(covers.clone(), search);
     let feed_view = build_feed_page(covers.clone(), locs.clone());
     let view_stack = adw::ViewStack::new();
-    view_stack.add_titled_with_icon(player_page, Some(TAB_PLAYER), "Lecteur", "media-playback-start-symbolic");
+    view_stack.add_titled_with_icon(player_page, Some(TAB_PLAYER), "Player", "media-playback-start-symbolic");
     view_stack.add_titled_with_icon(&explorer_view.page, Some(TAB_EXPLORER), "Explorer", "system-search-symbolic");
-    view_stack.add_titled_with_icon(&feed_view.root, Some(TAB_FEED), "Flux", feed_tab_icon());
+    view_stack.add_titled_with_icon(&feed_view.root, Some(TAB_FEED), "Feed", feed_tab_icon());
     view_stack.add_titled_with_icon(&col_view.root, Some(TAB_COLLECTION), "Collection", collection_tab_icon());
-    view_stack.add_titled_with_icon(&wish_view.root, Some(TAB_WISHLIST), "Souhaits", wish_icon(true));
+    view_stack.add_titled_with_icon(&wish_view.root, Some(TAB_WISHLIST), "Wishlist", wish_icon(true));
     view_stack.add_titled_with_icon(&pl_view.root, Some(TAB_PLAYLISTS), "Playlists", playlists_tab_icon());
-    view_stack.add_titled_with_icon(&offline_view.page, Some(TAB_OFFLINE), "Téléchargés", "folder-download-symbolic");
-    // Flux, Collection et Souhaits exigent un compte : masqués tant que la session n'est pas validée (voir `set_account_tabs`).
+    view_stack.add_titled_with_icon(&offline_view.page, Some(TAB_OFFLINE), "Downloads", "folder-download-symbolic");
+    // Feed, Collection and Wishlist require an account: hidden until the session is validated (see `set_account_tabs`).
     for child in [&feed_view.root, &col_view.root, &wish_view.root] {
         view_stack.page(child).set_visible(false);
     }
@@ -163,16 +163,16 @@ fn build_pages(
     Pages { views, switcher_box, tab_labels }
 }
 
-/// Largeur minimale de la fenêtre. Avec un point de rupture, libadwaita ignore le minimum du contenu : sans `width-request`, la fenêtre
-/// pourrait être réduite à presque rien (et il avertit). Valeur mesurée : l'en-tête (champ de recherche + boutons de fenêtre) et la
-/// barre de lecture demandent environ 490 px ; à revoir si l'on élargit l'un ou l'autre.
+/// Minimum window width. With a breakpoint, libadwaita ignores the content's minimum: without `width-request`, the window
+/// could be shrunk to almost nothing (and it warns). Measured value: the header (search field + window buttons) and the
+/// playback bar need about 490 px; to revisit if either is widened.
 const MIN_WINDOW_WIDTH: i32 = 500;
-/// Hauteur minimale de la fenêtre (mesurée : en-tête, sélecteur d'onglets, une page et la barre de lecture demandent environ 350 px).
+/// Minimum window height (measured: header, tab switcher, a page and the playback bar need about 350 px).
 const MIN_WINDOW_HEIGHT: i32 = 360;
 
-/// Fenêtre : en-tête, sélecteur d'onglets, bandeau de téléchargement en lot (renvoyé, car piloté plus tard), contenu et barre de lecture.
-/// Sous `ICONS_ONLY_BELOW`, les libellés des onglets (`tab_labels`) sont masqués : il ne reste que les icônes. La taille minimale
-/// (`MIN_WINDOW_WIDTH` × `MIN_WINDOW_HEIGHT`) est déclarée ici, car le point de rupture empêche libadwaita de la déduire du contenu.
+/// Window: header, tab switcher, batch download banner (returned, because driven later), content and playback bar.
+/// Under `ICONS_ONLY_BELOW`, the tab labels (`tab_labels`) are hidden: only the icons remain. The minimum size
+/// (`MIN_WINDOW_WIDTH` × `MIN_WINDOW_HEIGHT`) is declared here, because the breakpoint prevents libadwaita from deducing it from the content.
 fn build_window(
     app: &adw::Application,
     header: &adw::HeaderBar,
@@ -184,7 +184,7 @@ fn build_window(
     let toolbar = adw::ToolbarView::new();
     toolbar.add_top_bar(header);
     toolbar.add_top_bar(switcher_box);
-    let batch_banner = adw::Banner::builder().revealed(false).use_markup(false).button_label("Annuler").build();
+    let batch_banner = adw::Banner::builder().revealed(false).use_markup(false).button_label("Cancel").build();
     toolbar.add_top_bar(&batch_banner);
     toolbar.set_content(Some(content));
     toolbar.add_bottom_bar(player_bar);
@@ -210,16 +210,16 @@ fn build_window(
 }
 
 impl Ui {
-    /// Chargement d'un album ou d'une playlist en cours (`true`, de la demande à l'arrivée des pistes ou de l'erreur) : fine barre
-    /// animée en haut du contenu et curseur « occupé ». Point d'entrée unique pour tous les chemins (ligne cliquée, playlist, artiste…).
+    /// Loading of an album or playlist in progress (`true`, from the request to the arrival of the tracks or of the error): thin
+    /// animated bar at the top of the content and “busy” cursor. Single entry point for all the paths (clicked row, playlist, artist…).
     pub(crate) fn set_loading(&self, loading: bool) {
         self.loading_bar.set_visible(loading);
         self.window.set_cursor_from_name(loading.then_some("progress"));
     }
 
-    /// Construit la fenêtre et tous ses widgets (aucun câblage : voir `wiring`). Les widgets viennent des `build_*` ci-dessus ;
-    /// les états partagés sont initialisés en place dans le littéral : n'ajoute pas de logique ici, ajoute une fonction.
-    /// `cfg` : la configuration lue une seule fois au démarrage (`main`), transmise aux pages qui en dépendent.
+    /// Builds the window and all its widgets (no wiring: see `wiring`). The widgets come from the `build_*` above;
+    /// the shared states are initialized in place in the literal: do not add logic here, add a function.
+    /// `cfg`: the configuration read once at startup (`main`), passed to the pages that depend on it.
     pub(crate) fn build(
         app: &adw::Application,
         cmd_tx: &Sender<Cmd>,
@@ -227,7 +227,7 @@ impl Ui {
         covers: Rc<CoverCache>,
         cfg: &bandoxyde::config::Config,
     ) -> Ui {
-        // Paramètres reçus par référence : on les possède avant la fermeture (`glib::clone!` clonerait la référence, voir `CLAUDE.md`).
+        // Parameters received by reference: we own them before the closure (`glib::clone!` would clone the reference, see `CLAUDE.md`).
         let (cmd_tx, ev_tx) = (cmd_tx.clone(), ev_tx.clone());
         let HeaderParts { bar: header, search, menu } = build_header();
         let QueuePage { page: player_page, view: queue } = build_queue_page();
@@ -265,7 +265,7 @@ impl Ui {
             bar: Rc::new(bar),
             window,
             start_tab_pending: Rc::new(Cell::new(true)),
-            // Pré-téléchargement hors ligne déjà lancé cette session ?
+            // Offline pre-download already launched this session?
             offline_prefetched: Rc::new(Cell::new(false)),
             tx: cmd_tx,
             ev_tx,

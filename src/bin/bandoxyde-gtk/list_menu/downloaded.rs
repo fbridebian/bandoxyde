@@ -1,18 +1,18 @@
-//! Menus des lignes de l'onglet Téléchargés : albums et artistes déjà sur le disque (lecture sans réseau, dossier, suppression).
+//! Menus of the Downloads tab rows: albums and artists already on disk (playback without network, folder, deletion).
 
 use super::Menu;
 use crate::prelude::*;
 use std::path::PathBuf;
 
-/// Entrées du menu d'un album téléchargé : lire et ajouter à la file (depuis le disque), playlist locale, retélécharger (si des pistes
-/// manquent), ouvrir le dossier, ouvrir sur Bandcamp (adresse de la page, d'après l'index) et supprimer du disque.
+/// Entries of a downloaded album's menu: play and add to the queue (from disk), local playlist, download again (if tracks
+/// are missing), open the folder, open on Bandcamp (page address, from the index) and delete from disk.
 pub(super) fn fill_offline_album_menu(menu: &Menu<'_>, album: offline::OfflineAlbum) {
-    let ui = menu.ui.clone(); // valeur possédée : `glib::clone!` ne s'applique pas à une référence
+    let ui = menu.ui.clone(); // owned value: `glib::clone!` does not apply to a reference
     let Ui { ev_tx, window, .. } = ui.clone();
     let partial = album.is_partial();
     let offline::OfflineAlbum { page_url, dir, title, artist, .. } = album;
     menu.item(
-        "Lire",
+        "Play",
         glib::clone!(
             #[strong]
             ev_tx,
@@ -24,7 +24,7 @@ pub(super) fn fill_offline_album_menu(menu: &Menu<'_>, album: offline::OfflineAl
         ),
     );
     menu.item(
-        "Ajouter à la file",
+        "Add to the queue",
         glib::clone!(
             #[strong]
             ev_tx,
@@ -41,7 +41,7 @@ pub(super) fn fill_offline_album_menu(menu: &Menu<'_>, album: offline::OfflineAl
     }
     if partial {
         menu.item(
-            "Retélécharger",
+            "Download again",
             glib::clone!(
                 #[strong]
                 ui,
@@ -52,7 +52,7 @@ pub(super) fn fill_offline_album_menu(menu: &Menu<'_>, album: offline::OfflineAl
         );
     }
     menu.item(
-        "Ouvrir le dossier",
+        "Open the folder",
         glib::clone!(
             #[strong]
             window,
@@ -68,7 +68,7 @@ pub(super) fn fill_offline_album_menu(menu: &Menu<'_>, album: offline::OfflineAl
     }
     menu.separator();
     menu.item(
-        "Supprimer du disque…",
+        "Delete from disk…",
         glib::clone!(
             #[strong]
             window,
@@ -79,14 +79,14 @@ pub(super) fn fill_offline_album_menu(menu: &Menu<'_>, album: offline::OfflineAl
     );
 }
 
-/// Entrées du menu d'un artiste de l'onglet Téléchargés (tous ses albums téléchargés) : lire, ajouter à la file, playlist locale,
-/// ouvrir son dossier, ouvrir sur Bandcamp et tout supprimer du disque.
+/// Entries of the menu of an artist of the Downloads tab (all their downloaded albums): play, add to the queue, local playlist,
+/// open their folder, open on Bandcamp and delete everything from disk.
 pub(super) fn fill_offline_artist_menu(menu: &Menu<'_>, name: String, albums: Vec<offline::OfflineAlbum>) {
     let Ui { ev_tx, window, .. } = menu.ui.clone();
     let dirs: Vec<PathBuf> = albums.iter().map(|a| a.dir.clone()).collect();
     let urls: Vec<String> = albums.iter().map(|a| a.page_url.clone()).filter(|u| bandcamp::page_kind(u).is_some()).collect();
     menu.item(
-        "Lire tous les albums",
+        "Play all the albums",
         glib::clone!(
             #[strong]
             ev_tx,
@@ -98,7 +98,7 @@ pub(super) fn fill_offline_artist_menu(menu: &Menu<'_>, name: String, albums: Ve
         ),
     );
     menu.item(
-        "Ajouter à la file",
+        "Add to the queue",
         glib::clone!(
             #[strong]
             ev_tx,
@@ -110,13 +110,13 @@ pub(super) fn fill_offline_artist_menu(menu: &Menu<'_>, name: String, albums: Ve
         ),
     );
     if !urls.is_empty() {
-        let label = format!("{} album(s) de {name}", urls.len());
+        let label = format!("{} album(s) by {name}", urls.len());
         menu.add_to_local_playlist(urls, &label);
     }
-    // Dossier de l'artiste : le parent de ses albums (le premier si les albums sont répartis dans plusieurs dossiers).
+    // The artist's folder: the parent of their albums (the first one if the albums are spread over several folders).
     if let Some(parent) = dirs.first().and_then(|d| d.parent()).map(PathBuf::from) {
         menu.item(
-            "Ouvrir le dossier de l'artiste",
+            "Open the artist's folder",
             glib::clone!(
                 #[strong]
                 window,
@@ -132,7 +132,7 @@ pub(super) fn fill_offline_artist_menu(menu: &Menu<'_>, name: String, albums: Ve
     }
     menu.separator();
     menu.item(
-        "Supprimer tous les albums…",
+        "Delete all the albums…",
         glib::clone!(
             #[strong]
             window,

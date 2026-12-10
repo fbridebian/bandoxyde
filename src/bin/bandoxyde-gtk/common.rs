@@ -1,18 +1,18 @@
-//! Petits éléments partagés : constantes, formats, état de session, texte d'erreur, boîtes de confirmation.
+//! Small shared items: constants, formats, session state, error text, confirmation dialogs.
 
 use crate::prelude::*;
 
-/// Identifiant technique (D-Bus, MPRIS, nom du .desktop) : ne change pas avec le nom affiché.
+/// Technical identifier (D-Bus, MPRIS, .desktop name): does not change with the displayed name.
 pub(crate) const APP_ID: &str = "io.github.bandoxyde";
 
-/// Nom officiel de l'application, affiché à l'utilisateur (fenêtre, MPRIS, lanceur).
+/// Official name of the application, shown to the user (window, MPRIS, launcher).
 pub(crate) const APP_NAME: &str = "Bandoxyde";
 
-/// Taille en octets → texte lisible, en unités décimales avec virgule : « 800 o », « 54,3 Mo », « 3,2 Go ».
+/// Size in bytes → readable text, in decimal units with a decimal point: “800 B”, “54.3 MB”, “3.2 GB”.
 pub(crate) fn fmt_size(bytes: u64) -> String {
-    const UNITS: [&str; 4] = ["ko", "Mo", "Go", "To"];
+    const UNITS: [&str; 4] = ["kB", "MB", "GB", "TB"];
     if bytes < 1000 {
-        return format!("{bytes} o");
+        return format!("{bytes} B");
     }
     let mut value = bytes as f64 / 1000.0;
     let mut unit = 0;
@@ -20,49 +20,49 @@ pub(crate) fn fmt_size(bytes: u64) -> String {
         value /= 1000.0;
         unit += 1;
     }
-    let number = if value < 100.0 { format!("{value:.1}").replace('.', ",") } else { format!("{value:.0}") };
-    format!("{number} {}", UNITS.get(unit).copied().unwrap_or("To"))
+    let number = if value < 100.0 { format!("{value:.1}") } else { format!("{value:.0}") };
+    format!("{number} {}", UNITS.get(unit).copied().unwrap_or("TB"))
 }
 
-/// Secondes → `Time` MPRIS (microsecondes).
+/// Seconds → MPRIS `Time` (microseconds).
 pub(crate) fn micros(secs: f64) -> Time {
     Time::from_micros((secs * 1_000_000.0) as i64)
 }
 
-/// Session Bandcamp courante (côté interface).
+/// Current Bandcamp session (interface side).
 #[derive(Default)]
 pub(crate) struct State {
     pub(crate) identity: RefCell<Option<String>>,
     pub(crate) fan: RefCell<Option<Fan>>,
 }
 
-/// Cookie d'identité du compte connecté (`None` hors connexion), copié pour être emporté dans un thread de fond.
+/// Identity cookie of the connected account (`None` when logged out), copied to be carried into a background thread.
 pub(crate) fn identity(state: &State) -> Option<String> {
     state.identity.borrow().clone()
 }
 
-/// Cookie d'identité et fan du compte connecté (`None` hors connexion), copiés pour être emportés dans un thread de fond :
-/// ce qu'il faut à toute requête authentifiée sur le compte.
+/// Identity cookie and fan of the connected account (`None` when logged out), copied to be carried into a background thread:
+/// what any authenticated request on the account needs.
 pub(crate) fn session(state: &State) -> Option<(String, Fan)> {
     Some((identity(state)?, state.fan.borrow().clone()?))
 }
 
-/// Texte d'erreur affiché à l'utilisateur : le message et sa chaîne de causes (`{e:#}`). S'emploie tel quel : `.map_err(err_text)`.
+/// Error text shown to the user: the message and its chain of causes (`{e:#}`). Used as is: `.map_err(err_text)`.
 pub(crate) fn err_text(e: anyhow::Error) -> String {
     format!("{e:#}")
 }
 
-/// Identifiant de la réponse « Annuler » des boîtes d'`action_dialog` (aussi leur réponse de fermeture et leur réponse par défaut).
+/// Identifier of the “Cancel” response of the `action_dialog` dialogs (also their close response and default response).
 pub(crate) const RESP_CANCEL: &str = "cancel";
 
-/// Identifiant de la réponse d'action (« Supprimer », « Télécharger »…) des boîtes d'`action_dialog` : un gestionnaire de
-/// `connect_response` la compare à ce nom.
+/// Identifier of the action response (“Delete”, “Download”…) of the `action_dialog` dialogs: a `connect_response`
+/// handler compares it to this name.
 pub(crate) const RESP_CONFIRM: &str = "confirm";
 
-/// Boîte de dialogue à deux réponses, pas encore affichée : « Annuler » (`RESP_CANCEL`, réponse de fermeture et réponse par défaut)
-/// et `action` (`RESP_CONFIRM`, avec l'apparence `appearance` : `Destructive` pour une suppression, `Suggested` sinon). `body` peut
-/// être vide. L'appelant ajoute ce qu'il veut (`set_extra_child`, `connect_response`) puis appelle `present` ; sans besoin particulier,
-/// `confirm_dialog` fait tout.
+/// Two-response dialog, not yet shown: “Cancel” (`RESP_CANCEL`, close response and default response)
+/// and `action` (`RESP_CONFIRM`, with the `appearance` look: `Destructive` for a deletion, `Suggested` otherwise). `body` may
+/// be empty. The caller adds what it wants (`set_extra_child`, `connect_response`) then calls `present`; with no special need,
+/// `confirm_dialog` does it all.
 pub(crate) fn action_dialog(
     parent: &impl IsA<gtk::Window>,
     heading: &str,
@@ -71,16 +71,16 @@ pub(crate) fn action_dialog(
     appearance: adw::ResponseAppearance,
 ) -> adw::MessageDialog {
     let dialog = adw::MessageDialog::builder().transient_for(parent).heading(heading).body(body).build();
-    dialog.add_responses(&[(RESP_CANCEL, "Annuler"), (RESP_CONFIRM, action)]);
+    dialog.add_responses(&[(RESP_CANCEL, "Cancel"), (RESP_CONFIRM, action)]);
     dialog.set_response_appearance(RESP_CONFIRM, appearance);
     dialog.set_default_response(Some(RESP_CANCEL));
     dialog.set_close_response(RESP_CANCEL);
     dialog
 }
 
-/// Demande confirmation (`action_dialog`) et appelle `on_confirm` si la personne choisit l'action ; « Annuler » ou la fermeture de la
-/// boîte ne fait rien. `on_confirm` tourne sur le fil de l'interface : un travail long ou un accès disque part dans un thread
-/// de `background.rs`.
+/// Asks for confirmation (`action_dialog`) and calls `on_confirm` if the person chooses the action; “Cancel” or closing the
+/// dialog does nothing. `on_confirm` runs on the interface thread: a long job or a disk access goes into a thread
+/// of `background.rs`.
 pub(crate) fn confirm_dialog(
     parent: &impl IsA<gtk::Window>,
     heading: &str,
@@ -103,15 +103,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn tailles_lisibles_avec_virgule_decimale() {
-        assert_eq!(fmt_size(0), "0 o");
-        assert_eq!(fmt_size(999), "999 o");
-        assert_eq!(fmt_size(1_000), "1,0 ko");
-        assert_eq!(fmt_size(812_345), "812 ko");
-        assert_eq!(fmt_size(54_300_000), "54,3 Mo");
-        assert_eq!(fmt_size(412_000_000), "412 Mo");
-        assert_eq!(fmt_size(3_200_000_000), "3,2 Go");
-        assert_eq!(fmt_size(999_990), "1,0 Mo"); // arrondi : pas de « 1000 ko »
-        assert_eq!(fmt_size(u64::MAX), "18446744 To");
+    fn readable_sizes_with_decimal_point() {
+        assert_eq!(fmt_size(0), "0 B");
+        assert_eq!(fmt_size(999), "999 B");
+        assert_eq!(fmt_size(1_000), "1.0 kB");
+        assert_eq!(fmt_size(812_345), "812 kB");
+        assert_eq!(fmt_size(54_300_000), "54.3 MB");
+        assert_eq!(fmt_size(412_000_000), "412 MB");
+        assert_eq!(fmt_size(3_200_000_000), "3.2 GB");
+        assert_eq!(fmt_size(999_990), "1.0 MB"); // rounding: no “1000 kB”
+        assert_eq!(fmt_size(u64::MAX), "18446744 TB");
     }
 }

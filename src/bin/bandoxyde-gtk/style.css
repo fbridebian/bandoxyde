@@ -1,7 +1,7 @@
-/* Feuille de style de Bandoxyde, chargée au démarrage (voir `load_css` dans `common.rs`).
- * Volontairement minimale : tout ce qui existe déjà dans libadwaita (`.card`, `.dim-label`, `.heading`…) reste prioritaire. */
+/* Bandoxyde stylesheet, loaded at startup (see `load_css` in `common.rs`).
+ * Deliberately minimal: whatever libadwaita already provides (`.card`, `.dim-label`, `.heading`…) keeps priority. */
 
-/* File de lecture : ligne de la piste en cours. */
+/* Play queue: row of the current track. */
 row.queue-current {
   background-color: alpha(@accent_bg_color, 0.14);
 }
@@ -16,7 +16,7 @@ row.queue-current .queue-num {
   opacity: 1;
 }
 
-/* Touches du clavier dans la fenêtre « Raccourcis clavier ». */
+/* Keyboard keys in the “Keyboard shortcuts” window. */
 label.keycap {
   font-family: monospace;
   padding: 2px 8px;
@@ -26,7 +26,7 @@ label.keycap {
   background-color: alpha(currentColor, 0.08);
 }
 
-/* Pastille « Incomplet » d'un album téléchargé en partie (onglet Téléchargés). */
+/* “Incomplete” badge of a partly downloaded album (Downloads tab). */
 label.partial-badge {
   padding: 1px 8px;
   border-radius: 99px;

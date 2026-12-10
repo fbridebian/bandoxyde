@@ -1,12 +1,12 @@
-//! Onglet Playlists : les playlists locales (fichier JSON, sans connexion) et celles du compte Bandcamp (privées et publiques) dans une
-//! même liste. Un sélecteur « Toutes | Locales | En ligne » choisit les sources affichées. Chaque playlist se déplie : pistes pour une
-//! playlist du compte, entrées pour une playlist locale. Les actions propres aux playlists locales sont dans `local_playlists.rs`.
+//! Playlists tab: local playlists (JSON file, no login) and those of the Bandcamp account (private and public) in a single
+//! list. An “All | Local | Online” selector chooses the displayed sources. Each playlist expands: tracks for an
+//! account playlist, entries for a local playlist. Actions specific to local playlists are in `local_playlists.rs`.
 //!
-//! Ce fichier porte le modèle : `PlaylistView` (l'état de la page et ses opérations), les éléments du store (`PlaylistRow`, `LocalRow`,
-//! `PlNode`) et la mise à jour de l'état. Le reste est dans deux sous-modules :
-//! - `page.rs` : construction de la page (`build_playlist_page`, ré-exportée ici), filtre, arbre dépliable, barre du haut, sélecteur de
+//! This file holds the model: `PlaylistView` (the page state and its operations), the store items (`PlaylistRow`, `LocalRow`,
+//! `PlNode`) and the state update. The rest is in two submodules:
+//! - `page.rs`: building the page (`build_playlist_page`, re-exported here), filter, expandable tree, top bar, source selector and
 //!   sources ;
-//! - `rows.rs` : widgets d'une ligne (`RowParts`), fabrique des lignes et actions GIO des boutons d'une ligne.
+//! - `rows.rs`: widgets of a row (`RowParts`), row factory and GIO actions of a row's buttons.
 
 use crate::prelude::*;
 
@@ -15,33 +15,33 @@ mod rows;
 
 pub(crate) use page::build_playlist_page;
 
-/// Action qui lit les pistes d'une playlist dépliée (adresse de la playlist). Posée après coup par `wire_playlists`.
+/// Action that reads the tracks of an expanded playlist (playlist address). Set afterwards by `wire_playlists`.
 pub(crate) type TrackLoader = Rc<RefCell<Option<Rc<dyn Fn(String)>>>>;
 
-/// Action qui télécharge les albums d'une playlist du compte (adresse de la playlist). Posée après coup par `wire_playlists`.
+/// Action that downloads the albums of an account playlist (playlist address). Set afterwards by `wire_playlists`.
 pub(crate) type PlaylistDownloader = Rc<RefCell<Option<Rc<dyn Fn(String)>>>>;
 
-/// Page « Playlists » : playlists locales, puis playlists du compte connecté (privées + publiques). Une playlist se déplie pour
-/// lister ses pistes (compte : lues sur sa page Bandcamp au premier dépliage) ou ses entrées (locale : déjà connues).
+/// “Playlists” page: local playlists, then those of the connected account (private + public). A playlist expands to
+/// list its tracks (account: read from its Bandcamp page on first expansion) or its entries (local: already known).
 pub(crate) struct PlaylistView {
     pub(crate) root: adw::Clamp,
-    /// Les playlists locales (les `n_local` premières lignes), puis celles du compte : voir `replace_local` et `replace_online`.
+    /// Local playlists (the first `n_local` rows), then those of the account: see `replace_local` and `replace_online`.
     pub(crate) store: gtk::gio::ListStore,
     pub(crate) filter: gtk::CustomFilter,
     pub(crate) filtered: gtk::FilterListModel,
-    /// Arbre à deux niveaux au-dessus de `filtered` : les playlists, puis leurs pistes ou leurs entrées.
+    /// Two-level tree above `filtered`: the playlists, then their tracks or entries.
     pub(crate) tree: gtk::TreeListModel,
     pub(crate) view: gtk::ListView,
     pub(crate) search: gtk::SearchEntry,
     pub(crate) refresh_btn: gtk::Button,
     pub(crate) more_btn: gtk::Button,
-    /// « Se connecter » : visible tant que l'on sait qu'aucun compte n'est connecté (voir `set_session`).
+    /// “Log in”: visible as long as we know that no account is connected (see `set_session`).
     pub(crate) login_btn: gtk::Button,
-    /// Bouton « + » et son popover : nom de la nouvelle playlist locale.
+    /// “+” button and its popover: name of the new local playlist.
     pub(crate) create_menu: gtk::MenuButton,
     pub(crate) new_entry: gtk::Entry,
     pub(crate) create_btn: gtk::Button,
-    /// Boutons du sélecteur de sources : toutes, playlists locales seulement, playlists du compte seulement.
+    /// Buttons of the source selector: all, local playlists only, account playlists only.
     pub(crate) all_btn: gtk::ToggleButton,
     pub(crate) local_btn: gtk::ToggleButton,
     pub(crate) online_btn: gtk::ToggleButton,
@@ -49,38 +49,38 @@ pub(crate) struct PlaylistView {
     pub(crate) query: Rc<RefCell<String>>,
     pub(crate) next_cursor: Rc<RefCell<Option<String>>>,
     pub(crate) syncing: Cell<bool>,
-    /// Nombre de playlists locales au début de `store`.
+    /// Number of local playlists at the start of `store`.
     n_local: Cell<u32>,
-    /// Numéro de la dernière lecture des playlists locales demandée (voir `next_local_generation`).
+    /// Number of the last read of local playlists requested (see `next_local_generation`).
     local_gen: Cell<u32>,
-    /// Sources affichées (lues par le filtre, réglées par le sélecteur) : mémorisées dans la config (voir `sources_changed`).
+    /// Displayed sources (read by the filter, set by the selector): remembered in the config (see `sources_changed`).
     show_local: Rc<Cell<bool>>,
     show_online: Rc<Cell<bool>>,
-    /// Vrai quand la vérification de session a conclu qu'aucun compte n'est connecté.
+    /// True when the session check concluded that no account is connected.
     logged_out: Cell<bool>,
-    /// Lignes filles de chaque playlist du compte (clé : son adresse), créées au premier dépliage et gardées ensuite : replier puis
-    /// déplier ne relit rien. Vidé quand la liste est rechargée ou le compte quitté (`forget_tracks`).
+    /// Child rows of each account playlist (key: its address), created on first expansion and kept afterwards: collapsing then
+    /// expanding reads nothing again. Emptied when the list is reloaded or the account left (`forget_tracks`).
     children: PlChildren,
-    /// Lignes filles de chaque playlist locale (clé : son nom), créées une fois par lecture du fichier (voir `replace_local`).
+    /// Child rows of each local playlist (key: its name), created once per read of the file (see `replace_local`).
     local_children: PlChildren,
-    /// Playlists du compte dont les pistes ont été demandées (une requête par playlist). Retirée en cas d'échec : on peut réessayer.
+    /// Account playlists whose tracks have been requested (one request per playlist). Removed on failure: we can retry.
     pub(crate) requested: RefCell<HashSet<String>>,
     pub(crate) load_tracks: TrackLoader,
     pub(crate) download_playlist: PlaylistDownloader,
-    /// Exécuteur des actions des playlists locales (renommer, supprimer, déplacer…), posé après coup par `wire_playlists`.
+    /// Executor of the local playlist actions (rename, delete, move…), set afterwards by `wire_playlists`.
     pub(crate) local_hook: LocalActionHook,
 }
 
-/// Élément du store des playlists du compte : la playlist et son titre passé par `fold`, calculé une seule fois à l'insertion
-/// (le filtre, appelé pour chaque playlist à chaque saisie, ne fait plus qu'une recherche de sous-chaînes).
-/// Se déréférence en `PlaylistSummary`.
+/// Item of the account playlists store: the playlist and its title passed through `fold`, computed once at insertion
+/// (the filter, called for each playlist on every keystroke, then only does a substring search).
+/// Dereferences to `PlaylistSummary`.
 pub(crate) struct PlaylistRow {
     summary: PlaylistSummary,
     hay: String,
 }
 
 impl PlaylistRow {
-    /// Résumé de playlist avec son texte de recherche normalisé.
+    /// Playlist summary with its normalized search text.
     pub(crate) fn new(summary: PlaylistSummary) -> Self {
         let hay = text::fold(&summary.title);
         Self { summary, hay }
@@ -94,15 +94,15 @@ impl std::ops::Deref for PlaylistRow {
     }
 }
 
-/// Élément du store des playlists locales : la playlist et son nom passé par `fold` (comme `PlaylistRow`).
-/// Se déréférence en `offline_playlists::LocalPlaylist`.
+/// Item of the local playlists store: the playlist and its name passed through `fold` (like `PlaylistRow`).
+/// Dereferences to `offline_playlists::LocalPlaylist`.
 pub(crate) struct LocalRow {
     playlist: offline_playlists::LocalPlaylist,
     hay: String,
 }
 
 impl LocalRow {
-    /// Playlist locale avec son texte de recherche normalisé.
+    /// Local playlist with its normalized search text.
     pub(crate) fn new(playlist: offline_playlists::LocalPlaylist) -> Self {
         let hay = text::fold(&playlist.name);
         Self { playlist, hay }
@@ -116,45 +116,45 @@ impl std::ops::Deref for LocalRow {
     }
 }
 
-/// Contenu d'une ligne de l'arbre : GTK appelle `create_func` pour *chaque* ligne (y compris les pistes, pour savoir si elles
-/// ont des enfants), donc tous les niveaux portent le même type d'objet et on les distingue par ce `match`.
+/// Content of a tree row: GTK calls `create_func` for *every* row (including tracks, to know whether they
+/// have children), so all levels carry the same object type and are told apart by this `match`.
 pub(crate) enum PlNode {
-    /// Playlist du compte.
+    /// Account playlist.
     Playlist(PlaylistRow),
-    /// Playlist locale.
+    /// Local playlist.
     Local(LocalRow),
     Track(Track),
-    /// Entrée d'une playlist locale (album ou morceau) : le nom de sa playlist sert aux actions (monter, descendre, retirer).
+    /// Entry of a local playlist (album or track): the name of its playlist is used by the actions (move up, move down, remove).
     LocalEntry {
         playlist: String,
         entry: offline_playlists::LocalEntry,
     },
-    /// Ligne provisoire d'une playlist du compte dépliée : l'afficher à l'écran lance la lecture de ses pistes (voir `TrackLoader`).
+    /// Placeholder row of an expanded account playlist: showing it on screen starts reading its tracks (see `TrackLoader`).
     Loading(String),
-    /// Lecture des pistes en échec (adresse de la playlist, message) : un clic réessaie.
+    /// Failed track read (playlist address, message): a click retries.
     Failed {
         url: String,
         msg: String,
     },
 }
 
-/// Objet du store des playlists du compte pour `summary`.
+/// Account playlists store object for `summary`.
 fn playlist_object(summary: PlaylistSummary) -> glib::BoxedAnyObject {
     glib::BoxedAnyObject::new(PlNode::Playlist(PlaylistRow::new(summary)))
 }
 
-/// Objet du store des playlists locales pour `playlist`.
+/// Local playlists store object for `playlist`.
 fn local_object(playlist: offline_playlists::LocalPlaylist) -> glib::BoxedAnyObject {
     glib::BoxedAnyObject::new(PlNode::Local(LocalRow::new(playlist)))
 }
 
-/// Ce que lit un clic sur une ligne de l'arbre : une playlist du compte (son adresse) ou une playlist locale (son nom).
+/// What a click on a tree row reads: an account playlist (its address) or a local playlist (its name).
 pub(crate) enum PlayTarget {
     Online(String),
     Local(String),
 }
 
-/// Playlist à lire pour une ligne de l'arbre : la sienne, ou celle dont la ligne est une piste ou une entrée.
+/// Playlist to play for a tree row: its own, or the one the row is a track or an entry of.
 pub(crate) fn play_target(row: &gtk::TreeListRow) -> Option<PlayTarget> {
     let owner = if row.depth() == 0 { row.clone() } else { row.parent()? };
     let obj = owner.item().and_downcast::<glib::BoxedAnyObject>()?;
@@ -166,7 +166,7 @@ pub(crate) fn play_target(row: &gtk::TreeListRow) -> Option<PlayTarget> {
     }
 }
 
-/// Nom de la playlist locale d'une ligne de l'arbre (`None` pour toute autre ligne).
+/// Name of the local playlist of a tree row (`None` for any other row).
 fn local_name_of(row: &gtk::TreeListRow) -> Option<String> {
     let obj = row.item().and_downcast::<glib::BoxedAnyObject>()?;
     let node = obj.borrow::<PlNode>();
@@ -177,13 +177,13 @@ fn local_name_of(row: &gtk::TreeListRow) -> Option<String> {
 }
 
 impl PlaylistView {
-    /// Oublie les pistes lues (liste rechargée, compte quitté) : elles seront relues au prochain dépliage.
+    /// Forgets the tracks read (list reloaded, account left): they will be read again on next expansion.
     pub(crate) fn forget_tracks(&self) {
         self.children.borrow_mut().clear();
         self.requested.borrow_mut().clear();
     }
 
-    /// Remet la ligne « Chargement… » dans une playlist dont la lecture a échoué : l'afficher relance la requête.
+    /// Puts the “Loading…” row back in a playlist whose read failed: showing it restarts the request.
     pub(crate) fn show_loading(&self, url: &str) {
         let store = self.children.borrow().get(url).cloned();
         if let Some(store) = store {
@@ -191,7 +191,7 @@ impl PlaylistView {
         }
     }
 
-    /// Range les pistes lues (ou l'erreur) dans les lignes de la playlist `url`. Sans effet si la liste a été rechargée entre-temps.
+    /// Stores the tracks read (or the error) in the rows of playlist `url`. No effect if the list was reloaded in the meantime.
     pub(crate) fn fill_tracks(&self, url: &str, result: Result<Vec<Track>, String>) {
         let nodes: Vec<glib::BoxedAnyObject> = match result {
             Ok(tracks) => tracks.into_iter().map(|t| glib::BoxedAnyObject::new(PlNode::Track(t))).collect(),
@@ -206,21 +206,21 @@ impl PlaylistView {
         }
     }
 
-    /// Ouvre une nouvelle génération de lecture des playlists locales et renvoie son numéro : `Event::LocalPlaylists` le rapporte, et
-    /// `is_current_local` écarte alors le résultat d'une lecture plus ancienne.
+    /// Opens a new generation of local playlist reads and returns its number: `Event::LocalPlaylists` reports it, and
+    /// `is_current_local` then drops the result of an older read.
     pub(crate) fn next_local_generation(&self) -> u32 {
         let id = self.local_gen.get().wrapping_add(1);
         self.local_gen.set(id);
         id
     }
 
-    /// Vrai si `generation` est celle de la dernière lecture demandée (sinon une lecture plus récente est en route).
+    /// True if `generation` is that of the last requested read (otherwise a more recent read is on its way).
     pub(crate) fn is_current_local(&self, generation: u32) -> bool {
         self.local_gen.get() == generation
     }
 
-    /// Remplace les playlists locales par celles du fichier (relu après chaque modification). Les playlists que la personne avait
-    /// dépliées le restent.
+    /// Replaces the local playlists with those of the file (re-read after each modification). Playlists the person had
+    /// expanded stay expanded.
     pub(crate) fn replace_local(&self, playlists: Vec<offline_playlists::LocalPlaylist>) {
         let open = self.open_local();
         self.local_children.borrow_mut().clear();
@@ -231,7 +231,7 @@ impl PlaylistView {
         update_playlist_status(self);
     }
 
-    /// Remplace les playlists du compte (liste rechargée).
+    /// Replaces the account playlists (list reloaded).
     pub(crate) fn replace_online(&self, items: Vec<PlaylistSummary>) {
         self.forget_tracks();
         let items: Vec<glib::BoxedAnyObject> = items.into_iter().map(playlist_object).collect();
@@ -239,18 +239,18 @@ impl PlaylistView {
         self.store.splice(at, self.store.n_items() - at, &items);
     }
 
-    /// Ajoute une page de playlists du compte à la fin de la liste (« Charger plus »).
+    /// Appends a page of account playlists at the end of the list (“Load more”).
     pub(crate) fn append_online(&self, items: Vec<PlaylistSummary>) {
         let items: Vec<glib::BoxedAnyObject> = items.into_iter().map(playlist_object).collect();
         self.store.splice(self.store.n_items(), 0, &items);
     }
 
-    /// Retire les playlists du compte (déconnexion, changement de compte) : les playlists locales restent.
+    /// Removes the account playlists (logout, account change): local playlists stay.
     pub(crate) fn clear_online(&self) {
         self.replace_online(Vec::new());
     }
 
-    /// Un compte vient d'être connecté (`true`) ou la session est absente (`false`) : bouton « Se connecter », actualisation, état.
+    /// An account was just connected (`true`) or the session is absent (`false`): “Log in” button, refresh, state.
     pub(crate) fn set_session(&self, connected: bool) {
         self.logged_out.set(!connected);
         self.login_btn.set_visible(!connected);
@@ -258,7 +258,7 @@ impl PlaylistView {
         update_playlist_status(self);
     }
 
-    /// Adresses des albums d'une playlist locale (pour les télécharger) ; `None` si elle n'existe plus.
+    /// Addresses of the albums of a local playlist (to download them); `None` if it no longer exists.
     pub(crate) fn local_albums(&self, name: &str) -> Option<Vec<String>> {
         for i in 0..self.n_local.get() {
             let Some(obj) = self.store.item(i).and_downcast::<glib::BoxedAnyObject>() else { continue };
@@ -272,12 +272,12 @@ impl PlaylistView {
         None
     }
 
-    /// Vrai si les playlists locales sont affichées.
+    /// True if local playlists are displayed.
     pub(crate) fn shows_local(&self) -> bool {
         self.show_local.get()
     }
 
-    /// Les sources affichées ont changé : refiltre, met l'état à jour et mémorise le choix dans la config.
+    /// The displayed sources changed: refilters, updates the state and remembers the choice in the config.
     fn sources_changed(&self) {
         self.filter.changed(gtk::FilterChange::Different);
         if self.filtered.n_items() > 0 {
@@ -288,7 +288,7 @@ impl PlaylistView {
         spawn_save(move || bandoxyde::config::set_playlist_sources(sources));
     }
 
-    /// Noms des playlists locales actuellement dépliées.
+    /// Names of the local playlists currently expanded.
     fn open_local(&self) -> HashSet<String> {
         let mut open = HashSet::new();
         for i in 0..self.tree.n_items() {
@@ -300,12 +300,12 @@ impl PlaylistView {
         open
     }
 
-    /// Déplie les playlists locales dont le nom est dans `open` (après une reconstruction, qui les avait toutes repliées).
+    /// Expands the local playlists whose name is in `open` (after a rebuild, which had collapsed them all).
     fn reopen_local(&self, open: &HashSet<String>) {
         if open.is_empty() {
             return;
         }
-        // Déplier une ligne insère ses lignes filles juste après elle : `n_items` est relu à chaque tour.
+        // Expanding a row inserts its child rows right after it: `n_items` is re-read on each turn.
         let mut i = 0;
         while i < self.tree.n_items() {
             if let Some(row) = self.tree.row(i) {
@@ -318,22 +318,22 @@ impl PlaylistView {
     }
 }
 
-/// Met à jour la ligne d'état (« N playlists » ou « n sur N », plus « chargement… » pendant une synchro).
+/// Updates the status line (“N playlists” or “n of N”, plus “loading…” during a sync).
 pub(crate) fn update_playlist_status(pv: &PlaylistView) {
     let local = pv.n_local.get();
     let online = pv.store.n_items() - local;
     let (show_local, show_online) = (pv.show_local.get(), pv.show_online.get());
     let available = (if show_local { local } else { 0 }) + (if show_online { online } else { 0 });
     let shown = pv.filtered.n_items();
-    let mut label = if pv.query.borrow().is_empty() { format!("{available} playlist(s)") } else { format!("{shown} sur {available}") };
+    let mut label = if pv.query.borrow().is_empty() { format!("{available} playlist(s)") } else { format!("{shown} of {available}") };
     if show_online && pv.logged_out.get() {
-        label.push_str(" · connecte-toi pour voir celles de ton compte");
+        label.push_str(" · log in to see those of your account");
     }
     if pv.syncing.get() {
-        label.push_str(" · chargement…");
+        label.push_str(" · loading…");
     }
     pv.status.set_label(&label);
 }
 
-/// Enfants (pistes ou entrées) des playlists dépliées, par clé de playlist (adresse pour le compte, nom pour le local).
+/// Children (tracks or entries) of the expanded playlists, by playlist key (address for the account, name for the local one).
 type PlChildren = Rc<RefCell<HashMap<String, gtk::gio::ListStore>>>;

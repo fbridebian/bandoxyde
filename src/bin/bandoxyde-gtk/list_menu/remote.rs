@@ -1,13 +1,13 @@
-//! Menus des lignes de Collection, Souhaits et Explorer : albums, artistes dont les albums sont connus, artistes de l'Explorer.
+//! Menus of the Collection, Wishlist and Explorer rows: albums, artists whose albums are known, Explorer artists.
 
 use super::{show_add_popover, with_artist_urls, Menu, MenuCtx};
 use crate::prelude::*;
 
-/// Entrées du menu d'un album ou d'un morceau.
+/// Entries of an album or track menu.
 pub(super) fn fill_album_menu(ctx: &MenuCtx, menu: &Menu<'_>, url: String, title: String) {
     let MenuCtx { ui, load_url, enqueue, .. } = ctx.clone();
     menu.item(
-        "Lire",
+        "Play",
         glib::clone!(
             #[strong]
             load_url,
@@ -17,7 +17,7 @@ pub(super) fn fill_album_menu(ctx: &MenuCtx, menu: &Menu<'_>, url: String, title
         ),
     );
     menu.item(
-        "Ajouter à la file",
+        "Add to the queue",
         glib::clone!(
             #[strong]
             enqueue,
@@ -30,10 +30,10 @@ pub(super) fn fill_album_menu(ctx: &MenuCtx, menu: &Menu<'_>, url: String, title
     );
     menu.add_to_local_playlist(vec![url.clone()], &url);
     if bandcamp::page_kind(&url).is_some() {
-        // ♥ : ajoute aux souhaits Bandcamp, ou retire s'il y est déjà. Grisé pour un album déjà possédé.
+        // ♥: adds to the Bandcamp wishlist, or removes if already there. Greyed out for an album already owned.
         let wished = ui.pages.wish_view.has_url(&url);
         let owned = !wished && ui.pages.col_view.has_url(&url);
-        let label = if wished { "Retirer des souhaits" } else { "Ajouter aux souhaits" };
+        let label = if wished { "Remove from the wishlist" } else { "Add to the wishlist" };
         let b = menu.item(
             label,
             glib::clone!(
@@ -50,11 +50,11 @@ pub(super) fn fill_album_menu(ctx: &MenuCtx, menu: &Menu<'_>, url: String, title
         );
         if owned {
             b.set_sensitive(false);
-            b.set_tooltip_text(Some("Déjà dans ta collection"));
+            b.set_tooltip_text(Some("Already in your collection"));
         }
     }
     menu.item(
-        "Télécharger (mp3)",
+        "Download (mp3)",
         glib::clone!(
             #[strong]
             ui,
@@ -66,11 +66,11 @@ pub(super) fn fill_album_menu(ctx: &MenuCtx, menu: &Menu<'_>, url: String, title
     menu.open_on_bandcamp(url);
 }
 
-/// Entrées du menu d'un artiste de Collection / Souhaits (albums déjà connus).
+/// Entries of the menu of a Collection / Wishlist artist (albums already known).
 pub(super) fn fill_artist_menu(ctx: &MenuCtx, menu: &Menu<'_>, name: String, urls: Vec<String>) {
     let MenuCtx { ui, load_artist, enqueue, .. } = ctx.clone();
     menu.item(
-        "Lire tous les albums",
+        "Play all the albums",
         glib::clone!(
             #[strong]
             load_artist,
@@ -82,7 +82,7 @@ pub(super) fn fill_artist_menu(ctx: &MenuCtx, menu: &Menu<'_>, name: String, url
         ),
     );
     menu.item(
-        "Ajouter à la file",
+        "Add to the queue",
         glib::clone!(
             #[strong]
             enqueue,
@@ -93,10 +93,10 @@ pub(super) fn fill_artist_menu(ctx: &MenuCtx, menu: &Menu<'_>, name: String, url
             move || enqueue(name.clone(), urls.clone())
         ),
     );
-    let label = format!("{} album(s) de {name}", urls.len());
+    let label = format!("{} album(s) by {name}", urls.len());
     menu.add_to_local_playlist(urls.clone(), &label);
     menu.item(
-        "Télécharger tous les albums (mp3)",
+        "Download all the albums (mp3)",
         glib::clone!(
             #[strong]
             ui,
@@ -111,13 +111,13 @@ pub(super) fn fill_artist_menu(ctx: &MenuCtx, menu: &Menu<'_>, name: String, url
     menu.open_on_bandcamp(page);
 }
 
-/// Entrées du menu d'un artiste de l'Explorer : ses albums sont cherchés sur Bandcamp au moment de l'action (`with_artist_urls`).
+/// Entries of the menu of an Explorer artist: their albums are looked up on Bandcamp when the action runs (`with_artist_urls`).
 pub(super) fn fill_remote_artist_menu(ctx: &MenuCtx, menu: &Menu<'_>, name: String, url: String) {
     let MenuCtx { ui, load_artist, enqueue, .. } = ctx.clone();
     let Ui { state, ev_tx, .. } = ui.clone();
     let more = menu.more.clone();
     menu.item(
-        "Lire tous les albums",
+        "Play all the albums",
         glib::clone!(
             #[strong]
             load_artist,
@@ -144,7 +144,7 @@ pub(super) fn fill_remote_artist_menu(ctx: &MenuCtx, menu: &Menu<'_>, name: Stri
         ),
     );
     menu.item(
-        "Ajouter à la file",
+        "Add to the queue",
         glib::clone!(
             #[strong]
             enqueue,
@@ -171,7 +171,7 @@ pub(super) fn fill_remote_artist_menu(ctx: &MenuCtx, menu: &Menu<'_>, name: Stri
         ),
     );
     menu.item(
-        "Ajouter à une playlist locale…",
+        "Add to a local playlist…",
         glib::clone!(
             #[strong]
             more,
@@ -194,7 +194,7 @@ pub(super) fn fill_remote_artist_menu(ctx: &MenuCtx, menu: &Menu<'_>, name: Stri
                     #[strong]
                     name,
                     move |urls: Vec<String>| {
-                        let label = format!("{} album(s) de {name}", urls.len());
+                        let label = format!("{} album(s) by {name}", urls.len());
                         show_add_popover(&more, urls, &label, &ev_tx, &state);
                     }
                 );
@@ -203,7 +203,7 @@ pub(super) fn fill_remote_artist_menu(ctx: &MenuCtx, menu: &Menu<'_>, name: Stri
         ),
     );
     menu.item(
-        "Télécharger tous les albums (mp3)",
+        "Download all the albums (mp3)",
         glib::clone!(
             #[strong]
             ui,

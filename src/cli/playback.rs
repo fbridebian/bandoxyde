@@ -1,5 +1,5 @@
-//! Lecture dans le terminal : `bandoxyde <url>` et `bandoxyde playlist <url>` (album téléchargé relu depuis le disque, sinon chargé sur le
-//! réseau), puis la boucle des commandes au clavier (pause, suivant, volume…).
+//! Playback in the terminal: `bandoxyde <url>` and `bandoxyde playlist <url>` (downloaded album re-read from disk, otherwise loaded from the
+//! network), then the keyboard command loop (pause, next, volume…).
 
 use anyhow::Result;
 use bandoxyde::account::Account;
@@ -10,7 +10,7 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
-const HELP: &str = "Commandes : [Entrée/p] pause  n suivant  b précédent  s aléatoire  r répéter  + / - volume  l liste  l <texte> chercher dans la liste  <numéro> aller à la piste  q quitter";
+const HELP: &str = "Commands: [Enter/p] pause  n next  b previous  s shuffle  r repeat  + / - volume  l list  l <text> search the list  <number> go to track  q quit";
 
 fn announce(p: &Player) {
     if let Some(t) = p.current_track() {
@@ -19,37 +19,37 @@ fn announce(p: &Player) {
 }
 
 pub(crate) fn play(url: String) -> Result<()> {
-    // Album déjà téléchargé hors ligne ? -> lecture depuis le disque, sans réseau.
+    // Album already downloaded for offline use? -> playback from disk, without network.
     let roots = offline::offline_roots();
     if let Some((album, root)) = offline::try_load_album_in_roots(&url, &roots) {
-        println!("Lecture hors ligne depuis {} ({} piste(s))", root.display(), album.tracks.len());
+        println!("Playing offline from {} ({} track(s))", root.display(), album.tracks.len());
         return run_player(album);
     }
-    println!("Chargement de {url} …");
+    println!("Loading {url} …");
     let identity = secrets::load();
     let album = bandcamp::fetch_album_auth(&url, identity.as_deref())?;
     run_player(album)
 }
 
-/// Lit une playlist (privée ou publique) du compte connecté.
+/// Plays a playlist (private or public) of the connected account.
 pub(crate) fn play_playlist(url: String) -> Result<()> {
-    println!("Chargement de la playlist {url} …");
+    println!("Loading playlist {url} …");
     let identity = secrets::load();
     let pl = match &identity {
-        // Avec le cookie : playlists privées aussi. Sans cookie : playlists publiques seulement.
+        // With the cookie: private playlists too. Without a cookie: public playlists only.
         Some(id) => Account::new(id).playlist(&url)?,
         None => playlists::parse_playlist_page(&bandcamp::fetch_page(&url, None)?, &url)?,
     };
-    println!("« {} » — {} ({} piste(s) écoutable(s))", pl.title, pl.curator, pl.tracks.len());
-    // Infos de l'album de la première piste (comme en lecture d'album direct).
+    println!("“{}” — {} ({} playable track(s))", pl.title, pl.curator, pl.tracks.len());
+    // Info of the first track's album (as when playing an album directly).
     if let Some(au) = pl.tracks.first().and_then(|t| t.album_url.clone()) {
         if let Ok(i) = infocache::album_info(&au, identity.as_deref()) {
             let meta = i.meta_line();
             if !meta.is_empty() {
-                println!("Album : {} — {} ({meta})", i.title, i.artist);
+                println!("Album: {} — {} ({meta})", i.title, i.artist);
             }
             if !i.tags.is_empty() {
-                println!("Tags : {}", i.tags.join(", "));
+                println!("Tags: {}", i.tags.join(", "));
             }
         }
     }
@@ -58,12 +58,12 @@ pub(crate) fn play_playlist(url: String) -> Result<()> {
 
 pub(crate) fn run_player(album: bandcamp::Album) -> Result<()> {
     let tracks = album.tracks;
-    println!("« {} » — {}", album.info.title, album.info.artist);
+    println!("“{}” — {}", album.info.title, album.info.artist);
     let meta = album.info.meta_line();
     if !meta.is_empty() {
         println!("{meta}");
     }
-    println!("{} piste(s) écoutable(s)", tracks.len());
+    println!("{} playable track(s)", tracks.len());
 
     let mut player = Player::new(tracks)?;
     player.play_index(0)?;
@@ -84,7 +84,7 @@ pub(crate) fn run_player(album: bandcamp::Album) -> Result<()> {
     Ok(())
 }
 
-/// Lit les commandes sur un thread dédié pour ne pas bloquer la lecture ; elles arrivent en minuscules, sans espaces autour.
+/// Reads the commands on a dedicated thread so as not to block playback; they arrive in lowercase, without surrounding spaces.
 fn spawn_stdin_reader() -> mpsc::Receiver<String> {
     let (tx, rx) = mpsc::channel::<String>();
     thread::spawn(move || {
@@ -97,19 +97,19 @@ fn spawn_stdin_reader() -> mpsc::Receiver<String> {
     rx
 }
 
-/// Exécute une commande tapée. `Ok(false)` : quitter.
+/// Runs a typed command. `Ok(false)`: quit.
 fn run_command(player: &mut Player, cmd: &str) -> Result<bool> {
     match cmd {
         "" | "p" => {
             let paused = player.toggle_pause();
-            println!("{}", if paused { "⏸ pause" } else { "▶ lecture" });
+            println!("{}", if paused { "⏸ paused" } else { "▶ playing" });
         }
         "n" => match player.next_skipping_errors() {
             Ok(true) => {
                 announce_skipped(player);
                 announce(player);
             }
-            Ok(false) => println!("Dernière piste."),
+            Ok(false) => println!("Last track."),
             Err(e) => println!("{e:#}"),
         },
         "b" => {
@@ -118,14 +118,14 @@ fn run_command(player: &mut Player, cmd: &str) -> Result<bool> {
         }
         "s" => {
             let on = player.toggle_shuffle();
-            println!("Lecture aléatoire : {}", if on { "activée" } else { "désactivée" });
+            println!("Shuffle: {}", if on { "on" } else { "off" });
         }
         "r" => {
             let r = player.cycle_repeat();
-            println!("Répétition : {}", r.label());
+            println!("Repeat: {}", r.label());
         }
-        "+" => println!("Volume : {:.0} %", player.change_volume(0.1) * 100.0),
-        "-" => println!("Volume : {:.0} %", player.change_volume(-0.1) * 100.0),
+        "+" => println!("Volume: {:.0}%", player.change_volume(0.1) * 100.0),
+        "-" => println!("Volume: {:.0}%", player.change_volume(-0.1) * 100.0),
         "l" => list_queue(player, ""),
         other if other.starts_with("l ") => list_queue(player, other[2..].trim()),
         "q" => return Ok(false),
@@ -140,19 +140,19 @@ fn run_command(player: &mut Player, cmd: &str) -> Result<bool> {
     Ok(true)
 }
 
-/// Entre deux commandes : suit la lecture (enchaînement, fin de piste). `false` : la lecture est terminée.
+/// Between two commands: follows playback (chaining, end of track). `false`: playback is finished.
 fn on_idle(player: &mut Player) -> bool {
     match player.poll() {
-        // Piste suivante déjà enchaînée en gapless : elle vient de commencer.
+        // Next track already chained in gapless: it just started.
         Poll::Advanced(_) => announce(player),
-        // Passage automatique à la piste suivante (en sautant les flux illisibles).
+        // Automatic move to the next track (skipping unreadable streams).
         Poll::Ended => match player.next_auto_skipping_errors() {
             Ok(true) => {
                 announce_skipped(player);
                 announce(player);
             }
             Ok(false) => {
-                println!("Fin de l'album.");
+                println!("End of the album.");
                 return false;
             }
             Err(e) => {
@@ -160,15 +160,15 @@ fn on_idle(player: &mut Player) -> bool {
                 return false;
             }
         },
-        Poll::Playing => player.prefetch_next(), // relance si le pré-chargement a échoué
+        Poll::Playing => player.prefetch_next(), // restarts if the preloading failed
     }
     true
 }
 
-/// Signale les pistes que le lecteur vient de sauter (flux illisible).
+/// Reports the tracks the player just skipped (unreadable stream).
 fn announce_skipped(p: &mut Player) {
     for s in p.drain_skipped() {
-        println!("Piste sautée (flux illisible) : {s}");
+        println!("Track skipped (unreadable stream): {s}");
     }
 }
 
@@ -180,11 +180,11 @@ fn list_queue(p: &Player, query: &str) {
             continue;
         }
         let mark = if i == p.current_index() { "▶" } else { " " };
-        let local = if t.local_file.is_some() { " [hors ligne]" } else { "" };
+        let local = if t.local_file.is_some() { " [offline]" } else { "" };
         println!("{mark} {:>2}. {} ({}){local}", i + 1, t.title, text::fmt_duration(t.duration_secs));
         shown += 1;
     }
     if !q.is_empty() {
-        println!("({shown} piste(s) sur {} pour « {query} »)", p.queue().len());
+        println!("({shown} track(s) of {} for “{query}”)", p.queue().len());
     }
 }

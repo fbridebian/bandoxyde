@@ -1,12 +1,12 @@
-//! Onglet Téléchargés, lignes de la liste : groupe dépliable d'un artiste, ligne d'un album, bouton ⋮ et clic droit.
+//! Downloads tab, list rows: an artist's expandable group, an album's row, ⋮ button and right click.
 
 use super::{album_subtitle, artist_subtitle, counted, AlbumGroup, AlbumRow};
 use crate::prelude::*;
 
-/// Bouton ⋮ d'une ligne : ouvre le menu de `target` sous le bouton (voir `make_offline_menu`).
+/// ⋮ button of a row: opens the menu of `target` under the button (see `make_offline_menu`).
 fn more_button(menu: &OfflineMenu, target: OfflineTarget) -> gtk::Button {
     let menu = menu.clone();
-    let btn = flat_icon_button("view-more-symbolic", "Actions (ou clic droit sur la ligne)");
+    let btn = flat_icon_button("view-more-symbolic", "Actions (or right click on the row)");
     btn.set_valign(gtk::Align::Center);
     btn.connect_clicked(move |b| {
         let open = menu.borrow().clone();
@@ -17,8 +17,8 @@ fn more_button(menu: &OfflineMenu, target: OfflineTarget) -> gtk::Button {
     btn
 }
 
-/// Clic droit sur `row` : même menu que le bouton `more`, ouvert au point cliqué. `skip` : lignes filles de `row` dont le clic ne
-/// la concerne pas (les albums d'un artiste, dans sa ligne dépliable).
+/// Right click on `row`: same menu as the `more` button, opened at the clicked point. `skip`: child rows of `row` whose click
+/// does not concern it (an artist's albums, in their expandable row).
 fn add_right_click(row: &impl IsA<gtk::Widget>, menu: OfflineMenu, more: gtk::Button, target: OfflineTarget, skip: Vec<gtk::Widget>) {
     let right_click = gtk::GestureClick::builder().button(3).build();
     right_click.connect_pressed(glib::clone!(
@@ -41,8 +41,8 @@ fn add_right_click(row: &impl IsA<gtk::Widget>, menu: OfflineMenu, more: gtk::Bu
     row.add_controller(right_click);
 }
 
-/// Ligne dépliable d'un artiste avec ses albums téléchargés (`items` : albums consécutifs du même artiste). Elle est dépliée si
-/// l'artiste (nom plié) figure dans `open`. Suffixes : ▶ (lire tous ses albums) et ⋮ (menu).
+/// Expandable row of an artist with their downloaded albums (`items`: consecutive albums of the same artist). It is expanded if
+/// the artist (folded name) is in `open`. Suffixes: ▶ (play all their albums) and ⋮ (menu).
 pub(super) fn build_artist_group(
     items: &[offline::OfflineAlbum],
     open: &HashSet<String>,
@@ -56,7 +56,7 @@ pub(super) fn build_artist_group(
     artist_img.set_pixel_size(48);
     covers.show(&artist_img, items.iter().find_map(|a| a.cover_url.as_deref()));
     row.add_prefix(&artist_img);
-    let play_all = flat_icon_button("media-playback-start-symbolic", "Lire tous les albums téléchargés de cet artiste");
+    let play_all = flat_icon_button("media-playback-start-symbolic", "Play all the downloaded albums of this artist");
     play_all.set_valign(gtk::Align::Center);
     let dirs: Vec<_> = items.iter().map(|a| a.dir.clone()).collect();
     play_all.connect_clicked(glib::clone!(
@@ -78,10 +78,10 @@ pub(super) fn build_artist_group(
         row.add_row(&arow);
         rows.push(AlbumRow { row: arow, hay: text::fold(&format!("{} {}", a.title, a.artist)), tracks: a.tracks, bytes: a.bytes });
     }
-    // Le clic droit sur un album ouvre le menu de l'album, pas celui de l'artiste.
+    // Right click on an album opens the album's menu, not the artist's.
     let album_rows = rows.iter().map(|r| r.row.clone().upcast::<gtk::Widget>()).collect();
     add_right_click(&row, menu.clone(), more, target, album_rows);
-    // Pochettes des albums : chargées au premier dépliage seulement.
+    // Album covers: loaded on first expansion only.
     let pending = RefCell::new(pending);
     row.connect_expanded_notify(glib::clone!(
         #[strong]
@@ -99,22 +99,22 @@ pub(super) fn build_artist_group(
     AlbumGroup { row, artist: folded_artist, albums: rows }
 }
 
-/// Pastille « Incomplet » d'un album téléchargé en partie.
+/// “Incomplete” badge of a partly downloaded album.
 fn partial_badge(a: &offline::OfflineAlbum) -> gtk::Label {
-    let badge = gtk::Label::new(Some("Incomplet"));
+    let badge = gtk::Label::new(Some("Incomplete"));
     badge.add_css_class("caption");
     badge.add_css_class("partial-badge");
     badge.set_valign(gtk::Align::Center);
     badge.set_tooltip_text(Some(&format!(
-        "Téléchargé en partie : {} sur {}. « Retélécharger » dans le menu ⋮ de l'album récupère les pistes manquantes.",
-        counted(a.tracks, "piste", "pistes"),
+        "Partly downloaded: {} of {}. “Download again” in the album's ⋮ menu fetches the missing tracks.",
+        counted(a.tracks, "track", "tracks"),
         a.expected
     )));
     badge
 }
 
-/// Ligne d'un album téléchargé : un clic le lit ; ▶ (indicateur) et ⋮ (menu), précédés de la pastille « Incomplet » s'il manque
-/// des pistes. Sa pochette est ajoutée à `pending` : elle n'est chargée qu'au dépliage de l'artiste.
+/// Row of a downloaded album: a click plays it; ▶ (indicator) and ⋮ (menu), preceded by the “Incomplete” badge if tracks are
+/// missing. Its cover is added to `pending`: it is only loaded when the artist is expanded.
 fn build_album_row(
     a: &offline::OfflineAlbum,
     ev_tx: &async_channel::Sender<Event>,

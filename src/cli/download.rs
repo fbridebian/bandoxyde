@@ -1,45 +1,45 @@
-//! Téléchargement mp3 : `bandoxyde download <url> [dossier]` et `bandoxyde download-dir [dossier]`.
+//! mp3 download: `bandoxyde download <url> [dir]` and `bandoxyde download-dir [dir]`.
 
 use anyhow::Result;
 use bandoxyde::{bandcamp, config, offline, secrets};
 use std::path::Path;
 
-/// Télécharge un album en mp3 : `bandoxyde download <url> [dossier]`
-/// (dossier par défaut : `config::download_dir()`, que `download-dir` affiche : le répertoire configuré, sinon celui de l'appli).
+/// Downloads an album as mp3: `bandoxyde download <url> [dir]`
+/// (default folder: `config::download_dir()`, which `download-dir` shows: the configured directory, otherwise the app's).
 pub(crate) fn download_cmd(url: &str, dest: Option<&str>) -> Result<()> {
     let identity = secrets::load();
-    println!("Chargement de {url} …");
+    println!("Loading {url} …");
     let album = bandcamp::fetch_album_auth(url, identity.as_deref())?;
-    // Un dossier donné en argument est rendu absolu et essayé en écriture avant tout téléchargement
-    // (`index.json` enregistre des chemins absolus).
+    // A folder given as an argument is made absolute and tried for writing before any download
+    // (`index.json` records absolute paths).
     let root = match dest {
         Some(d) => offline::prepare_download_dir(Path::new(d))?,
         None => config::download_dir(),
     };
-    println!("Téléchargement de « {} » ({} piste(s)) dans {} …", album.info.title, album.tracks.len(), root.display());
+    println!("Downloading “{}” ({} track(s)) into {} …", album.info.title, album.tracks.len(), root.display());
     let dl = offline::download_album(&album, &root)?;
     if dl.failed.is_empty() {
-        println!("OK : {} ({} piste(s) mp3)", dl.dir.display(), dl.saved);
+        println!("OK: {} ({} mp3 track(s))", dl.dir.display(), dl.saved);
     } else {
-        // Les causes ont déjà été affichées ci-dessus (`piste(s) en échec`).
-        println!("Partiel : {} ({} piste(s) sur {}, {} en échec)", dl.dir.display(), dl.saved, album.tracks.len(), dl.failed.len());
+        // The causes have already been displayed above (`track(s) failed`).
+        println!("Partial: {} ({} of {} track(s), {} failed)", dl.dir.display(), dl.saved, album.tracks.len(), dl.failed.len());
     }
-    println!("La prochaine lecture de cette URL se fera hors ligne depuis ce dossier.");
+    println!("The next playback of this URL will be offline, from this folder.");
     Ok(())
 }
 
-/// Voit ou définit le dossier de téléchargement mp3 par défaut : `bandoxyde download-dir [dossier]`
-/// (le dossier est créé s'il manque).
+/// Shows or sets the default mp3 download folder: `bandoxyde download-dir [dir]`
+/// (the folder is created if missing).
 pub(crate) fn download_dir_cmd(dir: Option<&str>) -> Result<()> {
     if let Some(d) = dir {
-        // Le chemin enregistré est absolu : un chemin relatif dépendrait du dossier courant de l'appli au lancement suivant.
+        // The saved path is absolute: a relative path would depend on the app's current folder at the next launch.
         let p = offline::prepare_download_dir(Path::new(d))?;
         config::set_download_dir(&p)?;
-        println!("Dossier de téléchargement par défaut enregistré : {}", p.display());
+        println!("Default download folder saved: {}", p.display());
     } else {
         match config::load().download_dir {
-            Some(d) => println!("Dossier de téléchargement par défaut (surcharge enregistrée) : {}", d.display()),
-            None => println!("Dossier de téléchargement par défaut (valeur d'usine) : {}", config::download_dir().display()),
+            Some(d) => println!("Default download folder (saved override): {}", d.display()),
+            None => println!("Default download folder (factory value): {}", config::download_dir().display()),
         }
     }
     Ok(())

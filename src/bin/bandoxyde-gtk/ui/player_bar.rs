@@ -1,10 +1,10 @@
-//! Barre du bas de la fenêtre : progression, morceau en cours (un clic ouvre l'onglet « Lecteur »), contrôles de lecture et volume.
-//! `PlayerBar` est le seul champ de la barre dans `Ui` (`ui.bar`).
+//! Window bottom bar: progress, current track (a click opens the “Player” tab), playback controls and volume.
+//! `PlayerBar` is the only field of the bar in `Ui` (`ui.bar`).
 
 use crate::prelude::*;
 
-/// Widgets de la barre du bas : progression, morceau en cours (un clic ouvre l'onglet « Lecteur »), contrôles de lecture et volume.
-/// Un seul champ dans `Ui` (`ui.bar`).
+/// Widgets of the bottom bar: progress, current track (a click opens the “Player” tab), playback controls and volume.
+/// A single field in `Ui` (`ui.bar`).
 #[derive(Clone)]
 pub(crate) struct PlayerBar {
     pub(crate) elapsed: gtk::Label,
@@ -23,7 +23,7 @@ pub(crate) struct PlayerBar {
     pub(crate) volume: gtk::Scale,
 }
 
-/// Barre du bas telle que la construit `build_player_bar` : son conteneur et ses widgets.
+/// Bottom bar as built by `build_player_bar`: its container and its widgets.
 pub(super) struct PlayerBarParts {
     pub(super) root: gtk::Box,
     pub(super) bar: PlayerBar,
@@ -42,7 +42,7 @@ pub(super) fn build_player_bar(view_stack: &adw::ViewStack) -> PlayerBarParts {
 
     let now_title = gtk::Label::builder().xalign(0.0).hexpand(true).ellipsize(gtk::pango::EllipsizeMode::End).build();
     now_title.add_css_class("heading");
-    now_title.set_label("Aucune lecture");
+    now_title.set_label("Nothing playing");
     let now_sub = gtk::Label::builder().xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).build();
     now_sub.add_css_class("dim-label");
     now_sub.add_css_class("caption");
@@ -59,7 +59,7 @@ pub(super) fn build_player_bar(view_stack: &adw::ViewStack) -> PlayerBarParts {
     labels.append(&now_title);
     labels.append(&now_sub);
 
-    // Pochette + titre du morceau en cours : un clic ouvre l'onglet « Lecteur » (lecture en cours).
+    // Cover + title of the current track: a click opens the “Player” tab (current playback).
     let now_inner = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     now_inner.append(&now_cover_frame);
     now_inner.append(&labels);
@@ -67,7 +67,7 @@ pub(super) fn build_player_bar(view_stack: &adw::ViewStack) -> PlayerBarParts {
     now_btn.add_css_class("flat");
     now_btn.set_hexpand(true);
     now_btn.set_child(Some(&now_inner));
-    now_btn.set_tooltip_text(Some("Afficher la lecture en cours"));
+    now_btn.set_tooltip_text(Some("Show what is playing"));
     now_btn.connect_clicked({
         let view_stack = view_stack.clone();
         move |_| view_stack.set_visible_child_name(TAB_PLAYER)
@@ -79,13 +79,13 @@ pub(super) fn build_player_bar(view_stack: &adw::ViewStack) -> PlayerBarParts {
     let shuffle_btn = gtk::ToggleButton::new();
     shuffle_btn.set_icon_name("media-playlist-shuffle-symbolic");
     shuffle_btn.add_css_class("flat");
-    shuffle_btn.set_tooltip_text(Some("Lecture aléatoire (Ctrl+S)"));
+    shuffle_btn.set_tooltip_text(Some("Shuffle (Ctrl+S)"));
     let repeat_btn = gtk::ToggleButton::new();
     repeat_btn.set_icon_name("media-playlist-repeat-symbolic");
     repeat_btn.add_css_class("flat");
-    repeat_btn.set_tooltip_text(Some("Répéter : désactivé (Ctrl+R)"));
+    repeat_btn.set_tooltip_text(Some("Repeat: off (Ctrl+R)"));
     let add_now_btn = icon_button("list-add-symbolic");
-    add_now_btn.set_tooltip_text(Some("Ajouter le morceau en cours à une playlist locale"));
+    add_now_btn.set_tooltip_text(Some("Add the current track to a local playlist"));
     let mute_btn = icon_button("audio-volume-high-symbolic");
     let volume = gtk::Scale::with_range(gtk::Orientation::Horizontal, 0.0, 1.0, 0.05);
     volume.set_value(1.0);

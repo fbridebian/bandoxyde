@@ -1,15 +1,15 @@
-//! File de lecture (onglet Lecteur) : ligne de la piste en cours, défilement automatique jusqu'à elle,
-//! boutons « Enregistrer comme playlist locale » et « Vider la file ».
+//! Playback queue (Player tab): row of the current track, automatic scrolling to it,
+//! “Save as local playlist” and “Clear the queue” buttons.
 
 use crate::prelude::*;
 
-/// Délai avant de mesurer la ligne : le temps que GTK ait alloué la liste (nouvelle file, changement d'onglet).
+/// Delay before measuring the row: the time for GTK to have allocated the list (new queue, tab change).
 const SCROLL_DELAY: Duration = Duration::from_millis(60);
-/// Marge laissée au-dessus ou au-dessous de la ligne une fois amenée dans la vue (pixels).
+/// Margin left above or below the row once brought into view (pixels).
 const SCROLL_MARGIN: f64 = 12.0;
 
-/// Fait défiler l'onglet Lecteur jusqu'à la piste en cours si sa ligne n'est pas entièrement visible.
-/// Sans effet quand l'onglet n'est pas affiché ou que la ligne est masquée par la recherche dans la file.
+/// Scrolls the Player tab to the current track if its row is not entirely visible.
+/// No effect when the tab is not displayed or the row is hidden by the queue search.
 pub(crate) fn scroll_to_current(ui: &Ui) {
     let Ui { queue: QueueView { rows, now_idx, list, .. }, .. } = ui.clone();
     glib::timeout_add_local_once(SCROLL_DELAY, move || {
@@ -18,8 +18,8 @@ pub(crate) fn scroll_to_current(ui: &Ui) {
             return;
         }
         let Some(scrolled) = list.ancestor(gtk::ScrolledWindow::static_type()).and_downcast::<gtk::ScrolledWindow>() else { return };
-        // Le contenu défilant : enfant du `Viewport` que `ScrolledWindow` ajoute autour de la page. Mesurer par rapport à lui
-        // donne une position indépendante du défilement actuel.
+        // The scrolling content: child of the `Viewport` that `ScrolledWindow` adds around the page. Measuring relative to it
+        // gives a position independent of the current scroll.
         let Some(content) = scrolled.child().and_downcast::<gtk::Viewport>().and_then(|v| v.child()) else { return };
         let Some(bounds) = row.compute_bounds(&content) else { return };
         let adj = scrolled.vadjustment();
@@ -32,9 +32,9 @@ pub(crate) fn scroll_to_current(ui: &Ui) {
     });
 }
 
-/// Retour sur l'onglet Lecteur : la piste en cours a pu changer pendant qu'il était caché, on y revient.
+/// Back to the Player tab: the current track may have changed while it was hidden, we come back to it.
 pub(crate) fn wire_queue_scroll(ui: &Ui) {
-    let ui = ui.clone(); // valeur possédée : `glib::clone!` ne s'applique pas à une référence
+    let ui = ui.clone(); // owned value: `glib::clone!` does not apply to a reference
     ui.pages.view_stack.connect_visible_child_name_notify(glib::clone!(
         #[strong]
         ui,
@@ -46,16 +46,16 @@ pub(crate) fn wire_queue_scroll(ui: &Ui) {
     ));
 }
 
-/// Grise « Enregistrer » et « Vider » tant que la file est vide. À rappeler après tout changement de la file.
+/// Greys out “Save” and “Clear” as long as the queue is empty. To call again after any change of the queue.
 pub(crate) fn sync_queue_buttons(ui: &Ui) {
     let has_tracks = !ui.queue.tracks.borrow().is_empty();
     ui.queue.save_btn.set_sensitive(has_tracks);
     ui.queue.clear_btn.set_sensitive(has_tracks);
 }
 
-/// Pages Bandcamp de la file (albums, sinon pages de morceaux), sans doublon et dans l'ordre : ce qu'on enregistre
-/// dans une playlist locale.
-/// Un album chargé seul n'a pas d'`album_url` par piste : c'est alors la page affichée (`current_page_url`) qui le désigne.
+/// Bandcamp pages of the queue (albums, otherwise track pages), without duplicates and in order: what gets saved
+/// in a local playlist.
+/// An album loaded alone has no per-track `album_url`: it is then the displayed page (`current_page_url`) that designates it.
 fn queue_page_urls(ui: &Ui) -> Vec<String> {
     let shown = ui.playback.current_page_url.borrow().clone();
     let mut seen: HashSet<String> = HashSet::new();
@@ -73,7 +73,7 @@ fn queue_page_urls(ui: &Ui) -> Vec<String> {
         .collect()
 }
 
-/// Vide la file : arrête la lecture (thread audio), retire les lignes et remet la barre du bas à zéro.
+/// Clears the queue: stops playback (audio thread), removes the rows and resets the bottom bar.
 fn clear_queue(ui: &Ui) {
     let Ui {
         covers,
@@ -95,7 +95,7 @@ fn clear_queue(ui: &Ui) {
     playing.set(false);
     *album_art.borrow_mut() = None;
     play_btn.set_icon_name("media-playback-start-symbolic");
-    now_title.set_label("Aucune lecture");
+    now_title.set_label("Nothing playing");
     now_sub.set_label("");
     covers.show(now_cover, None);
     progress.set_range(0.0, 1.0);
@@ -104,23 +104,23 @@ fn clear_queue(ui: &Ui) {
     total.set_label(&fmt_duration(0.0));
     queue_search.set_text("");
     sync_queue_buttons(ui);
-    toasts.add_toast(toast("File vidée"));
+    toasts.add_toast(toast("Queue cleared"));
 }
 
-/// Boutons « Enregistrer comme playlist locale » (même popover que le « + » de l'en-tête, pour toutes les pages de la file)
-/// et « Vider la file ».
+/// “Save as local playlist” buttons (same popover as the header's “+”, for all the pages of the queue)
+/// and “Clear the queue”.
 pub(crate) fn wire_queue_tools(ui: &Ui) {
-    let ui = ui.clone(); // valeur possédée : `glib::clone!` ne s'applique pas à une référence
+    let ui = ui.clone(); // owned value: `glib::clone!` does not apply to a reference
     ui.queue.save_btn.connect_clicked(glib::clone!(
         #[strong]
         ui,
         move |btn| {
             let urls = queue_page_urls(&ui);
             if urls.is_empty() {
-                ui.toasts.add_toast(toast("Aucune page Bandcamp à enregistrer dans cette file."));
+                ui.toasts.add_toast(toast("No Bandcamp page to save from this queue."));
                 return;
             }
-            let label = format!("File de lecture · {} page(s)", urls.len());
+            let label = format!("Queue · {} page(s)", urls.len());
             add_local_popover_multi(btn, urls, &label, ui.ev_tx.clone(), ui.state.clone()).popup();
         }
     ));
