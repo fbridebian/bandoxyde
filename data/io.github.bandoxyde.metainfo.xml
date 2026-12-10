@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.bandoxyde</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>0BSD</project_license>
+  <name>Bandoxyde</name>
+  <summary>Lightweight, native Bandcamp player</summary>
+  <description>
+    <p>
+      Bandoxyde is a lightweight, native Bandcamp player for Linux (GTK4/libadwaita, no Electron):
+      playback, collection, wishlist, playlists, exploration, offline mode and MPRIS.
+      A graphical interface (bandoxyde-gtk) and a small terminal client (bandoxyde).
+    </p>
+    <p>
+      Features: playback with gapless chaining, shuffle and repeat, mp3 downloads with batch
+      progress and cancellation, automatic offline playback of already downloaded albums, disk
+      caches of the account lists, MPRIS controls, and keyboard shortcuts throughout.
+    </p>
+  </description>
+  <launchable type="desktop-id">io.github.bandoxyde.desktop</launchable>
+  <url type="homepage">https://github.com/fbridebian/bandoxyde</url>
+  <url type="bugtracker">https://github.com/fbridebian/bandoxyde/issues</url>
+  <url type="vcs-browser">https://github.com/fbridebian/bandoxyde</url>
+  <developer_name translatable="no">fbridebian</developer_name>
+  <content_rating type="oars-1.1" />
+  <categories>
+    <category>AudioVideo</category>
+    <category>Audio</category>
+    <category>Player</category>
+    <category>GTK</category>
+  </categories>
+  <recommends>
+    <control>keyboard</control>
+    <control>pointing</control>
+  </recommends>
+  <provides>
+    <binary>bandoxyde</binary>
+    <binary>bandoxyde-gtk</binary>
+    <id>io.github.bandoxyde.desktop</id>
+  </provides>
+  <releases>
+    <release version="0.2.0" date="2026-12-10" />
+  </releases>
+</component>
