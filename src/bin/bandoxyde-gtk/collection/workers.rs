@@ -186,12 +186,6 @@ pub(crate) fn sync_tags(col: &ListView, wish: &ListView, feed: &FeedView, ev_tx:
     );
 }
 
-/// True if the failure is final for this page (album deleted or removed, page without Bandcamp data):
-/// retrying would be useless and it says nothing about the state of the network. Used for tags and batch downloads.
-pub(crate) fn is_permanent_page_error(msg: &str) -> bool {
-    ["HTTP 400", "HTTP 401", "HTTP 403", "HTTP 404", "HTTP 410", "data-tralbum"].iter().any(|k| msg.contains(k))
-}
-
 /// Common loop of the background readers: reads each key of `todo` (`fetch`), adds it to the disk cache `cache`
 /// (`to_cache`, saved by `save` every `SAVE_EVERY` reads) and sends the result to the interface (`item_event`).
 /// Stops on request (`stop`) or after `BG_MAX_FAILS` consecutive failures (network down, rate limiting); a failure for which

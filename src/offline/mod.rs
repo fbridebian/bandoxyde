@@ -12,7 +12,7 @@
 //! - `paths.rs`: folders (`offline_roots`, `prepare_download_dir`: absolute path, created, writable), safe names
 //!   (`sanitize`), an album's folder (`album_dir_for`);
 //! - `index.rs`: `index.json` (`Index`, `IndexEntry`: folder, tracks obtained and expected, `load_index`, `shared_index`, `is_downloaded`, `downloaded_dir`, `DownloadedPage`, `downloaded_pages`);
-//! - `download.rs`: writing an album (`download_album`, which returns a `DownloadedAlbum`: folder, tracks obtained, failed tracks; `download_album_with` adds track-by-track progress and cancellation);
+//! - `download.rs`: writing an album (`download_album`, which returns a `DownloadedAlbum`: folder, tracks obtained, failed tracks; `download_album_with` adds track-by-track progress and cancellation; an index failure after placement is `index_error`, not an `Err`);
 //! - `albums.rs`: re-reading (`album_from_dir`, `try_load_album`, `try_load_album_in_roots`: first root that contains the album), Downloads tab list (`OfflineAlbum`: size, expected tracks;
 //!   `list_albums`, `sort_albums`), deletion (`delete_album`, `delete_albums`), merged queue (`combine_albums`), a track's local file (`find_local_track`).
 

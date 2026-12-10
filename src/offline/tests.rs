@@ -2,7 +2,7 @@
 //! atomic replacement and deletion.
 
 use super::albums::is_safe_relative;
-use super::download::{sibling_for, swap_into_place};
+use super::download::{index_album, sibling_for, swap_into_place};
 use super::index::{load_index_for_update, save_index};
 use super::paths::{MAX_ALBUM_JSON_BYTES, MAX_NAME_BYTES};
 use super::*;
@@ -173,6 +173,29 @@ fn network_download_and_offline_playback() {
     assert!(p.exists());
     assert!(fs::metadata(&p).unwrap().len() > 100_000); // vrai mp3
     let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn index_album_records_the_pages_and_reports_a_failure_instead_of_raising_it() {
+    let base = own_temp_dir("index-album");
+    let root = base.join("music");
+    let dir = root.join("Noah").join("Lacunae");
+    let url = "https://noah390.bandcamp.com/track/lacunae";
+    let album = sample_album(url);
+    assert_eq!(index_album(&root, &dir, &album, &album.tracks, 2), None);
+    let idx = load_index_for_update(&root).unwrap();
+    let entry = idx.albums.get(url).expect("the album's page is indexed");
+    assert_eq!((entry.dir.as_path(), entry.tracks, entry.expected), (dir.as_path(), 2, album.tracks.len()));
+    for t in album.tracks.iter().filter_map(|t| t.url.as_ref()) {
+        assert!(idx.albums.contains_key(t), "{t}");
+    }
+
+    // The download folder is a regular file: the index cannot be read or written. The cause comes back, nothing panics.
+    let file_root = base.join("not-a-folder");
+    fs::write(&file_root, b"x").unwrap();
+    let cause = index_album(&file_root, &dir, &album, &album.tracks, 2).expect("the failure is reported");
+    assert!(!cause.is_empty());
+    let _ = fs::remove_dir_all(&base);
 }
 
 /// Temporary folder specific to each test (tests run in parallel).

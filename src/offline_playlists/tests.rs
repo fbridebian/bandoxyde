@@ -270,6 +270,30 @@ fn json_format_of_the_entry_kind() {
 }
 
 #[test]
+fn same_page_with_a_query_a_fragment_or_a_trailing_slash_is_a_duplicate() {
+    let base = temp_base("same_page");
+    let plain = entry("https://a.bandcamp.com/album/x");
+    let variant = |url: &str| LocalEntry { url: url.to_string(), ..plain.clone() };
+    assert!(add_entry_in(&base, "mix", plain.clone(), true).unwrap());
+    let variants =
+        ["https://a.bandcamp.com/album/x?from=discover", "https://a.bandcamp.com/album/x#tracks", "https://a.bandcamp.com/album/x/"];
+    for url in variants {
+        assert!(!add_entry_in(&base, "mix", variant(url), true).unwrap(), "{url}");
+    }
+    // A stored address with a query also blocks the plain one, and the stored address is kept as it was given.
+    let stored = "https://a.bandcamp.com/track/y?from=embed";
+    assert!(add_entry_in(&base, "mix", variant(stored), true).unwrap());
+    assert!(!add_entry_in(&base, "mix", entry("https://a.bandcamp.com/track/y"), true).unwrap());
+    // Within one batch too, and a different page is still added.
+    let batch = vec![variant("https://a.bandcamp.com/album/z"), variant("https://a.bandcamp.com/album/z?x=1")];
+    let got = add_entries_in(&base, "mix", batch, true).unwrap();
+    assert_eq!(got, (1, 1));
+    let urls: Vec<String> = load_in(&base).unwrap().playlists[0].entries.iter().map(|e| e.url.clone()).collect();
+    assert_eq!(urls, ["https://a.bandcamp.com/album/x", stored, "https://a.bandcamp.com/album/z"]);
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[test]
 fn add_entries_writes_once_and_counts_duplicates() {
     let base = temp_base("batch");
     let a = entry("https://a.bandcamp.com/album/a");

@@ -7,8 +7,9 @@
 //!   (`artist_location_matches`, `url_tags_match`) are also those of the Feed tab (`feed_page/`);
 //! - `tree.rs`: grouping by artist and artists → items tree (`Group`, `Node`, `PlayArtist`);
 //! - `rows.rs`: list rows (widget factory, context menu target);
-//! - `workers.rs`: background readers of locations and tags (threads, disk cache; `BgRead`, `LocFilter`, `sync_locations`, `sync_tags`,
-//!   `is_permanent_page_error`); they read the keys of Collection, Wishlist and Feed, into a single table.
+//! - `workers.rs`: background readers of locations and tags (threads, disk cache; `BgRead`, `LocFilter`, `sync_locations`,
+//!   `sync_tags`); they read the keys of Collection, Wishlist and Feed, into a single table. Their “permanent failure” test,
+//!   `is_permanent_page_error`, is in `common.rs`.
 //!
 //! `filters`, `tree`, `view` and `workers` are re-exported by glob (`pub(crate) use x::*;`), then this module by `prelude.rs`: the list
 //! above says where each name is defined. `rows` is not re-exported (internal use within `collection/`).

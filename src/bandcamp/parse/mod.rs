@@ -59,8 +59,9 @@ pub struct Track {
     pub local_file: Option<PathBuf>,
 }
 
-/// Identity of a Bandcamp page: the address without `?query`, without `#fragment` and without a trailing `/`.
-fn page_key(url: &str) -> &str {
+/// Identity of a Bandcamp page: the address without `?query`, without `#fragment` and without a trailing `/`. Two addresses of the
+/// same page (`…/album/x`, `…/album/x/`, `…/album/x?from=embed`) give the same key.
+pub fn page_key(url: &str) -> &str {
     let end = url.find(['?', '#']).unwrap_or(url.len());
     url[..end].trim_end_matches('/')
 }

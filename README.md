@@ -134,6 +134,9 @@ Seven tabs (Ctrl+1 … Ctrl+7). The detail of each one (buttons, filters, contex
   If the album is **already downloaded**, a dialog first asks for confirmation (downloading again replaces its files); progress
   is shown in the same banner as batches (see below). A failed track does not prevent the others: the album is saved
   with the tracks obtained, and the message says “partly downloaded: <folder> (7 of 9 track(s), details in the terminal)”.
+  If the album is saved but **cannot be recorded in the download index** (disk full, unwritable `index.json`…), it is not reported as failed: the
+  message (and `bandoxyde download`) adds a warning, because such an album is not played offline nor listed in the Downloads tab until it is
+  downloaded again, which repairs the index.
   The **download folder can be set in the app** (menu at the top left, “Download folder” entry) and is persistent
   (`~/.config/bandoxyde/config.json`, 0600 permissions); in the CLI: `bandoxyde download-dir [dir]` (a relative path is saved as an absolute path; the folder is created if missing and must be writable, otherwise the command fails; same check for the `[dir]` argument of `bandoxyde download`).
   Offline playback looks in this folder **and** in the factory default folder. The album is saved
@@ -156,7 +159,7 @@ Seven tabs (Ctrl+1 … Ctrl+7). The detail of each one (buttons, filters, contex
   - `bulk_pause` pause between two albums (`bandcamp/http.rs`; in addition to the usual rate limiting, see “Anti-429” in `docs/ROBUSTNESS.md`);
   - a permanently inaccessible page (removed album, 404…) is counted as “failed” but **does not interrupt** the batch; after
     `BATCH_MAX_FAILS` **consecutive failures** of another kind (network down, rate limiting), the batch stops and the message gives the last cause;
-  - at the end, a message summarizes: downloaded, already present, incomplete (missing tracks), failed (the detail of each failure is
+  - at the end, a message summarizes: downloaded, already present, incomplete (missing tracks), not added to the download index, failed (the detail of each failure is
     written to the terminal, `[batch] <url>: <error>` lines; if there is only one, its cause is in the message). A batch where everything
     failed says so (“failed”, not “finished”), and a batch of a single successful album shows the same message as a single album
     (title, folder, tracks obtained); the Downloads tab is updated.

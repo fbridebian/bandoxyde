@@ -3,6 +3,7 @@
 //! modify → write cycle takes the `store_lock`.
 
 use super::{clean_name, config_base, load_in, save_in, LocalEntry, LocalPlaylist};
+use crate::bandcamp;
 use crate::fsutil::now_secs;
 use anyhow::{bail, Context, Result};
 use std::path::Path;
@@ -24,7 +25,9 @@ pub fn create(name: &str) -> Result<()> {
 }
 
 /// Adds `entries` to the playlist `name` in one read → modify → write cycle (a single durable write). Returns
-/// `(added, already_there)`: an address already in the playlist, or repeated in `entries`, counts as already there.
+/// `(added, already_there)`: a page already in the playlist, or repeated in `entries`, counts as already there. Pages are compared by
+/// `bandcamp::page_key`, so the same page with a `?query`, a `#fragment` or a trailing `/` is not added twice; the entry keeps the
+/// address it was given.
 pub(super) fn add_entries_in(base: &Path, name: &str, entries: Vec<LocalEntry>, create_if_missing: bool) -> Result<(usize, usize)> {
     let name = clean_name(name)?;
     let _guard = crate::fsutil::store_lock();
@@ -40,7 +43,8 @@ pub(super) fn add_entries_in(base: &Path, name: &str, entries: Vec<LocalEntry>, 
     };
     let (mut added, mut already) = (0, 0);
     for entry in entries {
-        if pl.entries.iter().any(|e| e.url == entry.url) {
+        let key = bandcamp::page_key(&entry.url);
+        if pl.entries.iter().any(|e| bandcamp::page_key(&e.url) == key) {
             already += 1; // no duplicate
         } else {
             pl.entries.push(entry);
@@ -63,7 +67,7 @@ pub(super) fn add_entry_in(base: &Path, name: &str, entry: LocalEntry, create_if
     Ok(add_entries_in(base, name, vec![entry], create_if_missing)?.0 > 0)
 }
 
-/// Adds an entry to a playlist. `Ok(false)` = the URL was already there.
+/// Adds an entry to a playlist. `Ok(false)` = the page was already there (same `bandcamp::page_key`).
 /// With `create_if_missing`, the playlist is created if it does not exist.
 pub fn add_entry(name: &str, entry: LocalEntry, create_if_missing: bool) -> Result<bool> {
     add_entry_in(&config_base()?, name, entry, create_if_missing)

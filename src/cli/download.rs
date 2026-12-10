@@ -24,7 +24,11 @@ pub(crate) fn download_cmd(url: &str, dest: Option<&str>) -> Result<()> {
         // The causes have already been displayed above (`track(s) failed`).
         println!("Partial: {} ({} of {} track(s), {} failed)", dl.dir.display(), dl.saved, album.tracks.len(), dl.failed.len());
     }
-    println!("The next playback of this URL will be offline, from this folder.");
+    match &dl.index_error {
+        // The album is on disk but unknown to the index: it would not be played offline nor listed.
+        Some(cause) => println!("Warning: not added to the download index ({cause}). Download it again to repair the index."),
+        None => println!("The next playback of this URL will be offline, from this folder."),
+    }
     Ok(())
 }
 

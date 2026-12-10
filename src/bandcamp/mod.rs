@@ -12,7 +12,7 @@
 //! - `kind.rs`: `ItemKind` (album, track, artist), the kind of an item, shared by search, account lists and
 //!   the Explorer, `page_kind` (kind of the page a URL points to) and `path_kind` (the same, from the path alone);
 //! - `parse/`: parsing of album pages (`mod.rs`: types `Track` / `Album` / `AlbumInfo`, assembly; `tralbum.rs`: `data-tralbum`; `page_meta.rs`: JSON-LD and `<meta>`;
-//!   `dates.rs`: `Release`), `parse_album`, `parse_album_info`, `parse_release`, `unique_page_urls`, `describe_keys`, and, reserved for the core, `json_of` (decoding a JSON response), `json_text` (text field of a JSON object)
+//!   `dates.rs`: `Release`), `parse_album`, `parse_album_info`, `parse_release`, `page_key` (identity of a page: the address without query, fragment or trailing `/`), `unique_page_urls`, `describe_keys`, and, reserved for the core, `json_of` (decoding a JSON response), `json_text` (text field of a JSON object)
 //!   and `tralbum_json` (decoding `data-tralbum`, the only place this attribute is read);
 //! - here: `fetch_tracks_auth`, `fetch_album_auth`, `fetch_album_info_auth`, `inspect` (network + parsing).
 
@@ -29,7 +29,9 @@ pub(crate) use http::{
     MAX_REDIRECTS,
 };
 pub use kind::{page_kind, path_kind, ItemKind};
-pub use parse::{describe_keys, parse_album, parse_album_info, parse_release, unique_page_urls, Album, AlbumInfo, Release, Track};
+pub use parse::{
+    describe_keys, page_key, parse_album, parse_album_info, parse_release, unique_page_urls, Album, AlbumInfo, Release, Track,
+};
 pub(crate) use parse::{json_of, json_text, tralbum_json};
 
 use anyhow::Result;

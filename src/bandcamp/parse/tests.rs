@@ -13,6 +13,14 @@ fn unique_page_addresses_without_duplicates_or_noise() {
     assert_eq!(got, ["https://a.bandcamp.com/album/x", "https://b.bandcamp.com/track/y"]);
 }
 
+#[test]
+fn page_key_drops_query_fragment_and_trailing_slash() {
+    assert_eq!(page_key("https://a.bandcamp.com/album/x"), "https://a.bandcamp.com/album/x");
+    assert_eq!(page_key("https://a.bandcamp.com/album/x/"), "https://a.bandcamp.com/album/x");
+    assert_eq!(page_key("https://a.bandcamp.com/album/x?from=embed#t"), "https://a.bandcamp.com/album/x");
+    assert_eq!(page_key(""), "");
+}
+
 fn parse_tracks(html: &str) -> Result<Vec<Track>> {
     parse_album(html, "").map(|a| a.tracks)
 }

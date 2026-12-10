@@ -21,6 +21,8 @@ pub(crate) struct BatchSummary {
     pub(crate) aborted: Option<String>,
     /// Albums downloaded but incomplete (some tracks failed; also counted in `downloaded`).
     pub(crate) partial: usize,
+    /// Albums on disk but not recorded in the download index (also counted in `downloaded`): see `offline::DownloadedAlbum::index_error`.
+    pub(crate) unindexed: usize,
     /// Cause of the last failed album (shown when there is only one).
     pub(crate) failure: Option<String>,
     /// End message of the last downloaded album (reused as is when the batch contained only one).
@@ -42,7 +44,7 @@ impl BatchSummary {
             format!("Download interrupted ({cause})")
         } else if self.downloaded == 0 && self.failed > 0 {
             "Download failed".to_string()
-        } else if self.failed > 0 || self.partial > 0 {
+        } else if self.failed > 0 || self.partial > 0 || self.unindexed > 0 {
             "Download finished with errors".to_string()
         } else {
             "Download finished".to_string()
@@ -56,6 +58,9 @@ impl BatchSummary {
         }
         if self.partial > 0 {
             parts.push(format!("{} incomplete (missing tracks, details in the terminal)", self.partial));
+        }
+        if self.unindexed > 0 {
+            parts.push(format!("{} not added to the download index (details in the terminal)", self.unindexed));
         }
         match (&self.failure, self.failed) {
             (_, 0) => {}
@@ -86,6 +91,11 @@ pub(super) fn album_message(title: &str, dir: &Path, saved: usize, total: usize)
     } else {
         format!("“{title}” partly downloaded: {} ({saved} of {total} track(s), details in the terminal)", dir.display())
     }
+}
+
+/// Sentence added to the end message of an album that is on disk but could not be recorded in the download index.
+pub(super) fn index_note(cause: &str) -> String {
+    format!(" It was not added to the download index ({cause}): download it again to repair that.")
 }
 
 /// Downloads the album of page `url` into `root`: reads the page (with the `identity` cookie if logged in), then writes tracks,
@@ -132,6 +142,7 @@ pub(super) fn run_batch(
         cancelled: false,
         aborted: Some(INTERNAL_ERROR.into()),
         partial: 0,
+        unindexed: 0,
         failure: None,
         last_ok: None,
     };
@@ -151,15 +162,20 @@ pub(super) fn run_batch(
         let report = |label: String| {
             let _ = ev_tx.send_blocking(Event::BatchProgress { index: i + 1, total, label });
         };
-        let result = (|| -> anyhow::Result<(String, bool)> {
+        let result = (|| -> anyhow::Result<(String, bool, bool)> {
             let (album, dl) = download_one(url, identity.as_deref(), &root, &report, &stop)?;
-            Ok((album_message(&album.info.title, &dl.dir, dl.saved, album.tracks.len()), !dl.failed.is_empty()))
+            let mut message = album_message(&album.info.title, &dl.dir, dl.saved, album.tracks.len());
+            if let Some(cause) = &dl.index_error {
+                message.push_str(&index_note(cause)); // on disk: a success, but one the person must hear about
+            }
+            Ok((message, !dl.failed.is_empty(), dl.index_error.is_some()))
         })();
         match result {
-            Ok((message, partial)) => {
+            Ok((message, partial, unindexed)) => {
                 fails = 0;
                 summary.downloaded += 1;
                 summary.partial += usize::from(partial);
+                summary.unindexed += usize::from(unindexed);
                 summary.last_ok = Some(message);
             }
             Err(e) if e.downcast_ref::<offline::DownloadCancelled>().is_some() => {

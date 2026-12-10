@@ -52,6 +52,14 @@ pub(crate) fn err_text(e: anyhow::Error) -> String {
     format!("{e:#}")
 }
 
+/// True if the failure is final for this page (album deleted or removed, page without Bandcamp data):
+/// retrying would be useless and it says nothing about the state of the network. Used for tags and batch downloads
+/// (`collection/workers.rs`, `downloads/batch.rs`). It recognizes the error by pieces of its text (the message `err_text` gives): a
+/// reworded error in `bandcamp/` has to be reflected here until the core carries a typed error (see `docs/AUDIT.md`, R16).
+pub(crate) fn is_permanent_page_error(msg: &str) -> bool {
+    ["HTTP 400", "HTTP 401", "HTTP 403", "HTTP 404", "HTTP 410", "data-tralbum"].iter().any(|k| msg.contains(k))
+}
+
 /// Identifier of the “Cancel” response of the `action_dialog` dialogs (also their close response and default response).
 pub(crate) const RESP_CANCEL: &str = "cancel";
 
@@ -107,5 +115,15 @@ mod tests {
         assert_eq!(fmt_size(3_200_000_000), "3.2 GB");
         assert_eq!(fmt_size(999_990), "1.0 MB"); // rounding: no “1000 kB”
         assert_eq!(fmt_size(u64::MAX), "18446744 TB");
+    }
+
+    #[test]
+    fn removed_or_forbidden_pages_are_permanent_errors_and_outages_are_not() {
+        for msg in ["HTTP 404 Not Found", "https://a.bandcamp.com/album/x: HTTP 410", "no data-tralbum found in the page", "HTTP 403"] {
+            assert!(is_permanent_page_error(msg), "{msg}");
+        }
+        for msg in ["HTTP 429 Too Many Requests", "HTTP 503", "connection refused", "timed out reading response", ""] {
+            assert!(!is_permanent_page_error(msg), "{msg}");
+        }
     }
 }

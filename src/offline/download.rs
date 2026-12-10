@@ -18,6 +18,9 @@ pub struct DownloadedAlbum {
     pub saved: usize,
     /// Failed tracks (empty or unreadable stream), “title (cause)”. Empty: all the tracks were obtained.
     pub failed: Vec<String>,
+    /// Why the album could not be recorded in the download index (`index.json`), if that failed. The album is then on disk but
+    /// `is_downloaded` says no and the Downloads tab does not list it: downloading it again repairs the index. `None`: indexed.
+    pub index_error: Option<String>,
 }
 
 /// Album download interrupted at the caller's request (see `download_album_with`): nothing was written or modified.
@@ -105,6 +108,8 @@ pub fn download_album(album: &Album, root: &Path) -> Result<DownloadedAlbum> {
 /// Like `download_album`, with progress: `progress(n, total)` is called before each track (`n` starting at 1) and returns
 /// `false` to cancel. Cancelling deletes the temporary folder and returns `DownloadCancelled`: an album already present and
 /// the index are not touched. A cancellation requested during the last track is not seen: the album is then finished.
+/// Once the album is in place, a failure to update the index is not an error: the album is on disk, so the result carries it in
+/// `DownloadedAlbum::index_error` (and the failure is traced on stderr).
 pub fn download_album_with(album: &Album, root: &Path, progress: &mut dyn FnMut(usize, usize) -> bool) -> Result<DownloadedAlbum> {
     let dir = album_dir_for(&album.info, root);
     // Everything is written to a neighboring temporary folder, then put in place in one go: an interruption
@@ -160,31 +165,42 @@ pub fn download_album_with(album: &Album, root: &Path, progress: &mut dyn FnMut(
     swap_into_place(staging.path(), &dir)?;
     staging.disarm();
 
-    // Index: the album's page + each track's page point to this folder.
-    // (lock held for the whole cycle: another download finished at the same time must not overwrite this update)
-    let _guard = crate::fsutil::store_lock();
-    let mut idx = load_index_for_update(root)?;
-    let entry = IndexEntry {
-        dir: dir.clone(),
-        title: album.info.title.clone(),
-        artist: album.info.artist.clone(),
-        at: now_secs(),
-        tracks: ok,
-        expected: album.tracks.len(),
-    };
-    idx.albums.insert(album.info.url.clone(), entry.clone());
-    if let Some(u) = &album.info.page_album_url {
-        idx.albums.insert(u.clone(), entry.clone()); // the album's page too (downloaded via a track page)
-    }
-    for t in &saved.tracks {
-        if let Some(u) = &t.url {
-            idx.albums.insert(u.clone(), entry.clone());
-        }
-    }
-    save_index(root, &idx)?;
+    // From here the album is on disk: an index failure is reported in the result, not returned as a failed download.
+    let index_error = index_album(root, &dir, album, &saved.tracks, ok);
 
     if !errors.is_empty() {
         diag::report("download", format_args!("{} track(s) failed: {}", errors.len(), errors.join("; ")));
     }
-    Ok(DownloadedAlbum { dir, saved: ok, failed: errors })
+    Ok(DownloadedAlbum { dir, saved: ok, failed: errors, index_error })
+}
+
+/// Records the album in the download index: its page, its original album page (downloaded via a track page) and each track's page
+/// point to `dir`. Returns the cause if that fails (traced on stderr): the album is already in place, so this is not a download failure.
+/// The lock is held for the whole read → modify → write cycle: a download finished at the same time must not overwrite the update.
+pub(super) fn index_album(root: &Path, dir: &Path, album: &Album, tracks: &[Track], saved: usize) -> Option<String> {
+    let record = || -> Result<()> {
+        let _guard = crate::fsutil::store_lock();
+        let mut idx = load_index_for_update(root)?;
+        let entry = IndexEntry {
+            dir: dir.to_path_buf(),
+            title: album.info.title.clone(),
+            artist: album.info.artist.clone(),
+            at: now_secs(),
+            tracks: saved,
+            expected: album.tracks.len(),
+        };
+        idx.albums.insert(album.info.url.clone(), entry.clone());
+        if let Some(u) = &album.info.page_album_url {
+            idx.albums.insert(u.clone(), entry.clone());
+        }
+        for t in tracks {
+            if let Some(u) = &t.url {
+                idx.albums.insert(u.clone(), entry.clone());
+            }
+        }
+        save_index(root, &idx)
+    };
+    let cause = format!("{:#}", record().err()?);
+    diag::report("download", format_args!("{} is on disk but could not be added to the index: {cause}", dir.display()));
+    Some(cause)
 }

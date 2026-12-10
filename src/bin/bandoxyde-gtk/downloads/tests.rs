@@ -1,8 +1,18 @@
-use super::batch::album_message;
+use super::batch::{album_message, index_note};
 use super::*;
 
 fn summary() -> BatchSummary {
-    BatchSummary { downloaded: 12, skipped: 3, failed: 0, cancelled: false, aborted: None, partial: 0, failure: None, last_ok: None }
+    BatchSummary {
+        downloaded: 12,
+        skipped: 3,
+        failed: 0,
+        cancelled: false,
+        aborted: None,
+        partial: 0,
+        unindexed: 0,
+        failure: None,
+        last_ok: None,
+    }
 }
 
 #[test]
@@ -57,6 +67,19 @@ fn batch_with_partial_albums_or_failures_reports_the_errors() {
     assert!(s.message().starts_with("Download finished with errors") && s.message().contains("3 failed"));
     let s = BatchSummary { downloaded: 0, skipped: 0, cancelled: true, ..summary() };
     assert_eq!(s.message(), "Download cancelled: 0 album(s) downloaded.");
+}
+
+#[test]
+fn albums_missing_from_the_index_are_reported_but_not_counted_as_failed() {
+    let s = BatchSummary { unindexed: 2, ..summary() };
+    let expected = "Download finished with errors: 12 album(s) downloaded, 3 already present, 2 not added to the download index";
+    assert!(s.message().starts_with(expected));
+    assert!(!s.message().contains("failed"));
+    // A single album keeps its own message, which carries the note.
+    let one = format!("“T” downloaded: /x (3 mp3 track(s)){}", index_note("disk full"));
+    let s = BatchSummary { downloaded: 1, skipped: 0, unindexed: 1, last_ok: Some(one.clone()), ..summary() };
+    assert_eq!(s.message(), one);
+    assert!(one.contains("not added to the download index (disk full)"));
 }
 
 #[test]
