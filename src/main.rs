@@ -23,6 +23,7 @@ const DEFAULT_FEED_PAGES: u32 = 1;
 
 const USAGE: &str = "usage:
   bandoxyde <album or track url>                 play an album
+  bandoxyde --version                            show the version
   bandoxyde login [--force]                      save the “identity” cookie copied from the browser (keyring)
   bandoxyde account [--debug] [--count N]        show the account, the collection and the wishlist
   bandoxyde playlists [--count N]                list the connected account's playlists (private + public)
@@ -65,6 +66,10 @@ fn main() -> Result<()> {
     match args.first().map(String::as_str) {
         None | Some("-h") | Some("--help") => {
             println!("{USAGE}");
+            Ok(())
+        }
+        Some("-V") | Some("--version") => {
+            println!("bandoxyde {}", env!("CARGO_PKG_VERSION"));
             Ok(())
         }
         Some("info") => info_cmd(required_arg(&args, 1, "info")?),
