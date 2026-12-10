@@ -110,7 +110,7 @@ pub(crate) fn handle_local_action(ui: &Ui, download_local: &Rc<dyn Fn(String, Ve
 /// “Rename” dialog of a local playlist.
 fn rename_playlist_dialog(window: &adw::ApplicationWindow, ev_tx: &async_channel::Sender<Event>, old: &str) {
     let entry = gtk::Entry::builder().placeholder_text("New name").text(old).build();
-    let d = action_dialog(window, &format!("Rename “{old}”"), "", "Rename", adw::ResponseAppearance::Suggested);
+    let d = action_dialog(&format!("Rename “{old}”"), "", "Rename", adw::ResponseAppearance::Suggested);
     d.set_extra_child(Some(&entry));
     d.set_default_response(Some(RESP_CONFIRM)); // Enter confirms the typed name (the other dialogs have “Cancel” as default)
     let old = old.to_string();
@@ -141,7 +141,7 @@ fn rename_playlist_dialog(window: &adw::ApplicationWindow, ev_tx: &async_channel
             }
         ),
     );
-    d.present();
+    d.present(Some(window));
 }
 
 /// Runs an operation on the local playlist files (`op`: read, lock, write) in a thread, so as to

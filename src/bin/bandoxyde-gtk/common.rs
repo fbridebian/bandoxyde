@@ -61,16 +61,10 @@ pub(crate) const RESP_CONFIRM: &str = "confirm";
 
 /// Two-response dialog, not yet shown: “Cancel” (`RESP_CANCEL`, close response and default response)
 /// and `action` (`RESP_CONFIRM`, with the `appearance` look: `Destructive` for a deletion, `Suggested` otherwise). `body` may
-/// be empty. The caller adds what it wants (`set_extra_child`, `connect_response`) then calls `present`; with no special need,
-/// `confirm_dialog` does it all.
-pub(crate) fn action_dialog(
-    parent: &impl IsA<gtk::Window>,
-    heading: &str,
-    body: &str,
-    action: &str,
-    appearance: adw::ResponseAppearance,
-) -> adw::MessageDialog {
-    let dialog = adw::MessageDialog::builder().transient_for(parent).heading(heading).body(body).build();
+/// be empty. The caller adds what it wants (`set_extra_child`, `connect_response`) then calls `present(Some(parent))` (an
+/// `adw::Dialog` takes its parent when presented, not before); with no special need, `confirm_dialog` does it all.
+pub(crate) fn action_dialog(heading: &str, body: &str, action: &str, appearance: adw::ResponseAppearance) -> adw::AlertDialog {
+    let dialog = adw::AlertDialog::builder().heading(heading).body(body).build();
     dialog.add_responses(&[(RESP_CANCEL, "Cancel"), (RESP_CONFIRM, action)]);
     dialog.set_response_appearance(RESP_CONFIRM, appearance);
     dialog.set_default_response(Some(RESP_CANCEL));
@@ -82,20 +76,20 @@ pub(crate) fn action_dialog(
 /// dialog does nothing. `on_confirm` runs on the interface thread: a long job or a disk access goes into a thread
 /// of `background.rs`.
 pub(crate) fn confirm_dialog(
-    parent: &impl IsA<gtk::Window>,
+    parent: &impl IsA<gtk::Widget>,
     heading: &str,
     body: &str,
     action: &str,
     appearance: adw::ResponseAppearance,
     on_confirm: impl Fn() + 'static,
 ) {
-    let dialog = action_dialog(parent, heading, body, action, appearance);
+    let dialog = action_dialog(heading, body, action, appearance);
     dialog.connect_response(None, move |_, resp| {
         if resp == RESP_CONFIRM {
             on_confirm();
         }
     });
-    dialog.present();
+    dialog.present(Some(parent));
 }
 
 #[cfg(test)]

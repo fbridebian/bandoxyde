@@ -6,7 +6,7 @@ exploration, offline mode and MPRIS. A graphical interface (`bandoxyde-gtk`) and
 ## Installation
 
 Bandoxyde is built from source with Rust. You need: **Rust ≥ 1.89** (`rust-version` of `Cargo.toml`; the provided `Cargo.lock` is in format 4),
-the development headers of **ALSA**, **GTK ≥ 4.12**, **libadwaita ≥ 1.4** and **libdbus**, as well as `pkg-config` and a C compiler.
+the development headers of **ALSA**, **GTK ≥ 4.12**, **libadwaita ≥ 1.5** and **libdbus**, as well as `pkg-config` and a C compiler.
 Without the graphical interface (terminal client only): `cargo build --release --no-default-features`, only ALSA and libdbus are then needed.
 
 The principle is the same everywhere: (1) install the packages, (2) check `rustc --version` (≥ 1.89), (3) build, (4) copy the binaries
@@ -30,7 +30,7 @@ The repositories' `rustc`/`cargo` (1.93) are fine, as are GTK 4 and libadwaita 1
     rustc --version                                                   # must show 1.89 or newer
     cargo build --release
 
-### Fedora 44
+### Fedora 45
     sudo dnf install gcc pkgconf-pkg-config git rust cargo alsa-lib-devel gtk4-devel libadwaita-devel dbus-devel
     rustc --version                                                   # must show 1.89 or newer (otherwise: rustup, as on Ubuntu 24.04)
     cargo build --release

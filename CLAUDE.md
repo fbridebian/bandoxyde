@@ -26,7 +26,7 @@ Only run `cargo fmt --check` and `bash scripts/check-docs.sh`: neither of them c
     bash scripts/check-docs.sh                   # doc ↔ code, without compiling: quoted constants, modules, CLI subcommands, language (English only), file size (warning)
     xvfb-run -a dbus-run-session -- bash scripts/smoke-gui.sh   # interface smoke test (`make smoke`)
 
-- Prerequisites: Rust ≥ 1.89, ALSA headers, GTK ≥ 4.12, libadwaita ≥ 1.4, libdbus, `pkg-config`. Without the interface:
+- Prerequisites: Rust ≥ 1.89, ALSA headers, GTK ≥ 4.12, libadwaita ≥ 1.5, libdbus, `pkg-config`. Without the interface:
   `--no-default-features` (the GTK binary requires the `gui` feature, see `Cargo.toml`).
 - The lints are in `Cargo.toml` (`[lints]`) and `clippy.toml`: `cargo clippy --all-targets` is enough, without a flag. `unsafe_code`, `clippy::unwrap_used`
   and `clippy::expect_used` are denied (allowed in tests): propagate the error with `?` / `context`, or rephrase so that the case cannot arise.
@@ -66,8 +66,8 @@ Only run `cargo fmt --check` and `bash scripts/check-docs.sh`: neither of them c
   pages receive this copy as a parameter (`cfg: &Config`, `Config::effective_download_dir`). No `config::load()` or `config::download_dir()` in a
   `build_*` or in a GTK-thread handler: a background thread reads them (`make_rebuild_albums`), the result comes back through an `Event`.
 - Errors: `anyhow`, shown to the user with `err_text` (`common.rs`, = `format!("{e:#}")`): `.map_err(err_text)`.
-- Confirmation dialog (“Cancel” and one action): `confirm_dialog(parent, title, text, label, appearance, action)` (`common.rs`); `action_dialog`
-  when the dialog carries a field or another handler (rename). No copied `adw::MessageDialog::builder()`: “Cancel” is already the
+- Confirmation dialog (“Cancel” and one action): `confirm_dialog(parent, title, text, label, appearance, action)` (`common.rs`); `action_dialog(title, text, label, appearance)` (no parent: it is given to `present(Some(parent))`)
+  when the dialog carries a field or another handler (rename). No copied `adw::AlertDialog::builder()`: “Cancel” is already the
   default and close response there, the action is `Destructive` for a deletion, `Suggested` otherwise.
 - Background work in the GTK binary: the main thread never blocks, and each case has its helper in `background.rs` (`spawn_event`,
   `spawn_events`, `spawn_guarded` / `DoneGuard`, `spawn_then`, `spawn_save`), never a hand-written `thread::spawn` (except the long workers that `THREADS.md` lists). The choice of helper
@@ -96,14 +96,14 @@ Only run `cargo fmt --check` and `bash scripts/check-docs.sh`: neither of them c
   lists them. The `mod.rs` explicitly re-exports the public names
   (the paths used elsewhere do not change); `ARCHITECTURE.md`, the map below and the other pages that cite the old file are
   updated in the same patch.
-- **Compatibility floor: Ubuntu 24.04 LTS (GTK 4.14, libadwaita 1.5).** Some APIs are deprecated in newer libraries but are **kept on
-  purpose** so that the app still builds and runs there: `adw::MessageDialog` (`common.rs`: `confirm_dialog`, `action_dialog`),
-  `adw::AboutWindow` and `adw::PreferencesWindow` (`dialogs.rs`), all deprecated since libadwaita 1.6. Do not migrate them (to
-  `AlertDialog`, `AboutDialog`, `PreferencesDialog`…), do not report them as findings, and do not add `#[allow(deprecated)]`: the
-  `gtk`/`adw` crate features in `Cargo.toml` (`v4_12`, `v1_4`) are what keep the build warning-free, so do not raise them without
-  deciding to drop Ubuntu 24.04. The same reasoning applies to Rust: stay within `rust-version` (see the comment on `fetch_update` in
-  `infocache.rs`). A newer API is only adopted if it exists on 24.04 or if its use is guarded; the decision is the person's, and
-  `docs/AUDIT.md` (“Deprecated API kept on purpose”) tracks the exceptions.
+- **Compatibility floor: Ubuntu 24.04 LTS (GTK 4.14, libadwaita 1.5).** The `gtk`/`adw` crate features in `Cargo.toml` (`v4_12`, `v1_5`) are
+  what keep the build warning-free *and* what keep the binary loadable on 24.04: do not raise them without deciding to drop it. Raising
+  `adw` to `v1_6` or more makes the binary need that libadwaita at run time (a different build machine does not change that) and marks
+  the 1.5 dialog classes deprecated again. The dialogs are the `adw::Dialog` family (1.5): `adw::AlertDialog` (`common.rs`:
+  `confirm_dialog`, `action_dialog`), `adw::AboutDialog` and `adw::PreferencesDialog` (`dialogs.rs`); they are presented with
+  `present(Some(parent))`. Do not go back to `MessageDialog`, `AboutWindow` or `PreferencesWindow`, and do not add `#[allow(deprecated)]`.
+  Rust is separate: `rust-version` only matters to whoever compiles (see the comment on `fetch_update` in `infocache.rs`), not to the
+  binary. A newer GTK/libadwaita API is only adopted if it exists on 24.04 or if its use is guarded; the decision is the person's.
 
 ## Quick map: need → file
 | Need | Where |

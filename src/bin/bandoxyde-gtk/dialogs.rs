@@ -261,11 +261,9 @@ pub(crate) fn show_login(window: &adw::ApplicationWindow, ev_tx: async_channel::
     dlg.cookie_row.grab_focus();
 }
 
-/// “About” window.
+/// “About” dialog.
 pub(crate) fn show_about(window: &adw::ApplicationWindow) {
-    let about = adw::AboutWindow::builder()
-        .transient_for(window)
-        .modal(true)
+    let about = adw::AboutDialog::builder()
         .application_name(APP_NAME)
         .application_icon(APP_ID)
         .version(env!("CARGO_PKG_VERSION"))
@@ -273,7 +271,7 @@ pub(crate) fn show_about(window: &adw::ApplicationWindow) {
         .license_type(gtk::License::Custom)
         .license("0BSD license (BSD Zero Clause): free use, copying, modification and redistribution, without condition.")
         .build();
-    about.present();
+    about.present(Some(window));
 }
 
 /// Keyboard shortcuts of the main window, by group: (keys, action).
@@ -290,7 +288,7 @@ const SHORTCUTS: [(&str, &[(&str, &str)]); 2] = [
     ),
 ];
 
-/// “Keyboard shortcuts” window: one group per theme, one row per shortcut (keys on the right, `keycap` style of `style.css`).
+/// “Keyboard shortcuts” dialog: one group per theme, one row per shortcut (keys on the right, `keycap` style of `style.css`).
 pub(crate) fn show_shortcuts(window: &adw::ApplicationWindow) {
     let page = adw::PreferencesPage::new();
     for (title, shortcuts) in SHORTCUTS {
@@ -305,14 +303,8 @@ pub(crate) fn show_shortcuts(window: &adw::ApplicationWindow) {
         }
         page.add(&group);
     }
-    let win = adw::PreferencesWindow::builder()
-        .transient_for(window)
-        .modal(true)
-        .title("Keyboard shortcuts")
-        .search_enabled(false)
-        .default_width(520)
-        .default_height(480)
-        .build();
-    win.add(&page);
-    win.present();
+    let dialog =
+        adw::PreferencesDialog::builder().title("Keyboard shortcuts").search_enabled(false).content_width(520).content_height(480).build();
+    dialog.add(&page);
+    dialog.present(Some(window));
 }

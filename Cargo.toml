@@ -28,7 +28,7 @@ rpassword = "7"
 async-channel = { version = "2", optional = true }
 mpris-server = { version = "0.8.1", optional = true }
 gtk = { package = "gtk4", version = "0.10", features = ["v4_12"], optional = true }
-adw = { package = "libadwaita", version = "0.8", features = ["v1_4"], optional = true }
+adw = { package = "libadwaita", version = "0.8", features = ["v1_5"], optional = true }
 rodio = { version = "0.19", default-features = false, features = ["symphonia-mp3"] }
 unicode-normalization = "0.1"
 serde = { version = "1", features = ["derive"] }

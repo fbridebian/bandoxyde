@@ -32,4 +32,4 @@ step-by-step recipes: `docs/RECIPES.md`).
   `sync_header_buttons(ui)` in `info_header.rs`. Call it again after any change of displayed album, of list (wishlist,
   collection) or of disk (download, deletion, other folder). Do not set these buttons by hand (`set_sensitive`,
   `set_wish_state`, `set_download_state` are internal details of `info_header.rs`).
-- Deprecated libadwaita classes (`adw::MessageDialog`, `adw::AboutWindow`, `adw::PreferencesWindow`) are used on purpose, for Ubuntu 24.04 LTS (libadwaita 1.5): see `CLAUDE.md`, “Conventions”. Do not migrate them in passing.
+- Dialogs are the `adw::Dialog` family of libadwaita 1.5 (`AlertDialog`, `AboutDialog`, `PreferencesDialog`), presented with `present(Some(parent))`: they are not separate windows (inside the window, or a bottom sheet when it is narrow). Do not raise the `adw` feature above `v1_5` without dropping Ubuntu 24.04: see `CLAUDE.md`, “Conventions”.
