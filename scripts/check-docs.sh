@@ -32,7 +32,7 @@ names=$(grep -ohE '`[A-Z][A-Z0-9_]{3,}`' "${DOCS[@]}" | tr -d '`' | sort -u)
 for n in $names; do
   case "$IGNORED" in *" $n "*) continue ;; esac
   if grep -rqE "(const|static)( mut)? $n\b" src; then continue; fi
-  if grep -rqF "\"$n\"" src; then continue; fi # variable d'environnement (`BANDOXYDE_DEBUG`…)
+  if grep -rqF "\"$n\"" src; then continue; fi # environment variable (`BANDOXYDE_DEBUG`…)
   problem "“$n” is quoted in the docs but does not exist in src/ (constant renamed or removed?)"
 done
 

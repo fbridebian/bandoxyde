@@ -5,7 +5,7 @@
 
 help:
 	@echo "make check   fmt-check + clippy + test + docs (the complete verification, without the smoke test)"
-	@echo "make fmt      applique rustfmt"
+	@echo "make fmt      apply rustfmt"
 	@echo "make docs     doc <-> code consistency, without compiling (scripts/check-docs.sh)"
 	@echo "make smoke    GUI smoke test (builds in debug, then xvfb-run + dbus-run-session)"
 
