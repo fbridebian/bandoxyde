@@ -137,11 +137,18 @@ pub(crate) fn build_offline_page(
         dir,
         move |b| {
             let dir = dir.borrow().clone();
-            if !dir.is_dir() {
-                let _ = ev_tx.try_send(Event::Info("The download folder will be created on the first download.".into()));
-                return;
-            }
-            open_folder(b.root().and_downcast::<gtk::Window>().as_ref(), &ev_tx, &dir);
+            let (window, ev_tx) = (b.root().and_downcast::<gtk::Window>(), ev_tx.clone());
+            // The folder may be on a NAS: the test runs in the background, never in the GTK thread.
+            spawn_then(
+                move || (dir.is_dir(), dir),
+                move |found| match found {
+                    Some((true, dir)) => open_folder(window.as_ref(), &ev_tx, &dir),
+                    Some((false, _)) => {
+                        let _ = ev_tx.try_send(Event::Info("The download folder will be created on the first download.".into()));
+                    }
+                    None => {}
+                },
+            );
         }
     ));
 

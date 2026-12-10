@@ -40,9 +40,16 @@ pub(crate) fn search_cmd(args: &[String]) -> Result<()> {
 /// An artist's albums and tracks: `bandoxyde artist <artist-url> [name]` (`#music-grid` of their page).
 pub(crate) fn artist_cmd(args: &[String]) -> Result<()> {
     let Some(url) = args.first() else { bail!("usage: bandoxyde artist <artist-url> [name]") };
-    let name = args.get(1).map(String::as_str).unwrap_or("artist");
+    let name = args.get(1).map(String::as_str).unwrap_or("");
     let hits = discover::artist_albums(url, name)?;
-    println!("{} release(s) by “{}”:", hits.len(), name);
+    if name.is_empty() {
+        println!("{} release(s):", hits.len());
+        if hits.is_empty() {
+            println!("(nothing on the artist page: add the artist's name to also search by name)");
+        }
+    } else {
+        println!("{} release(s) by “{}”:", hits.len(), name);
+    }
     for h in &hits {
         println!("- [{}] {}\n    {}", h.kind.label(), h.name, h.url);
     }
@@ -73,7 +80,10 @@ fn parse_discover_args(args: &[String]) -> DiscoverArgs {
             "--legacy" => legacy = true,
             "--sort" => {
                 i += 1;
-                p.sort = args.get(i).cloned().unwrap_or_else(|| "top".into());
+                // Only a slug of `SORTS` goes to the server; anything else keeps the default.
+                if let Some((slug, _)) = args.get(i).and_then(|a| discover::SORTS.iter().find(|(slug, _)| slug == a)) {
+                    p.sort = slug.to_string();
+                }
             }
             "--tag" => {
                 i += 1;
@@ -107,6 +117,17 @@ fn parse_discover_args(args: &[String]) -> DiscoverArgs {
     DiscoverArgs { params: p, loc, days, raw, legacy }
 }
 
+/// Raw discover_web response of page `p.page`. The pages are reached by cursor: those before it are requested one by one.
+fn raw_discover_page(p: &discover::DiscoverParams) -> Result<String> {
+    let mut cursor = "*".to_string();
+    for page in 0..p.page {
+        let (_, next) = discover::discover_web(p, &cursor)?;
+        let Some(next) = next else { bail!("no page {}: the last one is page {page}", p.page) };
+        cursor = next;
+    }
+    discover::discover_web_raw(p, &cursor)
+}
+
 /// Bandcamp discover: `bandoxyde discover [genre] [--sort new|top] [--tag x] [--loc text] [--days N] [--page N] [--raw] [--legacy]`
 /// (--raw: raw discover_web response; --legacy: old API only)
 /// The --loc and --days filters are applied client-side (location_text / release date).
@@ -114,7 +135,7 @@ pub(crate) fn discover_cmd(args: &[String]) -> Result<()> {
     let DiscoverArgs { params: p, loc, days, raw, legacy } = parse_discover_args(args);
     if raw {
         // Raw discover_web response: used to check the real API format.
-        println!("{}", discover::discover_web_raw(&p, "*")?);
+        println!("{}", raw_discover_page(&p)?);
         return Ok(());
     }
     let page = if legacy { discover::discover(&p)? } else { discover::discover_auto(&p)? };
@@ -182,6 +203,15 @@ mod tests {
         assert_eq!(d.loc, "Saint Étienne");
         assert_eq!(d.days, 7);
         assert!(d.raw && !d.legacy);
+    }
+
+    #[test]
+    fn discover_unknown_sort_keeps_the_default() {
+        let d = parse_discover_args(&args(&["--sort", "recent", "--legacy"]));
+        assert_eq!(d.params.sort, discover::DEFAULT_SORT);
+        // The refused value is consumed: it is not read as the genre.
+        assert_eq!(d.params.genre, "all");
+        assert!(d.legacy);
     }
 
     #[test]

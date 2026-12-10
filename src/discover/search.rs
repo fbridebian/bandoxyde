@@ -66,9 +66,15 @@ pub fn parse_search(raw: &str) -> Result<Vec<SearchHit>> {
 /// 1. the `#music-grid` grid of their `/music` page (`/album/` and `/track/` links);
 /// 2. fallback: global search filtered to the releases of that band name — some artist
 ///    pages redirect (303) to a featured album, without a grid.
+///
+/// Without a name (`artist` empty) there is no fallback: the grid alone, and the page's loading error is returned.
 pub fn artist_albums(url: &str, artist: &str) -> Result<Vec<SearchHit>> {
     let music_url = format!("{}/music", url.trim_end_matches('/'));
-    if let Ok(html) = bandcamp::fetch_page(&music_url, None) {
+    let page = bandcamp::fetch_page(&music_url, None);
+    if artist.trim().is_empty() {
+        return Ok(parse_artist_albums(&page?, &music_url, ""));
+    }
+    if let Ok(html) = page {
         let hits = parse_artist_albums(&html, &music_url, artist);
         if !hits.is_empty() {
             return Ok(hits);

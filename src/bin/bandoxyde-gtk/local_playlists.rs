@@ -263,27 +263,31 @@ pub(crate) fn add_local_popover_multi(
 }
 
 /// Adds the pages `urls` to the local playlist `name` (created if absent). One page: simple message; several
-/// (an artist's albums): one request per page, spaced by the minimum request pacing, and a summary.
+/// (an artist's albums): one request per page, separated by `bandcamp::bulk_pause`, then a single write for the whole batch, and a
+/// summary.
 fn add_urls(name: &str, urls: &[String], identity: Option<&str>) -> anyhow::Result<String> {
     if let [url] = urls {
         let e = offline_playlists::entry_from_url(url, identity)?;
         let added = offline_playlists::add_entry(name, e, true)?;
         return Ok(if added { format!("Added to “{name}”") } else { format!("Already in “{name}”") });
     }
-    let (mut added, mut already, mut failed, mut last_err) = (0_usize, 0_usize, 0_usize, None);
-    for url in urls {
-        match offline_playlists::entry_from_url(url, identity).and_then(|e| offline_playlists::add_entry(name, e, true)) {
-            Ok(true) => added += 1,
-            Ok(false) => already += 1,
+    let (mut entries, mut failed, mut last_err) = (vec![], 0_usize, None);
+    for (i, url) in urls.iter().enumerate() {
+        if i > 0 {
+            bandcamp::bulk_pause();
+        }
+        match offline_playlists::entry_from_url(url, identity) {
+            Ok(e) => entries.push(e),
             Err(e) => {
                 failed += 1;
                 last_err = Some(e);
             }
         }
     }
-    if let (0, 0, Some(e)) = (added, already, last_err) {
+    if let (true, Some(e)) = (entries.is_empty(), last_err) {
         return Err(e);
     }
+    let (added, already) = offline_playlists::add_entries(name, entries, true)?;
     let mut msg = format!("{added} album(s) added to “{name}”");
     if already > 0 {
         msg.push_str(&format!(", {already} already present"));

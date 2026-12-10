@@ -9,7 +9,7 @@
 //! Contents (public names are re-exported explicitly below):
 //! - here: `LocalEntry` / `LocalPlaylist` / `LocalDb`, reading the file (`load`; its writing is private and goes through `ops.rs`,
 //!   under lock), `album_urls`;
-//! - `ops.rs`: create, add, remove, move, rename and read (`create`, `add_entry`, `remove_entry`, `move_entry`,
+//! - `ops.rs`: create, add, remove, move, rename and read (`create`, `add_entry`, `add_entries`, `remove_entry`, `move_entry`,
 //!   `move_playlist`, `remove_playlist`, `rename`, `get`) ;
 //! - `resolve.rs`: `entry_from_url` (page → entry) and `load_as_album` (playlist → playable tracks, pages reloaded in parallel).
 
@@ -24,7 +24,7 @@ mod resolve;
 #[cfg(test)]
 mod tests;
 
-pub use ops::{add_entry, create, get, move_entry, move_playlist, remove_entry, remove_playlist, rename, MoveDir};
+pub use ops::{add_entries, add_entry, create, get, move_entry, move_playlist, remove_entry, remove_playlist, rename, MoveDir};
 pub use resolve::{entry_from_url, load_as_album};
 
 /// Album pages to download for the `entries` of a local playlist: the album of an “album” entry, the original album of a

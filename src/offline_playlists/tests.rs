@@ -1,12 +1,15 @@
 //! Tests of the local playlists (JSON file in a temporary folder; the network tests are `#[ignore]`).
 
-use super::ops::{add_entry_in, create_in, get_in, move_entry_in, move_playlist_in, remove_entry_in, remove_playlist_in, rename_in};
+use super::ops::{
+    add_entries_in, add_entry_in, create_in, get_in, move_entry_in, move_playlist_in, remove_entry_in, remove_playlist_in, rename_in,
+};
 use super::resolve::{assemble, entry_from_url, load_as_album_in};
 use super::*;
 use crate::bandcamp::{Album, AlbumInfo, Release, Track};
 
-fn temp_base() -> PathBuf {
-    let d = std::env::temp_dir().join(format!("bandoxyde-test-local-{}", std::process::id()));
+/// One folder per test (`name`): tests run in parallel in the same process, so a shared folder would be wiped by another one.
+fn temp_base(name: &str) -> PathBuf {
+    let d = std::env::temp_dir().join(format!("bandoxyde-test-local-{name}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&d);
     d
 }
@@ -51,7 +54,7 @@ fn concurrent_additions_lose_nothing() {
 
 #[test]
 fn crud_round_trip() {
-    let base = temp_base();
+    let base = temp_base("crud");
     // Empty base at the start.
     assert!(load_in(&base).unwrap().playlists.is_empty());
 
@@ -219,7 +222,7 @@ fn assembling_a_playlist() {
 #[ignore = "network: cargo test -- --ignored"]
 fn network_loading_a_local_playlist() {
     // Network required (ignored by default): parallel resolution of a local playlist.
-    let base = temp_base();
+    let base = temp_base("resolve");
     create_in(&base, "mix").unwrap();
     add_entry_in(&base, "mix", entry_from_url("https://noah390.bandcamp.com/track/lacunae", None).unwrap(), true).unwrap();
     add_entry_in(&base, "mix", entry_from_url("https://noah390.bandcamp.com/album/lacunae", None).unwrap(), true).unwrap();
@@ -264,4 +267,20 @@ fn json_format_of_the_entry_kind() {
     // An unknown kind is refused, as with the old `EntryKind`.
     let bad = r#"{"kind":"artist","url":"u","title":"T","artist":"A"}"#;
     assert!(serde_json::from_str::<LocalEntry>(bad).is_err());
+}
+
+#[test]
+fn add_entries_writes_once_and_counts_duplicates() {
+    let base = temp_base("batch");
+    let a = entry("https://a.bandcamp.com/album/a");
+    let b = entry("https://a.bandcamp.com/album/b");
+    // The playlist is created on the fly; `a` is repeated inside the batch.
+    let got = add_entries_in(&base, "mix", vec![a.clone(), b, a.clone()], true).unwrap();
+    assert_eq!(got, (2, 1));
+    assert_eq!(load_in(&base).unwrap().playlists[0].entries.len(), 2);
+    // Everything is already there: nothing added, still a success.
+    assert_eq!(add_entries_in(&base, "mix", vec![a], true).unwrap(), (0, 1));
+    // Unknown playlist without `create_if_missing`: refused.
+    assert!(add_entries_in(&base, "nope", vec![entry("https://a.bandcamp.com/album/c")], false).is_err());
+    let _ = fs::remove_dir_all(&base);
 }

@@ -112,10 +112,11 @@ fn run_command(player: &mut Player, cmd: &str) -> Result<bool> {
             Ok(false) => println!("Last track."),
             Err(e) => println!("{e:#}"),
         },
-        "b" => {
-            player.previous()?;
-            announce(player);
-        }
+        // Like `n`: an unreadable stream prints its error and the player keeps running.
+        "b" => match player.previous() {
+            Ok(()) => announce(player),
+            Err(e) => println!("{e:#}"),
+        },
         "s" => {
             let on = player.toggle_shuffle();
             println!("Shuffle: {}", if on { "on" } else { "off" });
@@ -130,10 +131,10 @@ fn run_command(player: &mut Player, cmd: &str) -> Result<bool> {
         other if other.starts_with("l ") => list_queue(player, other[2..].trim()),
         "q" => return Ok(false),
         other => match other.parse::<usize>() {
-            Ok(n) if n >= 1 && n <= player.queue().len() => {
-                player.play_index(n - 1)?;
-                announce(player);
-            }
+            Ok(n) if n >= 1 && n <= player.queue().len() => match player.play_index(n - 1) {
+                Ok(()) => announce(player),
+                Err(e) => println!("{e:#}"),
+            },
             _ => println!("{HELP}"),
         },
     }

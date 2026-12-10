@@ -23,7 +23,7 @@ pub(crate) fn local_cmd(args: &[String]) -> Result<()> {
         "list" | "ls" => local_list(),
         "new" => local_new(args),
         "add" => local_add(args),
-        "rename" | "mv" => local_rename(args),
+        "rename" => local_rename(args),
         "rm" => local_rm(args),
         "del" => local_del(args),
         "play" => local_play(args),

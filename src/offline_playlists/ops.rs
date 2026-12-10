@@ -23,7 +23,9 @@ pub fn create(name: &str) -> Result<()> {
     create_in(&config_base()?, name)
 }
 
-pub(super) fn add_entry_in(base: &Path, name: &str, entry: LocalEntry, create_if_missing: bool) -> Result<bool> {
+/// Adds `entries` to the playlist `name` in one read → modify → write cycle (a single durable write). Returns
+/// `(added, already_there)`: an address already in the playlist, or repeated in `entries`, counts as already there.
+pub(super) fn add_entries_in(base: &Path, name: &str, entries: Vec<LocalEntry>, create_if_missing: bool) -> Result<(usize, usize)> {
     let name = clean_name(name)?;
     let _guard = crate::fsutil::store_lock();
     let mut db = load_in(base)?;
@@ -36,12 +38,29 @@ pub(super) fn add_entry_in(base: &Path, name: &str, entry: LocalEntry, create_if
     let Some(pl) = db.playlists.iter_mut().find(|p| p.name == name) else {
         bail!("playlist “{name}” not found"); // created just above if missing
     };
-    if pl.entries.iter().any(|e| e.url == entry.url) {
-        return Ok(false); // no duplicate
+    let (mut added, mut already) = (0, 0);
+    for entry in entries {
+        if pl.entries.iter().any(|e| e.url == entry.url) {
+            already += 1; // no duplicate
+        } else {
+            pl.entries.push(entry);
+            added += 1;
+        }
     }
-    pl.entries.push(entry);
-    save_in(base, &db)?;
-    Ok(true)
+    if added > 0 {
+        save_in(base, &db)?;
+    }
+    Ok((added, already))
+}
+
+/// Adds several entries to a playlist with a single write. Returns `(added, already_there)`.
+/// With `create_if_missing`, the playlist is created if it does not exist.
+pub fn add_entries(name: &str, entries: Vec<LocalEntry>, create_if_missing: bool) -> Result<(usize, usize)> {
+    add_entries_in(&config_base()?, name, entries, create_if_missing)
+}
+
+pub(super) fn add_entry_in(base: &Path, name: &str, entry: LocalEntry, create_if_missing: bool) -> Result<bool> {
+    Ok(add_entries_in(base, name, vec![entry], create_if_missing)?.0 > 0)
 }
 
 /// Adds an entry to a playlist. `Ok(false)` = the URL was already there.

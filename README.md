@@ -199,7 +199,7 @@ Seven tabs (Ctrl+1 … Ctrl+7). The detail of each one (buttons, filters, contex
     bandoxyde artist <artist-url> [name] # albums and tracks of an artist (grid of their Bandcamp page)
     bandoxyde discover [genre] [--sort new|top] [--tag x] [--loc text] [--days N] [--page N]
                                         # Bandcamp discover (discover_web, fallback to the old API); --loc and --days filter client-side
-    bandoxyde discover <genre> --raw     # raw JSON response of discover_web (to check the API format)
+    bandoxyde discover <genre> --raw     # raw JSON response of discover_web (to check the API format); --page N applies
     bandoxyde discover <genre> --legacy  # forces the old discover/2/get API
 
 The cookie is stored in the system keyring (Secret Service: GNOME Keyring, KWallet, KeePassXC…).
