@@ -1,4 +1,4 @@
-# Style proche du code existant (lignes longues, petites structures sur une ligne).
+# Style close to the existing code (long lines, small structures on one line).
 edition = "2021"
 max_width = 140
 use_small_heuristics = "Max"

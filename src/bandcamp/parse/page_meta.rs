@@ -1,5 +1,5 @@
-//! Métadonnées de la page hors `data-tralbum` : bloc JSON-LD (`parse_ld` : date, image, mots-clés) et balises `<meta>` (`meta_content`).
-//! Aucun accès réseau.
+//! Page metadata outside `data-tralbum`: JSON-LD block (`parse_ld`: date, image, keywords) and `<meta>` tags (`meta_content`).
+//! No network access.
 
 use crate::bandcamp::html::extract_attr;
 
@@ -11,7 +11,7 @@ pub(super) struct LdInfo {
     pub(super) keys: Vec<String>,
 }
 
-/// Bloc JSON-LD (`<script type="application/ld+json">`) : date, image et mots-clés.
+/// JSON-LD block (`<script type="application/ld+json">`): date, image and keywords.
 pub(super) fn parse_ld(html: &str) -> LdInfo {
     use serde_json::Value;
     let mut out = LdInfo::default();
@@ -42,7 +42,7 @@ pub(super) fn parse_ld(html: &str) -> LdInfo {
     out
 }
 
-/// Contenu d'une balise `<meta property="…" content="…">`.
+/// Content of a `<meta property="…" content="…">` tag.
 pub(super) fn meta_content(html: &str, property: &str) -> Option<String> {
     let needle = format!("\"{property}\"");
     let mut rest = html;

@@ -1,23 +1,23 @@
-//! Texte de recherche : `fold` (minuscules et sans accents) et `words_match` (tous les mots d'une requête sont présents). Partagé par les
-//! listes du compte, la recherche, les tags, les téléchargés et l'Explorer ; ne dépend d'aucun autre module de l'appli.
-//! Aussi le format des durées (`fmt_duration`), commun au client terminal et à l'interface.
+//! Search text: `fold` (lowercase, accents removed) and `words_match` (every word of a query is present). Shared by the
+//! account lists, search, tags, downloaded albums and the Explorer; depends on no other module of the app.
+//! Also the duration format (`fmt_duration`), common to the terminal client and the interface.
 
-/// Texte "de recherche" : minuscules et sans accents (« BÄRLIN » → « barlin », « numéro » → « numero »).
+/// "Search" text: lowercase and accent-free (“BÄRLIN” → “barlin”, “numéro” → “numero”).
 pub fn fold(s: &str) -> String {
     use unicode_normalization::{char::is_combining_mark, UnicodeNormalization};
     if s.is_ascii() {
-        return s.to_ascii_lowercase(); // cas courant : ni accents à retirer ni normalisation Unicode
+        return s.to_ascii_lowercase(); // common case: no accents to remove and no Unicode normalization needed
     }
     s.nfd().filter(|c| !is_combining_mark(*c)).collect::<String>().to_lowercase()
 }
 
-/// Vrai si `folded_hay` contient chacun des mots de `folded_query` (les deux déjà passés par `fold`) ;
-/// une requête vide correspond à tout.
+/// True if `folded_hay` contains every word of `folded_query` (both already passed through `fold`);
+/// an empty query matches everything.
 pub fn words_match(folded_hay: &str, folded_query: &str) -> bool {
     folded_query.split_whitespace().all(|w| folded_hay.contains(w))
 }
 
-/// Durée en secondes → « m:ss » (une valeur négative est ramenée à 0).
+/// Duration in seconds → “m:ss” (a negative value is clamped to 0).
 pub fn fmt_duration(secs: f64) -> String {
     let s = secs.max(0.0) as u64;
     format!("{}:{:02}", s / 60, s % 60)
@@ -28,7 +28,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn duree_en_minutes_et_secondes() {
+    fn duration_in_minutes_and_seconds() {
         assert_eq!(fmt_duration(0.0), "0:00");
         assert_eq!(fmt_duration(59.9), "0:59");
         assert_eq!(fmt_duration(61.0), "1:01");
@@ -37,14 +37,14 @@ mod tests {
     }
 
     #[test]
-    fn fold_retire_accents_et_casse() {
+    fn fold_removes_accents_and_case() {
         assert_eq!(fold("BÄRLIN"), "barlin");
         assert_eq!(fold("Numéro 6 — Çà et là"), "numero 6 — ca et la");
         assert_eq!(fold("物の怪 (Mononoke)"), "物の怪 (mononoke)");
     }
 
     #[test]
-    fn mots_dans_le_desordre_et_requete_vide() {
+    fn words_out_of_order_and_empty_query() {
         let hay = fold("Resurrection Song BÄRLIN");
         assert!(words_match(&hay, ""));
         assert!(words_match(&hay, "barlin resurrection"));

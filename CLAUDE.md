@@ -1,143 +1,160 @@
-# Bandoxyde : consignes pour les agents de code
+# Bandoxyde: instructions for code agents
 
-Lecteur Bandcamp pour Linux : client terminal `bandoxyde` et interface GTK4/libadwaita `bandoxyde-gtk`. Le noyau (crate `bandoxyde`,
-`src/`) ne dépend pas de l'interface ; l'interface vit dans `src/bin/bandoxyde-gtk/`. La liste des modules est dans `ARCHITECTURE.md` :
-mets-la à jour si tu ajoutes, renommes ou supprimes un module (`scripts/check-docs.sh` signale un module oublié).
+Bandcamp player for Linux: terminal client `bandoxyde` and GTK4/libadwaita interface `bandoxyde-gtk`. The core (crate `bandoxyde`,
+`src/`) does not depend on the interface; the interface lives in `src/bin/bandoxyde-gtk/`. The module list is in `ARCHITECTURE.md`:
+keep it up to date if you add, rename or remove a module (`scripts/check-docs.sh` reports a forgotten module).
 
-## Livraison (prioritaire sur le reste du fichier)
-- **Ne compile pas de ton côté** : ni `cargo build`, `cargo clippy`, `cargo test`, ni `make check` / `make smoke`. La personne compile et teste
-  chez elle. Les seules vérifications à lancer sont celles qui ne compilent pas : `cargo fmt --check` (si `cargo` est présent) et
+## Delivery (takes priority over the rest of the file)
+- **Do not compile on your side**: no `cargo build`, `cargo clippy`, `cargo test`, nor `make check` / `make smoke`. The person compiles and tests
+  at their end. The only checks to run are the ones that do not compile: `cargo fmt --check` (if `cargo` is present) and
   `bash scripts/check-docs.sh`.
-- **Livre les modifications sous forme d'un fichier `.patch`** (diff unifié, chemins `a/…` et `b/…`, applicable depuis la racine du projet par
-  `git apply` ou `patch -p1`), et non en fichiers entiers. Nomme-le d'après le changement, mets-y aussi les mises à jour de documentation
-  (`README.md`, `ARCHITECTURE.md`…) et vérifie qu'il s'applique avec `patch -p1 --dry-run`.
-- Dis dans ta réponse que le code n'a pas été compilé : ne le présente pas comme vérifié.
+- **Deliver changes as a `.patch` file** (unified diff, `a/…` and `b/…` paths, applicable from the project root with
+  `git apply` or `patch -p1`), not as whole files. Name it after the change, include the documentation updates in it
+  (`README.md`, `ARCHITECTURE.md`…) and check that it applies with `patch -p1 --dry-run`.
+- Say in your reply that the code has not been compiled: do not present it as verified.
 
-## Vérifier avant de rendre
-`make check` enchaîne les quatre premières lignes ci-dessous et `scripts/check-docs.sh` (voir le `Makefile` ; `make help`). C'est la liste
-que **la personne** lance après avoir appliqué ton patch : toi, tu ne compiles pas (voir « Livraison »).
-Lance seulement `cargo fmt --check` et `bash scripts/check-docs.sh` : ni l'un ni l'autre ne compile.
+## Verify before handing in
+`make check` chains the first four lines below and `scripts/check-docs.sh` (see the `Makefile`; `make help`). This is the list
+that **the person** runs after applying your patch: you do not compile (see “Delivery”).
+Only run `cargo fmt --check` and `bash scripts/check-docs.sh`: neither of them compiles.
 
-    cargo fmt --check                            # style (rustfmt.toml : 140 colonnes) ; `cargo fmt` pour corriger
-    cargo clippy --all-targets -- -D warnings    # aucun avertissement toléré : supprime le code mort, ne le masque pas (voir exceptions)
-    cargo test                                   # sans réseau ; les tests `reseau_*` (`#[ignore]`) interrogent Bandcamp
-    cargo test sequence                          # un seul module : le filtre porte sur le chemin du test (`sequence::tests::…`)
-    cargo test --lib offline                     # noyau seul (crate `bandoxyde`) ; interface : `cargo test --bin bandoxyde-gtk filters`
-    bash scripts/check-docs.sh                   # doc ↔ code, sans compiler : constantes citées, modules, sous-commandes du CLI, tutoiement, taille des fichiers (avertissement)
-    xvfb-run -a dbus-run-session -- bash scripts/smoke-gui.sh   # test de fumée de l'interface (`make smoke`)
+    cargo fmt --check                            # style (rustfmt.toml: 140 columns); `cargo fmt` to fix
+    cargo clippy --all-targets -- -D warnings    # no warning tolerated: remove dead code, do not hide it (see exceptions)
+    cargo test                                   # without network; the `network_*` tests (`#[ignore]`) query Bandcamp
+    cargo test sequence                          # a single module: the filter applies to the test path (`sequence::tests::…`)
+    cargo test --lib offline                     # core only (crate `bandoxyde`); interface: `cargo test --bin bandoxyde-gtk filters`
+    bash scripts/check-docs.sh                   # doc ↔ code, without compiling: quoted constants, modules, CLI subcommands, language (English only), file size (warning)
+    xvfb-run -a dbus-run-session -- bash scripts/smoke-gui.sh   # interface smoke test (`make smoke`)
 
-- Prérequis : Rust ≥ 1.89, en-têtes ALSA, GTK ≥ 4.12, libadwaita ≥ 1.4, libdbus, `pkg-config`. Sans l'interface :
-  `--no-default-features` (le binaire GTK exige la feature `gui`, voir `Cargo.toml`).
-- Les lints sont dans `Cargo.toml` (`[lints]`) et `clippy.toml` : `cargo clippy --all-targets` suffit, sans drapeau. `unsafe_code`, `clippy::unwrap_used`
-  et `clippy::expect_used` sont refusés (permis dans les tests) : propage l'erreur avec `?` / `context`, ou reformule pour que le cas ne se présente pas.
-- Seules exceptions : `#![allow(clippy::result_large_err)]` dans `lib.rs` (`ureq::Error` pèse ~270 octets et ce type vient de la dépendance),
-  `#[allow(clippy::too_many_arguments)]` sur la boucle de lecture de `collection/workers.rs` et `#[allow(clippy::expect_used)]` sur les `Deref`
-  de `DoneGuard` (`guard.rs`, état présent sauf pendant `drop`). N'en ajoute pas d'autre : corrige le code.
-- Le projet ne contient aucun `unsafe` : le verrou inter-processus de `fsutil.rs` passe par `File::lock` de la bibliothèque standard.
-  Ne réintroduis pas d'appel système direct (`extern "C"`) : cherche d'abord l'équivalent dans `std`.
-- Ne modifie pas `Cargo.lock` à la main.
-- Tu ne compiles pas (voir « Livraison ») : dis-le, ne présente pas un code non compilé comme vérifié. `cargo fmt --check` et
-  `scripts/check-docs.sh` fonctionnent sans compiler. Pour la personne qui compile sans `rustup` (Rust versionné, `PATH`, première
-  compilation longue) : `docs/ENVIRONNEMENT.md`.
+- Prerequisites: Rust ≥ 1.89, ALSA headers, GTK ≥ 4.12, libadwaita ≥ 1.5, libdbus, `pkg-config`. Without the interface:
+  `--no-default-features` (the GTK binary requires the `gui` feature, see `Cargo.toml`).
+- The lints are in `Cargo.toml` (`[lints]`) and `clippy.toml`: `cargo clippy --all-targets` is enough, without a flag. `unsafe_code`, `clippy::unwrap_used`
+  and `clippy::expect_used` are denied (allowed in tests): propagate the error with `?` / `context`, or rephrase so that the case cannot arise.
+- The only exceptions: `#![allow(clippy::result_large_err)]` in `lib.rs` (`ureq::Error` weighs ~270 bytes and this type comes from the dependency),
+  `#[allow(clippy::too_many_arguments)]` on the reading loop of `collection/workers.rs` and `#[allow(clippy::expect_used)]` on the `Deref`s
+  of `DoneGuard` (`guard.rs`, state present except during `drop`). Do not add any other: fix the code.
+- The project contains no `unsafe`: the inter-process lock of `fsutil.rs` goes through the standard library's `File::lock`.
+  Do not reintroduce a direct system call (`extern "C"`): first look for the equivalent in `std`.
+- Do not edit `Cargo.lock` by hand.
+- You do not compile (see “Delivery”): say so, do not present uncompiled code as verified. `cargo fmt --check` and
+  `scripts/check-docs.sh` work without compiling. For the person who compiles without `rustup` (versioned Rust, `PATH`, long first
+  build): `docs/ENVIRONMENT.md`.
 
 ## Conventions
-- Tout est en français : commentaires, doc comments, messages de l'interface (tutoiement), README. Typographie française (« », …).
-- **Langue cible : le français**, pour tout le projet (noms de tests compris). Aucun nouveau commentaire, message ni nom de test en anglais. Noms de tests : en français,
-  en `snake_case` sans accents, qui disent le comportement attendu (`adresse_en_echec_bloquee_jusqu_a_la_fin_du_delai`). Les identifiants du code restent tels quels
-  dans un nom de test (`find_local_track_avec_plusieurs_cles_d_index_par_album`, `https`, `cookie`). Un test qui interroge vraiment Bandcamp commence par `reseau_` et porte
-  `#[ignore = "réseau : cargo test -- --ignored"]`.
-- Ré-exports : `bandcamp/mod.rs` et `offline/mod.rs` listent **explicitement** leurs noms publics (`pub use http::{…};`). Nouvelle fonction ou
-  nouveau type public dans `bandcamp/{http,kind,parse}.rs` ou `offline/*.rs` : ajoute-le à cette liste (et au bloc `//!` du `mod.rs`), sinon il reste
-  invisible hors du module. Un élément `pub(super)` s'importe par son chemin (`use super::index::save_index;`), sans `use super::*;`.
-- Où est défini un nom de l'interface ? `prelude.rs` indique, à côté de chaque module, ses noms principaux ; sinon
-  `grep -rn "fn nom\b" src/bin/bandoxyde-gtk` (les modules de `collection/` sont décrits dans `collection/mod.rs`).
-- Dans le binaire GTK : `pub(crate)`, et `use crate::prelude::*;` (`prelude.rs` est la liste unique des imports communs). Un nouveau
-  module = `mod x;` dans `main.rs` + `pub(crate) use crate::x::*;` dans `prelude.rs`, dans l'ordre alphabétique (rustfmt les trie).
-- Identité du compte (cookie) : `identity(&state)` (`common.rs`) plutôt que `state.identity.borrow().clone()` écrit à la main ; cookie et fan
-  ensemble (requête authentifiée) : `session(&state)`, pas un `(identity(&state), state.fan.borrow().clone())` écrit à la main. Heure Unix : `now_secs()`
-  (noyau, `fsutil.rs`), pas de `SystemTime::now().duration_since(UNIX_EPOCH)` écrit à la main (seule exception : la graine aléatoire de
-  `Player::new`, qui veut des nanosecondes).
-- Configuration dans le binaire GTK : `config::load()` n'est appelé qu'une fois, dans `main()` avant `app.run()` (aucune fenêtre n'existe encore) ; les
-  pages reçoivent cette copie en paramètre (`cfg: &Config`, `Config::effective_download_dir`). Pas de `config::load()` ni de `config::download_dir()` dans un
-  `build_*` ni dans un gestionnaire du fil GTK : un thread de fond les lit (`make_rebuild_albums`), le résultat revient par `Event`.
-- Erreurs : `anyhow`, affichées à l'utilisateur avec `err_text` (`common.rs`, = `format!("{e:#}")`) : `.map_err(err_text)`.
-- Travail de fond dans le binaire GTK : le fil principal ne bloque jamais, et chaque cas a son helper de `background.rs` (`spawn_event`,
-  `spawn_events`, `spawn_guarded` / `DoneGuard`, `spawn_then`, `spawn_save`), jamais un `thread::spawn` écrit à la main (sauf les workers longs que `THREADS.md` énumère). Le choix du helper
-  et les règles associées sont dans `THREADS.md`, section « Lancer un travail de fond dans l'interface ».
-- Fermetures GTK : capture par `glib::clone!(#[strong] a, #[strong] b, move |…| …)` (syntaxe de glib ≥ 0.20 ; l'ancienne forme
-  `@strong a => …` n'existe plus), jamais par un `let (a, b) = (a.clone(), b.clone());` avant la fermeture. `#[strong]` seulement : c'est un
-  clone ordinaire, alors que `#[weak]` ignorerait la fermeture une fois le widget détruit. Dans une fonction qui reçoit `ui: &Ui`, on prend
-  ce qu'il faut par `let Ui { a, b, .. } = ui.clone();`, puis `clone!` ou `move`. Les champs de `Ui` sont regroupés par page (`ui.queue`,
-  `ui.pages`, `ui.playback`, `ui.explorer`, `ui.download`) : un champ de groupe se prend par un motif imbriqué, qui garde son nom court
-  (`let Ui { queue: QueueView { list, .. }, pages: PageViews { col_view, .. }, ev_tx, .. } = ui.clone();`), et un nouveau champ va dans le
-  groupe de sa page, pas directement dans `Ui`. On ne capture que des variables possédées : pas de champ
-  (`explorer_view.loc` : lie-le d'abord à une variable) ni de référence (`ui: &Ui` : fais d'abord `let ui = ui.clone();`).
-  Un paramètre reçu par référence (`&Rc<…>`) se possède donc par `let (a, b) = (a.clone(), b.clone());` avant la fermeture : c'est le seul
-  cas où cette forme reste correcte (`#[strong]` sur une référence clonerait la référence, pas la valeur), avec un commentaire qui le dit.
-  Les widgets de la barre du bas et du menu d'en-tête sont regroupés dans `ui.bar` (`PlayerBar`) et `ui.menu` (`HeaderMenu`) : on les prend
-  de la même façon, `let PlayerBar { play_btn, .. } = ui.bar.as_ref().clone();` (variables possédées).
-- `BANDOXYDE_DEBUG=1` active des traces de diagnostic (lecteur) : on les garde derrière `diag::debug_enabled()`. Tout message de diagnostic
-  commence par son domaine entre crochets (`[audio]`, `[http]`, `[données]`…), voir `diag.rs`. Le noyau n'écrit sur stderr que par
-  `diag::report("domaine", format_args!(…))` (pas d'`eprintln!` dans `src/` hors `cli/` et interface) : le préfixe est ajouté pour toi.
-- Valeurs réglables (délais, plafonds, nombres de tentatives, tailles de cache) : une constante nommée dans le code, **jamais** recopiée en
-  chiffres dans le README, `CLAUDE.md`, `ARCHITECTURE.md` ni dans un commentaire d'un autre endroit. Écris « voir `NOM` dans `fichier.rs` » :
-  si la valeur change, la doc ne ment pas. Un chiffre qui découle d'une mesure (par exemple « ≈100 pages avant 429 ») reste permis, avec sa source.
-- Taille des fichiers : un fichier `.rs` qui grossit trop devient un dossier (`x.rs` → `x/mod.rs` + sous-modules par rôle), pour rester simple à
-  parcourir. Le seuil est la variable en tête de `scripts/check-docs.sh` (un avertissement, pas une erreur ; les `tests.rs` sont exemptés). Un
-  découpage se fait **à comportement identique** : un renommage ou une extraction annexe peut l'accompagner, mais la description du patch les
-  liste. Le `mod.rs` ré-exporte explicitement les noms publics
-  (les chemins utilisés ailleurs ne changent pas) ; `ARCHITECTURE.md`, la carte ci-dessous et les autres pages qui citent l'ancien fichier sont
-  mis à jour dans le même patch.
+- Everything is in English: comments, doc comments, interface messages, README. English typography (“ ”, …).
+- **Target language: English**, for the whole project (test names included). No new comment, message or test name in French. Test names: in English,
+  in `snake_case`, saying the expected behavior (`failed_address_blocked_until_the_delay_ends`). Code identifiers stay as they are
+  in a test name (`find_local_track_with_several_index_keys_per_album`, `https`, `cookie`). A test that really queries Bandcamp starts with `network_` and carries
+  `#[ignore = "network: cargo test -- --ignored"]`.
+- Re-exports: `bandcamp/mod.rs` and `offline/mod.rs` list their public names **explicitly** (`pub use http::{…};`). New public function or
+  type in `bandcamp/{http,kind,parse}.rs` or `offline/*.rs`: add it to that list (and to the `//!` block of the `mod.rs`), otherwise it stays
+  invisible outside the module. A `pub(super)` item is imported by its path (`use super::index::save_index;`), without `use super::*;`.
+- Where is an interface name defined? `prelude.rs` lists, next to each module, its main names; otherwise
+  `grep -rn "fn name\b" src/bin/bandoxyde-gtk` (the modules of `collection/` are described in `collection/mod.rs`).
+- In the GTK binary: `pub(crate)`, and `use crate::prelude::*;` (`prelude.rs` is the single list of common imports). A new
+  module = `mod x;` in `main.rs` + `pub(crate) use crate::x::*;` in `prelude.rs`, in alphabetical order (rustfmt sorts them).
+- Account identity (cookie): `identity(&state)` (`common.rs`) rather than a hand-written `state.identity.borrow().clone()`; cookie and fan
+  together (authenticated request): `session(&state)`, not a hand-written `(identity(&state), state.fan.borrow().clone())`. Unix time: `now_secs()`
+  (core, `fsutil.rs`), not a hand-written `SystemTime::now().duration_since(UNIX_EPOCH)` (the only exception: the random seed of
+  `Player::new`, which wants nanoseconds).
+- Already downloaded album: `offline::try_load_album_in_roots(url, &offline::offline_roots())` (core, `offline/albums.rs`; it also returns the root that provided it), never
+  a hand-written `for root in offline_roots()` loop: the “first root that contains the album” rule stays in one place.
+- “https only” address (streams, covers, links to open, remote pages): `bandcamp::is_https(url)` (`bandcamp/http.rs`), never a hand-written
+  `starts_with("https://")`: the rule stays searchable (`grep -rn is_https src`) and only changes in one place. Only `join_location` (absolute
+  address in `http://` or `https://`) and `is_bandcamp_host` (which reads the scheme to extract the host) read the prefix themselves.
+- Configuration in the GTK binary: `config::load()` is called only once, in `main()` before `app.run()` (no window exists yet); the
+  pages receive this copy as a parameter (`cfg: &Config`, `Config::effective_download_dir`). No `config::load()` or `config::download_dir()` in a
+  `build_*` or in a GTK-thread handler: a background thread reads them (`make_rebuild_albums`), the result comes back through an `Event`.
+- Errors: `anyhow`, shown to the user with `err_text` (`common.rs`, = `format!("{e:#}")`): `.map_err(err_text)`.
+- Confirmation dialog (“Cancel” and one action): `confirm_dialog(parent, title, text, label, appearance, action)` (`common.rs`); `action_dialog(title, text, label, appearance)` (no parent: it is given to `present(Some(parent))`)
+  when the dialog carries a field or another handler (rename). No copied `adw::AlertDialog::builder()`: “Cancel” is already the
+  default and close response there, the action is `Destructive` for a deletion, `Suggested` otherwise.
+- Background work in the GTK binary: the main thread never blocks, and each case has its helper in `background.rs` (`spawn_event`,
+  `spawn_events`, `spawn_guarded` / `DoneGuard`, `spawn_then`, `spawn_save`), never a hand-written `thread::spawn` (except the long workers that `THREADS.md` lists). The choice of helper
+  and the associated rules are in `THREADS.md`, section “Launching background work in the interface”.
+- GTK closures: capture with `glib::clone!(#[strong] a, #[strong] b, move |…| …)` (glib ≥ 0.20 syntax; the old form
+  `@strong a => …` no longer exists), never with a `let (a, b) = (a.clone(), b.clone());` before the closure. `#[strong]` only: it is an
+  ordinary clone, whereas `#[weak]` would ignore the closure once the widget is destroyed. In a function that receives `ui: &Ui`, take
+  what you need with `let Ui { a, b, .. } = ui.clone();`, then `clone!` or `move`. The fields of `Ui` are grouped by page (`ui.queue`,
+  `ui.pages`, `ui.playback`, `ui.explorer`, `ui.download`): a group field is taken with a nested pattern, which keeps its short name
+  (`let Ui { queue: QueueView { list, .. }, pages: PageViews { col_view, .. }, ev_tx, .. } = ui.clone();`), and a new field goes in the
+  group of its page, not directly in `Ui`. Only owned variables are captured: no field
+  (`explorer_view.loc`: bind it to a variable first) and no reference (`ui: &Ui`: first do `let ui = ui.clone();`).
+  A parameter received by reference (`&Rc<…>`) is therefore owned with `let (a, b) = (a.clone(), b.clone());` before the closure: this is the only
+  case where that form stays correct (`#[strong]` on a reference would clone the reference, not the value), with a comment that says so.
+  The widgets of the bottom bar and the header menu are grouped in `ui.bar` (`PlayerBar`) and `ui.menu` (`HeaderMenu`): they are taken
+  the same way, `let PlayerBar { play_btn, .. } = ui.bar.as_ref().clone();` (owned variables).
+- `BANDOXYDE_DEBUG=1` enables diagnostic traces (player): they are kept behind `diag::debug_enabled()`. Every diagnostic message
+  starts with its domain in square brackets (`[audio]`, `[http]`, `[data]`…), see `diag.rs`. The core only writes to stderr through
+  `diag::report("domain", format_args!(…))` (no `eprintln!` in `src/` outside `cli/` and the interface): the prefix is added for you.
+- Tunable values (delays, caps, numbers of attempts, cache sizes): a named constant in the code, **never** copied as
+  numbers into the README, `CLAUDE.md`, `ARCHITECTURE.md` or a comment elsewhere. Write “see `NAME` in `file.rs`”:
+  if the value changes, the doc does not lie. A number that comes from a measurement (for example “≈100 pages before a 429”) is still allowed, with its source.
+- File size: a `.rs` file that grows too much becomes a folder (`x.rs` → `x/mod.rs` + submodules by role), to stay easy to
+  browse. The threshold is the variable at the top of `scripts/check-docs.sh` (a warning, not an error; `tests.rs` files are exempt). A
+  split is done **with identical behavior**: a rename or a side extraction may go with it, but the patch description
+  lists them. The `mod.rs` explicitly re-exports the public names
+  (the paths used elsewhere do not change); `ARCHITECTURE.md`, the map below and the other pages that cite the old file are
+  updated in the same patch.
+- **Compatibility floor: Ubuntu 24.04 LTS (GTK 4.14, libadwaita 1.5).** The `gtk`/`adw` crate features in `Cargo.toml` (`v4_12`, `v1_5`) are
+  what keep the build warning-free *and* what keep the binary loadable on 24.04: do not raise them without deciding to drop it. Raising
+  `adw` to `v1_6` or more makes the binary need that libadwaita at run time (a different build machine does not change that) and marks
+  the 1.5 dialog classes deprecated again. The dialogs are the `adw::Dialog` family (1.5): `adw::AlertDialog` (`common.rs`:
+  `confirm_dialog`, `action_dialog`), `adw::AboutDialog` and `adw::PreferencesDialog` (`dialogs.rs`); they are presented with
+  `present(Some(parent))`. Do not go back to `MessageDialog`, `AboutWindow` or `PreferencesWindow`, and do not add `#[allow(deprecated)]`.
+  Rust is separate: `rust-version` only matters to whoever compiles (see the comment on `fetch_update` in `infocache.rs`), not to the
+  binary. A newer GTK/libadwaita API is only adopted if it exists on 24.04 or if its use is guarded; the decision is the person's.
 
-## Carte rapide : besoin → fichier
-| Besoin | Où |
+## Quick map: need → file
+| Need | Where |
 |---|---|
-| Boutons de l'en-tête du lecteur (♥, +, téléchargement) | `info_header.rs` : `sync_header_buttons` |
-| Widgets d'une page ou de la fenêtre | `ui/` (`mod.rs` : `Ui` et ses groupes `PageViews`, `PlaybackState`, `ExplorerState`, `DownloadState`, `Ui::build`, `build_pages`, `build_window` ; `header.rs`, `queue_page.rs`, `player_bar.rs` : `build_header`, `build_queue_page`, `build_player_bar`), un module par page (`collection/`, `explorer/`, `feed_page/`, `offline_page/`, `playlists_page/`, `local_playlists.rs`) |
-| Câblage des signaux, raccourcis clavier, onglets Ctrl+1…7 | `wiring/` (`wire_*`, un fichier par thème ; `shortcuts.rs` : `show_tab`, `tab_fields`) ; appels dans `main.rs` |
-| Chargement en arrière-plan déclenché par l'interface | `actions.rs` (`make_*`, `Actions::new`) |
-| Messages du thread audio ou des tâches de fond | `events.rs` (`Cmd` / `Event`) ; `handlers/` (`handle_event` aiguille) |
-| Téléchargements mp3 (album, lot, liste de la Collection ou de l'Explorer, playlist, dossier) | `downloads/` (`mod.rs` : points d'entrée et confirmations ; `batch.rs` : thread de fond et bilan) ; liste d'albums d'une playlist : `offline_playlists::album_urls`, `Playlist::album_urls` |
-| Menu contextuel des lignes (clic droit, ⋮), ♥ ; menu des lignes de l'onglet Téléchargés (`make_offline_menu`) | `list_menu/` (`mod.rs` : `make_row_menu`, `make_offline_menu`, `toggle_wishlist`, `Menu` ; `remote.rs` et `downloaded.rs` : entrées des menus, avec `menu.item(…)`) |
-| Onglet Playlists (playlists locales + du compte, sélecteur de sources) ; actions des playlists locales (renommer, supprimer, déplacer, retirer, ajouter à une playlist : `run_local`, `add_local_popover`) | `playlists_page/` (`mod.rs` : `PlaylistView::replace_local` / `replace_online` ; `page.rs` : construction, filtre ; `rows.rs` : lignes et actions de leurs boutons) ; `local_playlists.rs` (`handle_local_action`) ; lecture du fichier : `actions.rs` (`make_rebuild_playlists`), résultat : `Event::LocalPlaylists` |
-| Onglet Flux (flux du compte : sorties, suggestions ; lecture seule) | `feed_page/` (`mod.rs` : `FeedView` ; `filter.rs` : filtre ; les lignes sont celles de l'Explorer : `build_result_factory`, `explorer/result_rows.rs`), `wiring/feed.rs`, lecture : `actions.rs` (`make_request_feed`) → `Event::Feed` ; noyau : `feed.rs` (analyse d'un point d'accès non documenté, testée sur `tests/fixtures/feed_suggestions.json`), `bandoxyde feed --raw` |
-| Filtres texte / lieu / tag ; lecture des lieux et tags en fond (Collection, Souhaits et Flux : mêmes lecteurs, même table) | `collection/filters.rs` ; `collection/workers.rs` ; Flux : `feed_page/filter.rs` |
-| Regroupement par artiste | `collection/tree.rs` |
-| Pochettes (textures, échecs, cache disque) | `cover_cache.rs` ; noyau : `covers.rs` |
-| Lecture, file, ordre aléatoire / répétition | `player/` (`mod.rs` : `Player` ; `playback.rs` : `Playback`, gapless ; `prefetch.rs` : pré-téléchargement), `requests.rs` (demandes de lecture, testées sans audio), `sequence.rs` (noyau) ; thread audio : `audio.rs` ; MPRIS : `mpris.rs` |
-| Réseau Bandcamp : requêtes / analyse des pages | `bandcamp/http.rs` / `bandcamp/parse/` (`tralbum.rs`, `page_meta.rs`, `dates.rs`) |
-| Albums téléchargés (disque, index, tailles, pistes attendues) ; onglet Téléchargés (liste, tri, dossier, pastille « Incomplet ») | `offline/` ; `offline_page/` (`mod.rs` : vue et filtre ; `rows.rs` : lignes ; `folders.rs` : actions sur les dossiers) |
-| Sous-commandes du client terminal | `main.rs` (`USAGE` et aiguillage) ; `cli/` (une sous-commande par fichier ; `cli/args.rs` : `has_flag`, `flag_number`) |
-| Threads, verrous, ordre des verrous | `THREADS.md` |
-| Ajout fréquent pas à pas (événement, sous-commande, onglet, téléchargement) | `docs/RECETTES.md` |
-| Compiler sans `rustup`, première compilation, test de fumée | `docs/ENVIRONNEMENT.md` |
-| Vérifier que la doc dit vrai (sans compiler) | `scripts/check-docs.sh` |
-| Points à corriger issus de l'audit (état, dépendances entre eux) | `docs/AUDIT.md` |
+| Player header buttons (♥, +, download) | `info_header.rs`: `sync_header_buttons` |
+| Widgets of a page or the window | `ui/` (`mod.rs`: `Ui` and its groups `PageViews`, `PlaybackState`, `ExplorerState`, `DownloadState`, `Ui::build`, `build_pages`, `build_window`; `header.rs`, `queue_page.rs`, `player_bar.rs`: `build_header`, `build_queue_page`, `build_player_bar`), one module per page (`collection/`, `explorer/`, `feed_page/`, `offline_page/`, `playlists_page/`, `local_playlists.rs`) |
+| Signal wiring, keyboard shortcuts, Ctrl+1…7 tabs | `wiring/` (`wire_*`, one file per theme; `shortcuts.rs`: `show_tab`, `tab_fields`); calls in `main.rs` |
+| Background load triggered by the interface | `actions.rs` (`make_*`, `Actions::new`) |
+| Messages from the audio thread or background tasks | `events.rs` (`Cmd` / `Event`); `handlers/` (`handle_event` dispatches) |
+| mp3 downloads (album, batch, Collection or Explorer list, playlist, folder) | `downloads/` (`mod.rs`: entry points and confirmations; `batch.rs`: background thread and summary); a playlist's album list: `offline_playlists::album_urls`, `Playlist::album_urls` |
+| Context menu of the rows (right click, ⋮), ♥; menu of the Downloads tab rows (`make_offline_menu`) | `list_menu/` (`mod.rs`: `make_row_menu`, `make_offline_menu`, `toggle_wishlist`, `Menu`; `remote.rs` and `downloaded.rs`: menu entries, with `menu.item(…)`) |
+| Playlists tab (local + account playlists, source selector); local playlist actions (rename, delete, move, remove, add to a playlist: `run_local`, `add_local_popover`) | `playlists_page/` (`mod.rs`: `PlaylistView::replace_local` / `replace_online`; `page.rs`: construction, filter; `rows.rs`: rows and actions of their buttons); `local_playlists.rs` (`handle_local_action`); reading the file: `actions.rs` (`make_rebuild_playlists`), result: `Event::LocalPlaylists` |
+| Feed tab (account feed: releases, suggestions; read-only) | `feed_page/` (`mod.rs`: `FeedView`; `filter.rs`: filter; the rows are the Explorer's: `build_result_factory`, `explorer/result_rows.rs`), `wiring/feed.rs`, reading: `actions.rs` (`make_request_feed`) → `Event::Feed`; core: `feed.rs` (parsing of an undocumented endpoint, tested on `tests/fixtures/feed_suggestions.json`), `bandoxyde feed --raw` |
+| Text / location / tag filters; background reading of locations and tags (Collection, Wishlist and Feed: same readers, same table) | `collection/filters.rs`; `collection/workers.rs`; Feed: `feed_page/filter.rs` |
+| Grouping by artist | `collection/tree.rs` |
+| Covers (textures, failures, disk cache) | `cover_cache.rs`; core: `covers.rs` |
+| Playback, queue, shuffle / repeat | `player/` (`mod.rs`: `Player`; `playback.rs`: `Playback`, gapless; `prefetch.rs`: pre-download), `requests.rs` (playback requests, tested without audio), `sequence.rs` (core); audio thread: `audio.rs`; MPRIS: `mpris.rs` |
+| Bandcamp network: requests / page parsing | `bandcamp/http.rs` / `bandcamp/parse/` (`tralbum.rs`, `page_meta.rs`, `dates.rs`) |
+| Downloaded albums (disk, index, sizes, expected tracks); Downloads tab (list, sorting, folder, “Incomplete” badge) | `offline/`; `offline_page/` (`mod.rs`: view and filter; `rows.rs`: rows; `folders.rs`: actions on folders) |
+| Terminal client subcommands | `main.rs` (`USAGE` and dispatch); `cli/` (one subcommand per file; `cli/args.rs`: `has_flag`, `flag_number`) |
+| Threads, locks, lock order | `THREADS.md` |
+| Confirmation dialog (deletion, download again, logout); renaming a playlist | `common.rs` (`confirm_dialog`, `action_dialog`); `local_playlists.rs` (`rename_playlist_dialog`) |
+| Frequent step-by-step addition (event, subcommand, tab, download) | `docs/RECIPES.md` |
+| Building without `rustup`, first build, smoke test | `docs/ENVIRONMENT.md` |
+| Checking that the doc tells the truth (without compiling) | `scripts/check-docs.sh` |
+| Points to fix from the audit (status, dependencies between them) | `docs/AUDIT.md` |
 
-## Interface GTK, recettes, environnement : documents à part
-Ces trois sujets ont leur page, à lire **quand tu touches à ce domaine** (pas besoin de tout lire avant de commencer) :
-- `docs/INTERFACE-GTK.md` : où toucher dans l'interface (`ui/`, `wiring/`, `events.rs`, `handlers/`, `actions.rs`), ne jamais bloquer le fil GTK,
-  `DoneGuard`, téléchargements (`downloads/`), boutons de l'en-tête (`sync_header_buttons`), taille minimale de la fenêtre.
-- `docs/RECETTES.md` : nouvel événement, nouvelle sous-commande du client terminal, nouveau téléchargement, nouvel onglet, nouvelle API publique du noyau.
-- `docs/ENVIRONNEMENT.md` : compiler sans `rustup` (Rust versionné des dépôts, `PATH`), durée de la première compilation, test de fumée, mesures.
+## GTK interface, recipes, environment: separate documents
+These three subjects have their own page, to read **when you touch that area** (no need to read everything before starting):
+- `docs/INTERFACE-GTK.md`: where to touch in the interface (`ui/`, `wiring/`, `events.rs`, `handlers/`, `actions.rs`), never blocking the GTK thread,
+  `DoneGuard`, downloads (`downloads/`), header buttons (`sync_header_buttons`), minimum window size.
+- `docs/RECIPES.md`: new event, new terminal client subcommand, new download, new tab, new public API of the core.
+- `docs/ENVIRONMENT.md`: building without `rustup` (versioned Rust from the repositories, `PATH`), duration of the first build, smoke test, measurements.
 
-## Réseau et données
-- Limitation de débit côté client (`MIN_REQ_INTERVAL` entre deux requêtes vers bandcamp.com et `RATE_LIMIT_WAIT` après un 429, dans
-  `bandcamp/http.rs`) et pause `bandcamp::bulk_pause` (`BULK_PAUSE`, même fichier) entre deux éléments d'un travail de fond long (lot,
-  pré-téléchargement, lectures de tags/lieux) : ne les contourne pas, et n'ajoute pas de pause propre à un module.
-- Threads et verrous (qui possède quoi, ordre des verrous, règles) : `THREADS.md`, à relire avant d'ajouter un thread, un `Mutex` ou un `static`.
-- Thread audio : il ne fait jamais de réseau ni de lecture de fichier. La logique des demandes de lecture est dans `requests.rs` (sans audio, testée
-  avec un faux `Deck`) ; `Player` l'appelle par `drive`. Une demande de lecture (`Player::request_*`) dont les octets ne sont pas déjà en mémoire (pré-téléchargés) lance
-  leur chargement (fichier ou réseau) dans un fil et rend la main ; `poll_load` rend le résultat. Ne rappelle pas `play_index` & co (API synchrone du client
-  terminal) depuis le thread audio.
-- Un fichier de la personne qu'on relit pour le modifier puis le réécrire (config, index) se lit par `fsutil::load_json_for_update` : un fichier
-  illisible est mis de côté (`<nom>.corrupt-<date>`), jamais écrasé par un `unwrap_or_default()` suivi d'un `save`. `load_json` reste pour la
-  simple consultation. Les playlists locales (`offline_playlists/`) refusent de réécrire un fichier illisible.
-- Un fichier qui peut venir d'un dossier partagé (NAS) ou d'un `album.json` : pochette locale, piste locale, `album.json` lui-même. On le lit par
-  `fsutil::read_file_in` (confiné aux dossiers connus, liens symboliques résolus) ou `fsutil::read_file_capped` (fichier ordinaire, plafonné), jamais par
-  un `std::fs::read` : un lien vers `/dev/zero` ou un tube bloquerait ou saturerait la mémoire. Une tranche d'octets sur des données externes
-  (`&b[8..12]`, `&s[..n]`) se prend par `get(..)` ou se ramène à une limite de caractère, pour ne pas paniquer.
-- Pochettes en échec : cache négatif de durée `FAILED_RETRY_DELAY` dans `cover_cache.rs`, pour ne pas les retélécharger à chaque
-  défilement. Ne le contourne pas en vidant `requested` ailleurs que dans `CoverCache`.
-- Redirections HTTP : suivies à la main, adresse relative résolue par `join_location` (`bandcamp/http.rs`). Le cookie de compte n'est envoyé qu'aux domaines bandcamp.com. Les fichiers de configuration et de cache s'écrivent par
-  `fsutil` (écriture atomique, droits 0600 ; `*_durable` avec `fsync` pour les données de la personne : playlists, index, réglages).
+## Network and data
+- Client-side rate limiting (`MIN_REQ_INTERVAL` between two requests to bandcamp.com and `RATE_LIMIT_WAIT` after a 429, in
+  `bandcamp/http.rs`) and the `bandcamp::bulk_pause` pause (`BULK_PAUSE`, same file) between two items of a long background job (batch,
+  pre-download, tag/location reads): do not work around them, and do not add a module-specific pause.
+- Threads and locks (who owns what, lock order, rules): `THREADS.md`, to reread before adding a thread, a `Mutex` or a `static`.
+- Audio thread: it never does network or file reads. The playback request logic is in `requests.rs` (without audio, tested
+  with a fake `Deck`); `Player` calls it through `drive`. A playback request (`Player::request_*`) whose bytes are not already in memory (pre-downloaded) starts
+  their loading (file or network) in a thread and hands control back; `poll_load` returns the result. Do not call `play_index` & co (the terminal client's
+  synchronous API) from the audio thread.
+- A person's file that is re-read to be modified and then rewritten (config, index) is read with `fsutil::load_json_for_update`: an
+  unreadable file is set aside (`<name>.corrupt-<date>`), never overwritten by an `unwrap_or_default()` followed by a `save`. `load_json` stays for
+  simple consultation. Local playlists (`offline_playlists/`) refuse to rewrite an unreadable file.
+- A file that may come from a shared folder (NAS) or an `album.json`: local cover, local track, the `album.json` itself. It is read with
+  `fsutil::read_file_in` (confined to the known folders, symbolic links resolved) or `fsutil::read_file_capped` (ordinary file, capped), never with
+  a `std::fs::read`: a link to `/dev/zero` or a pipe would block or exhaust memory. A byte slice on external data
+  (`&b[8..12]`, `&s[..n]`) is taken with `get(..)` or brought back to a character boundary, so as not to panic.
+- Failed covers: negative cache of duration `FAILED_RETRY_DELAY` in `cover_cache.rs`, so as not to download them again at each
+  scroll. Do not work around it by emptying `requested` anywhere other than in `CoverCache`.
+- HTTP redirects: followed by hand, relative address resolved by `join_location` (`bandcamp/http.rs`). The account cookie is only sent to bandcamp.com domains. Configuration and cache files are written through
+  `fsutil` (atomic write, 0600 permissions; `*_durable` with `fsync` for the person's data: playlists, index, settings).

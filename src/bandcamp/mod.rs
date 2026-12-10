@@ -1,20 +1,20 @@
-//! Récupération et analyse d'une page Bandcamp (album ou morceau).
+//! Fetching and parsing a Bandcamp page (album or track).
 //!
-//! Bandcamp n'a pas d'API publique : les infos de lecture sont dans l'attribut
-//! `data-tralbum` d'une balise <script>, au format JSON.
+//! Bandcamp has no public API: playback info is in the `data-tralbum` attribute
+//! of a <script> tag, in JSON format.
 //!
-//! Contenu (les noms publics sont ré-exportés explicitement ci-dessous : une nouvelle fonction ou un nouveau type public de
-//! `http.rs` ou `parse/` doit être ajouté à la liste `pub use` correspondante, sinon il reste invisible hors du module) :
-//! - `http.rs` : agents `ureq`, cadence des requêtes et nouvelles tentatives 429/503 (`call_with_retry`, `set_rate_limit_hook`),
-//!   pause des travaux de fond (`bulk_pause`, la seule pause « de politesse » de l'appli),
-//!   garde-fous sur l'hôte du cookie (`is_bandcamp_host`, `is_cookie_target`) et sur le schéma des adresses distantes (`is_https`, `absolute_https` : lien d'une page rendu absolu, https seulement), `fetch_page`, `get_json`, `post_json`, `download` (plafond `MAX_DOWNLOAD_BYTES`, réservé au noyau : aussi celui de la lecture d'une piste locale) ;
-//! - `html.rs` : mini-outils HTML (`extract_attr`, `extract_attr_after`, `inner_html`, `text_content`, décodage des entités) ;
-//! - `kind.rs` : `ItemKind` (album, morceau, artiste), le genre d'un élément, partagé par la recherche, les listes du compte et
-//!   l'Explorer, et `page_kind` (genre de la page pointée par une URL) ;
-//! - `parse/` : analyse des pages d'album (`mod.rs` : types `Track` / `Album` / `AlbumInfo`, assemblage ; `tralbum.rs` : `data-tralbum` ; `page_meta.rs` : JSON-LD et `<meta>` ;
-//!   `dates.rs` : `Release`), `parse_album`, `parse_album_info`, `parse_release`, `unique_page_urls`, `describe_keys`, et, réservés au noyau, `json_of` (décodage d'une réponse JSON)
-//!   et `tralbum_json` (décodage de `data-tralbum`, le seul point de lecture de cet attribut) ;
-//! - ici : `fetch_tracks_auth`, `fetch_album_auth`, `fetch_album_info_auth`, `inspect` (réseau + analyse).
+//! Contents (public names are re-exported explicitly below: a new public function or type in
+//! `http.rs` or `parse/` must be added to the matching `pub use` list, otherwise it stays invisible outside the module):
+//! - `http.rs`: `ureq` agents, request pacing and 429/503 retries (`call_with_retry`, `set_rate_limit_hook`),
+//!   pause of background jobs (`bulk_pause`, the app's only “politeness” pause),
+//!   guards on the cookie host (`is_bandcamp_host`, `is_cookie_target`) and on the scheme of remote addresses (`is_https`, `absolute_https`: a page link made absolute, https only), `fetch_page`, `get_json`, `post_json`, `download` (cap `MAX_DOWNLOAD_BYTES`, reserved for the core: also the cap for reading a local track);
+//! - `html.rs`: mini HTML tools (`extract_attr`, `extract_attr_after`, `inner_html`, `text_content`, entity decoding);
+//! - `kind.rs`: `ItemKind` (album, track, artist), the kind of an item, shared by search, account lists and
+//!   the Explorer, `page_kind` (kind of the page a URL points to) and `path_kind` (the same, from the path alone);
+//! - `parse/`: parsing of album pages (`mod.rs`: types `Track` / `Album` / `AlbumInfo`, assembly; `tralbum.rs`: `data-tralbum`; `page_meta.rs`: JSON-LD and `<meta>`;
+//!   `dates.rs`: `Release`), `parse_album`, `parse_album_info`, `parse_release`, `unique_page_urls`, `describe_keys`, and, reserved for the core, `json_of` (decoding a JSON response), `json_text` (text field of a JSON object)
+//!   and `tralbum_json` (decoding `data-tralbum`, the only place this attribute is read);
+//! - here: `fetch_tracks_auth`, `fetch_album_auth`, `fetch_album_info_auth`, `inspect` (network + parsing).
 
 mod html;
 mod http;
@@ -28,31 +28,31 @@ pub(crate) use http::{
     agent_noredir, call_with_retry, download_capped, is_cookie_target, join_location, with_session, with_site_form, MAX_DOWNLOAD_BYTES,
     MAX_REDIRECTS,
 };
-pub use kind::{page_kind, ItemKind};
+pub use kind::{page_kind, path_kind, ItemKind};
 pub use parse::{describe_keys, parse_album, parse_album_info, parse_release, unique_page_urls, Album, AlbumInfo, Release, Track};
-pub(crate) use parse::{json_of, tralbum_json};
+pub(crate) use parse::{json_of, json_text, tralbum_json};
 
 use anyhow::Result;
 
-/// Télécharge une page et renvoie ses pistes jouables, avec le cookie `identity` si fourni. Le cookie n'est envoyé qu'aux
-/// domaines bandcamp.com ; les redirections sont suivies à la main pour garder ce contrôle
-/// (un sous-domaine bandcamp.com peut rediriger vers le domaine personnel d'un artiste).
+/// Downloads a page and returns its playable tracks, with the `identity` cookie if provided. The cookie is only sent to
+/// bandcamp.com domains; redirects are followed by hand to keep this check
+/// (a bandcamp.com subdomain may redirect to an artist's personal domain).
 pub fn fetch_tracks_auth(url: &str, identity: Option<&str>) -> Result<Vec<Track>> {
     fetch_album_auth(url, identity).map(|a| a.tracks)
 }
 
-/// Infos de l'album + pistes (avec le cookie si fourni, même garde-fous que ci-dessus).
+/// Album info + tracks (with the cookie if provided, same guards as above).
 pub fn fetch_album_auth(url: &str, identity: Option<&str>) -> Result<Album> {
     parse_album(&fetch_page(url, identity)?, url)
 }
 
-/// Album + champs détectés dans la page (noms seulement), en une seule requête. Pour diagnostic.
+/// Album + fields detected in the page (names only), in a single request. For diagnostics.
 pub fn inspect(url: &str, identity: Option<&str>) -> Result<(Album, String)> {
     let html = fetch_page(url, identity)?;
     Ok((parse_album(&html, url)?, describe_keys(&html)))
 }
 
-/// Infos d'album d'une page distante (avec le cookie si fourni).
+/// Info of a remote page's album (with the cookie if provided).
 pub fn fetch_album_info_auth(url: &str, identity: Option<&str>) -> Result<AlbumInfo> {
     let html = fetch_page(url, identity)?;
     parse_album_info(&html, url)

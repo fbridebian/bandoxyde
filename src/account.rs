@@ -1,8 +1,8 @@
-//! Accès au compte Bandcamp (collection, liste de souhaits) via le cookie `identity`.
+//! Access to the Bandcamp account (collection, wishlist) via the `identity` cookie.
 //!
-//! Ces points d'accès ne sont pas documentés officiellement : ils peuvent changer.
-//! Toutes les erreurs incluent le code HTTP et un extrait de la réponse pour faciliter le diagnostic.
-//! Le cookie n'est jamais affiché.
+//! These endpoints are not officially documented: they may change.
+//! Every error includes the HTTP code and an excerpt of the response to ease diagnosis.
+//! The cookie is never displayed.
 
 use crate::bandcamp::{json_of, ItemKind};
 use anyhow::{anyhow, bail, Context, Result};
@@ -12,14 +12,14 @@ const SUMMARY_URL: &str = "https://bandcamp.com/api/fan/2/collection_summary";
 const COLLECTION_URL: &str = "https://bandcamp.com/api/fancollection/1/collection_items";
 const WISHLIST_URL: &str = "https://bandcamp.com/api/fancollection/1/wishlist_items";
 
-/// Liste du compte : la collection (achats) ou la liste de souhaits.
+/// Account list: the collection (purchases) or the wishlist.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ListKind {
     Collection,
     Wishlist,
 }
 
-/// Identité du fan connecté : identifiant, nom d'utilisateur et adresse de son profil.
+/// Identity of the connected fan: identifier, user name and address of their profile.
 #[derive(Debug, Clone)]
 pub struct Fan {
     pub id: i64,
@@ -27,22 +27,22 @@ pub struct Fan {
     pub url: String,
 }
 
-/// Élément d'une liste du compte (album ou morceau de la collection ou des souhaits).
+/// Item of an account list (album or track of the collection or the wishlist).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Item {
     pub title: String,
     pub artist: String,
-    /// Lien de la page de l'album ou du morceau (à donner à `bandcamp::fetch_album_auth`).
+    /// Link to the album or track page (to give to `bandcamp::fetch_album_auth`).
     pub url: Option<String>,
-    /// Album ou morceau. Sur disque (cache) et dans l'API c'est un texte : `"t"` = morceau, tout le reste = album.
+    /// Album or track. On disk (cache) and in the API it is a text: `"t"` = track, everything else = album.
     #[serde(with = "kind_text")]
     pub kind: ItemKind,
-    /// Pochette (URL fournie par Bandcamp, ou reconstruite à partir de l'identifiant).
+    /// Cover (URL provided by Bandcamp, or rebuilt from the identifier).
     pub art_url: Option<String>,
 }
 
-/// Le cache disque garde le genre d'un élément de liste sous forme de texte (`"a"` / `"t"`). Les anciens caches, qui gardent le texte brut
-/// de l'API, restent lisibles : tout ce qui n'est pas `"t"` est un album.
+/// The disk cache keeps the kind of a list item as text (`"a"` / `"t"`). Old caches, which keep the API's raw text,
+/// remain readable: anything that is not `"t"` is an album.
 mod kind_text {
     use crate::bandcamp::ItemKind;
     use serde::{Deserialize, Deserializer, Serializer};
@@ -57,7 +57,7 @@ mod kind_text {
     }
 }
 
-/// Une page d'une liste du compte ; `last_token` sert à demander la suivante tant que `more_available` est vrai.
+/// A page of an account list; `last_token` is used to request the next one as long as `more_available` is true.
 #[derive(Debug, Default)]
 pub struct Page {
     pub items: Vec<Item>,
@@ -65,7 +65,7 @@ pub struct Page {
     pub more_available: bool,
 }
 
-/// Session Bandcamp authentifiée par le cookie `identity` : toutes les requêtes du compte passent par elle.
+/// Bandcamp session authenticated by the `identity` cookie: all the account's requests go through it.
 pub struct Account {
     identity: String,
 }
@@ -104,47 +104,47 @@ struct RawItem {
     item_art_id: Option<serde_json::Value>,
 }
 
-/// Le cookie ne part que vers bandcamp.com (ou un sous-domaine) en https.
+/// The cookie only goes to bandcamp.com (or a subdomain) over https.
 fn cookie_target_ok(url: &str) -> bool {
     crate::bandcamp::is_cookie_target(url)
 }
 
-/// 307/308 conservent la méthode et le corps ; un GET reste un GET ; toute autre redirection est refusée.
+/// 307/308 keep the method and the body; a GET stays a GET; any other redirect is refused.
 fn redirect_keeps_semantics(status: u16, method: &str) -> bool {
     matches!(status, 307 | 308) || method == "GET"
 }
 
 impl Account {
-    /// Client pour le cookie `identity` donné (aucune requête n'est faite ici).
+    /// Client for the given `identity` cookie (no request is made here).
     pub fn new(identity: &str) -> Self {
         Self { identity: identity.to_string() }
     }
 
-    /// Cookie `identity` de ce compte.
+    /// `identity` cookie of this account.
     pub(crate) fn identity(&self) -> &str {
         &self.identity
     }
 
-    /// Requête authentifiée (`method`, `url`, corps JSON facultatif) vers bandcamp.com ; renvoie le corps de la réponse.
-    /// Les redirections sont suivies à la main (`MAX_REDIRECTS` au plus, voir `bandcamp/http.rs`) et le cookie ne part que vers bandcamp.com en https.
+    /// Authenticated request (`method`, `url`, optional JSON body) to bandcamp.com; returns the response body.
+    /// Redirects are followed by hand (`MAX_REDIRECTS` at most, see `bandcamp/http.rs`) and the cookie only goes to bandcamp.com over https.
     pub(crate) fn request(&self, method: &str, url: &str, body: Option<String>) -> Result<String> {
         self.request_as(method, url, body, "application/json")
     }
 
-    /// Comme `request`, avec le type du corps : `application/json` ou `application/x-www-form-urlencoded`. Les anciens points d'accès
-    /// du site (hors `/api/`) attendent un formulaire, envoyé comme le fait le navigateur (`X-Requested-With`, `Origin`, `Referer`).
+    /// Like `request`, with the body type: `application/json` or `application/x-www-form-urlencoded`. The site's old endpoints
+    /// (outside `/api/`) expect a form, sent the way the browser does (`X-Requested-With`, `Origin`, `Referer`).
     pub(crate) fn request_as(&self, method: &str, url: &str, body: Option<String>, content_type: &str) -> Result<String> {
         use crate::bandcamp::{agent_noredir, call_with_retry, join_location, with_session, with_site_form, MAX_REDIRECTS};
         let form = content_type.starts_with("application/x-www-form-urlencoded");
         let mut current = url.to_string();
         let method = method.to_string();
         for _ in 0..=MAX_REDIRECTS {
-            // Le cookie ne part jamais ailleurs que vers bandcamp.com en https : ni au premier appel,
-            // ni après une redirection (suivie à la main, une destination étrangère est refusée).
+            // The cookie never goes anywhere but bandcamp.com over https: neither on the first call,
+            // nor after a redirect (followed by hand, a foreign destination is refused).
             if !cookie_target_ok(&current) {
-                bail!("adresse refusée, le cookie n'est envoyé qu'à bandcamp.com en https : {current}");
+                bail!("address refused, the cookie is only sent to bandcamp.com over https: {current}");
             }
-            // Même limiteur de débit et même reprise sur 429/503 que les autres appels bandcamp.com.
+            // Same rate limiter and same 429/503 retry as the other bandcamp.com calls.
             let resp = call_with_retry(
                 || {
                     let req = with_session(agent_noredir().request(&method, &current), Some(&self.identity));
@@ -161,28 +161,28 @@ impl Account {
             )?;
             let status = resp.status();
             if (300..400).contains(&status) {
-                let loc = resp.header("Location").context("redirection sans destination")?.to_string();
+                let loc = resp.header("Location").context("redirect without a destination")?.to_string();
                 current = join_location(&current, &loc);
-                // 307/308 conservent la méthode et le corps ; un GET reste un GET ; le reste est inattendu.
+                // 307/308 keep the method and the body; a GET stays a GET; anything else is unexpected.
                 if !redirect_keeps_semantics(status, &method) {
-                    bail!("redirection inattendue (HTTP {status}) sur une requête {method}");
+                    bail!("unexpected redirect (HTTP {status}) on a {method} request");
                 }
                 continue;
             }
             return Ok(resp.into_string()?);
         }
-        bail!("trop de redirections")
+        bail!("too many redirects")
     }
 
-    /// Identité du compte connecté. Échoue si le cookie est invalide ou expiré.
+    /// Identity of the connected account. Fails if the cookie is invalid or expired.
     pub fn fan(&self) -> Result<(Fan, String)> {
         let raw = self.request("GET", SUMMARY_URL, None)?;
         let fan = parse_fan(&raw)?;
         Ok((fan, raw))
     }
 
-    /// Une page de la collection ou de la liste de souhaits.
-    /// `token` = `last_token` de la page précédente (None pour la première).
+    /// A page of the collection or the wishlist.
+    /// `token` = `last_token` of the previous page (None for the first).
     pub fn items(&self, kind: ListKind, fan_id: i64, token: Option<&str>, count: u32) -> Result<(Page, String)> {
         let url = match kind {
             ListKind::Collection => COLLECTION_URL,
@@ -207,14 +207,14 @@ impl Account {
     }
 }
 
-/// Extrait l'identifiant, le nom et l'adresse du fan de la réponse JSON de `collection_summary`.
+/// Extracts the fan's identifier, name and address from the JSON response of `collection_summary`.
 pub fn parse_fan(raw: &str) -> Result<Fan> {
     let s: RawSummary = json_of(raw, "collection_summary")?;
     let inner = s.collection_summary;
     let id = s
         .fan_id
         .or_else(|| inner.as_ref().and_then(|i| i.fan_id))
-        .ok_or_else(|| anyhow!("fan_id absent de la réponse (cookie invalide ou format changé ?)"))?;
+        .ok_or_else(|| anyhow!("fan_id missing from the response (invalid cookie or changed format?)"))?;
     Ok(Fan {
         id,
         username: inner.as_ref().and_then(|i| i.username.clone()).unwrap_or_default(),
@@ -222,18 +222,18 @@ pub fn parse_fan(raw: &str) -> Result<Fan> {
     })
 }
 
-/// Analyse une page de liste (collection ou souhaits) : éléments, jeton de pagination et indicateur « encore des éléments ».
+/// Parses a list page (collection or wishlist): items, pagination token and “more items” flag.
 pub fn parse_page(raw: &str) -> Result<Page> {
-    let p: RawPage = json_of(raw, "de liste")?;
+    let p: RawPage = json_of(raw, "list")?;
     let items = p
         .items
         .into_iter()
         .map(|i| Item {
-            title: i.item_title.or(i.album_title).unwrap_or_else(|| "(sans titre)".into()),
+            title: i.item_title.or(i.album_title).unwrap_or_else(|| "(untitled)".into()),
             artist: i.band_name.unwrap_or_default(),
-            url: i.item_url.filter(|u| crate::bandcamp::is_https(u)), // part vers le navigateur et vers `fetch_page` : https seulement
+            url: i.item_url.filter(|u| crate::bandcamp::is_https(u)), // goes to the browser and to `fetch_page`: https only
             kind: ItemKind::from_list_type(&i.tralbum_type.or(i.item_type).unwrap_or_default()),
-            art_url: i.item_art_url.filter(|u| u.starts_with("https://")).or_else(|| {
+            art_url: i.item_art_url.filter(|u| crate::bandcamp::is_https(u)).or_else(|| {
                 let id = match i.item_art_id? {
                     serde_json::Value::Number(n) => n.to_string(),
                     serde_json::Value::String(s) if s.chars().all(|c| c.is_ascii_digit()) => s,
@@ -251,19 +251,19 @@ mod tests {
     use super::*;
 
     #[test]
-    fn cookie_envoye_seulement_a_bandcamp_en_https() {
+    fn cookie_sent_only_to_bandcamp_over_https() {
         assert!(cookie_target_ok("https://bandcamp.com/api/fan/2/collection_summary"));
         assert!(cookie_target_ok("https://noah390.bandcamp.com/album/lacunae"));
-        assert!(!cookie_target_ok("http://bandcamp.com/api/x"), "pas de http en clair");
+        assert!(!cookie_target_ok("http://bandcamp.com/api/x"), "no plain http");
         assert!(!cookie_target_ok("https://evil.com/.bandcamp.com"));
         assert!(!cookie_target_ok("https://bandcamp.com.evil.com/x"));
         assert!(!cookie_target_ok("https://bandcamp.com@evil.com/x"));
-        assert!(!cookie_target_ok("https://music.artiste-perso.com/album/x"), "domaine personnalisé d'artiste");
+        assert!(!cookie_target_ok("https://music.artist-custom.com/album/x"), "artist's custom domain");
         assert!(!cookie_target_ok(""));
     }
 
     #[test]
-    fn politique_de_redirection() {
+    fn redirect_policy() {
         assert!(redirect_keeps_semantics(301, "GET"));
         assert!(redirect_keeps_semantics(302, "GET"));
         assert!(redirect_keeps_semantics(307, "POST"));
@@ -274,14 +274,14 @@ mod tests {
     }
 
     #[test]
-    fn fan_depuis_le_resume() {
+    fn fan_from_the_summary() {
         let f = parse_fan(r#"{"fan_id":42,"collection_summary":{"fan_id":42,"username":"bob","url":"https://bandcamp.com/bob"}}"#).unwrap();
         assert_eq!((f.id, f.username.as_str()), (42, "bob"));
         assert!(parse_fan(r#"{"error":true}"#).is_err());
     }
 
     #[test]
-    fn variantes_d_adresse_de_pochette() {
+    fn cover_address_variants() {
         let p = parse_page(r#"{"items":[{"item_art_id":123},{"item_art_id":"456"},{"item_art_url":"https://f4.bcbits.com/img/a9_9.jpg","item_art_id":1},{"item_art_id":"x/../y"}]}"#).unwrap();
         let u: Vec<_> = p.items.iter().map(|i| i.art_url.clone()).collect();
         assert_eq!(u[0].as_deref(), Some("https://f4.bcbits.com/img/a123_9.jpg"));
@@ -291,7 +291,7 @@ mod tests {
     }
 
     #[test]
-    fn adresses_des_elements_en_https_seulement() {
+    fn item_addresses_https_only() {
         let p = parse_page(
             r#"{"items":[{"item_title":"A","item_url":"http://noah390.bandcamp.com/album/a"},
                           {"item_title":"B","item_url":"javascript:alert(1)"},
@@ -303,15 +303,15 @@ mod tests {
     }
 
     #[test]
-    fn analyse_de_page_tolerante() {
+    fn lenient_page_parsing() {
         let p = parse_page(
             r#"{"items":[{"item_title":"Lacunae","band_name":"Noah","item_url":"https://noah390.bandcamp.com/album/lacunae","tralbum_type":"a","extra":1},
-                          {"album_title":"Autre","tralbum_type":"t"}],"last_token":"1:2:a::","more_available":true}"#,
+                          {"album_title":"Other","tralbum_type":"t"}],"last_token":"1:2:a::","more_available":true}"#,
         )
         .unwrap();
         assert_eq!(p.items.len(), 2);
         assert_eq!(p.items[0].url.as_deref(), Some("https://noah390.bandcamp.com/album/lacunae"));
-        assert_eq!(p.items[1].title, "Autre");
+        assert_eq!(p.items[1].title, "Other");
         assert_eq!(p.items[1].art_url, None);
         assert!(p.more_available);
         assert_eq!(p.last_token.as_deref(), Some("1:2:a::"));

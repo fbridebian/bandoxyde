@@ -15,16 +15,16 @@ fn story(kind: StoryKind, artist: &str, category: Option<&str>, story_type: &str
 }
 
 #[test]
-fn la_sous_ligne_dit_pourquoi_l_entree_est_la() {
-    assert_eq!(story_sub(&story(StoryKind::Release, "Noah", None, "nr")), "Noah · Nouvelle sortie");
-    assert_eq!(story_sub(&story(StoryKind::Suggestion, "Ana", Some("ambient"), "")), "Ana · Suggéré dans « ambient »");
+fn the_subline_says_why_the_entry_is_there() {
+    assert_eq!(story_sub(&story(StoryKind::Release, "Noah", None, "nr")), "Noah · New release");
+    assert_eq!(story_sub(&story(StoryKind::Suggestion, "Ana", Some("ambient"), "")), "Ana · Suggested in “ambient”");
     assert_eq!(story_sub(&story(StoryKind::Suggestion, "", None, "")), "Suggestion");
-    assert_eq!(story_sub(&story(StoryKind::Other, "Bob", None, "np")), "Bob · Autre activité (np)");
+    assert_eq!(story_sub(&story(StoryKind::Other, "Bob", None, "np")), "Bob · Other activity (np)");
 }
 
 const URL: &str = "https://x.bandcamp.com/album/t";
 
-/// Table avec le lieu de l'artiste de `URL` et les tags de `URL`.
+/// Table with the location of `URL`'s artist and the tags of `URL`.
 fn locs(place: Option<&str>, tags: Option<&str>) -> LocFilter {
     let key = locations::artist_key(URL).unwrap();
     let map = place.map(|p| (key, (p.to_string(), text::fold(p)))).into_iter().collect();
@@ -32,7 +32,7 @@ fn locs(place: Option<&str>, tags: Option<&str>) -> LocFilter {
     LocFilter::new(map, tags)
 }
 
-/// Requêtes de filtre (le texte est passé par `fold`, comme le fait la saisie).
+/// Filter queries (the text is passed through `fold`, as typing does).
 fn queries(kind: FeedFilter, words: &str, place: &str, tag: &str) -> FeedQueries {
     let q = FeedQueries::new();
     q.kind.set(kind);
@@ -43,11 +43,11 @@ fn queries(kind: FeedFilter, words: &str, place: &str, tag: &str) -> FeedQueries
 }
 
 #[test]
-fn recherche_lieu_et_tag_se_combinent_avec_le_filtre_de_type() {
+fn search_location_and_tag_combine_with_the_type_filter() {
     let m = FeedMeta::of(&story(StoryKind::Suggestion, "Zoé", Some("ambient"), "df"));
     let l = locs(Some("Paris, France"), Some("Ambient Drone"));
     assert!(story_matches(&m, &queries(FeedFilter::All, "", "", ""), &l));
-    assert!(story_matches(&m, &queries(FeedFilter::Suggestions, "zoe ambient", "paris", "drone"), &l), "accents et catégorie");
+    assert!(story_matches(&m, &queries(FeedFilter::Suggestions, "zoe ambient", "paris", "drone"), &l), "accents and category");
     assert!(!story_matches(&m, &queries(FeedFilter::Releases, "", "", ""), &l));
     assert!(!story_matches(&m, &queries(FeedFilter::All, "lune", "", ""), &l));
     assert!(!story_matches(&m, &queries(FeedFilter::All, "", "berlin", ""), &l));
@@ -55,7 +55,7 @@ fn recherche_lieu_et_tag_se_combinent_avec_le_filtre_de_type() {
 }
 
 #[test]
-fn filtres_lieu_et_tag_attendent_les_lecteurs_de_fond() {
+fn location_and_tag_filters_wait_for_the_background_readers() {
     let m = FeedMeta::of(&story(StoryKind::Release, "Zoé", None, "nr"));
     let unknown = locs(None, None);
     assert!(story_matches(&m, &queries(FeedFilter::All, "", "", ""), &unknown));
@@ -64,7 +64,7 @@ fn filtres_lieu_et_tag_attendent_les_lecteurs_de_fond() {
 }
 
 #[test]
-fn le_filtre_garde_les_bons_types() {
+fn the_filter_keeps_the_right_types() {
     assert!(FeedFilter::All.keeps(StoryKind::Other));
     assert!(FeedFilter::Releases.keeps(StoryKind::Release) && !FeedFilter::Releases.keeps(StoryKind::Suggestion));
     assert!(FeedFilter::Suggestions.keeps(StoryKind::Suggestion) && !FeedFilter::Suggestions.keeps(StoryKind::Other));

@@ -1,14 +1,14 @@
-//! Lignes de résultats de l'Explorer : fabrique (`build_result_factory`), ligne vide (`build_result_row`) et liaison à un `ExplorerRow`
-//! (`bind_result_row`). Partagées avec l'onglet Flux, dont les lignes sont aussi des `ExplorerRow`.
+//! Explorer result rows: factory (`build_result_factory`), empty row (`build_result_row`) and binding to an `ExplorerRow`
+//! (`bind_result_row`). Shared with the Feed tab, whose rows are also `ExplorerRow`s.
 
 use crate::prelude::*;
 
-/// Cible du menu contextuel pour la ligne `item` : un album, un morceau ou un artiste (dont les albums sont cherchés
-/// à l'action choisie, voir `RowTarget::RemoteArtist`). `None` sans adresse Bandcamp exploitable.
+/// Context menu target for the row `item`: an album, a track or an artist (whose albums are looked up
+/// when the action is chosen, see `RowTarget::RemoteArtist`). `None` without a usable Bandcamp address.
 fn xtarget_of(item: &gtk::ListItem) -> Option<RowTarget> {
     let obj = item.item().and_downcast::<glib::BoxedAnyObject>()?;
     let r = obj.borrow::<ExplorerRow>();
-    if !r.url.starts_with("https://") {
+    if !bandcamp::is_https(&r.url) {
         return None;
     }
     Some(if r.kind == ItemKind::Artist {
@@ -18,8 +18,8 @@ fn xtarget_of(item: &gtk::ListItem) -> Option<RowTarget> {
     })
 }
 
-/// Fabrique des lignes de résultats : pochette | titre + sous-titre | ▶ | ⋮, clic droit sur la ligne. Partagée avec l'onglet Flux
-/// (`feed_page/`), dont les lignes sont des `ExplorerRow`.
+/// Factory of the result rows: cover | title + subtitle | ▶ | ⋮, right click on the row. Shared with the Feed tab
+/// (`feed_page/`), whose rows are `ExplorerRow`s.
 pub(crate) fn build_result_factory(covers: &Rc<CoverCache>, row_menu: &RowMenu, play_row: &PlayRow) -> gtk::SignalListItemFactory {
     let factory = gtk::SignalListItemFactory::new();
     factory.connect_setup(glib::clone!(
@@ -51,8 +51,8 @@ pub(crate) fn build_result_factory(covers: &Rc<CoverCache>, row_menu: &RowMenu, 
     factory
 }
 
-/// Ligne vide d'un résultat : pochette, titre et sous-titre, ▶, ⋮ et clic droit. `item` sert à relire la ligne au clic
-/// (la ligne GTK est recyclée) ; `bind_result_row` la remplit.
+/// Empty result row: cover, title and subtitle, ▶, ⋮ and right click. `item` is used to re-read the row on click
+/// (the GTK row is recycled); `bind_result_row` fills it.
 fn build_result_row(item: &gtk::ListItem, row_menu: &RowMenu, play_row: &PlayRow) -> gtk::Box {
     let (img, txt) = row_text();
     let row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
@@ -62,10 +62,10 @@ fn build_result_row(item: &gtk::ListItem, row_menu: &RowMenu, play_row: &PlayRow
     row.set_margin_end(12);
     row.append(&img);
     row.append(&txt);
-    // ▶ : lit l'album / le morceau, ou tous les albums d'un artiste (comme dans Collection et Souhaits).
-    // La ligne est relue au clic (la ligne GTK est recyclée).
-    // L'info-bulle est reposée à chaque liaison (`bind_result_row`) ; celle-ci n'est que la valeur de départ.
-    let play_btn = flat_icon_button("media-playback-start-symbolic", "Lire");
+    // ▶: plays the album / track, or all of an artist's albums (as in Collection and Wishlist).
+    // The row is re-read on click (the GTK row is recycled).
+    // The tooltip is set again on each binding (`bind_result_row`); this one is only the starting value.
+    let play_btn = flat_icon_button("media-playback-start-symbolic", "Play");
     play_btn.set_valign(gtk::Align::Center);
     let weak = item.downgrade();
     play_btn.connect_clicked(glib::clone!(
@@ -79,15 +79,15 @@ fn build_result_row(item: &gtk::ListItem, row_menu: &RowMenu, play_row: &PlayRow
                 (r.kind, r.url.clone(), r.title.clone())
             };
             let action = play_row.borrow().clone();
-            if let (Some(f), true) = (action, url.starts_with("https://")) {
+            if let (Some(f), true) = (action, bandcamp::is_https(&url)) {
                 f(kind, url, title);
             }
         }
     ));
     row.append(&play_btn);
-    // ⋮ : menu contextuel (lire, ajouter à la file, playlist locale, télécharger, ouvrir sur Bandcamp ;
-    // pour un artiste, tous ses albums).
-    let more_btn = flat_icon_button("view-more-symbolic", "Actions (ou clic droit sur la ligne)");
+    // ⋮: context menu (play, add to the queue, local playlist, download, open on Bandcamp;
+    // for an artist, all their albums).
+    let more_btn = flat_icon_button("view-more-symbolic", "Actions (or right click on the row)");
     more_btn.set_valign(gtk::Align::Center);
     let weak = item.downgrade();
     more_btn.connect_clicked(glib::clone!(
@@ -103,7 +103,7 @@ fn build_result_row(item: &gtk::ListItem, row_menu: &RowMenu, play_row: &PlayRow
         }
     ));
     row.append(&more_btn);
-    // Clic droit n'importe où sur la ligne : même menu, ouvert au point cliqué.
+    // Right click anywhere on the row: same menu, opened at the clicked point.
     let right_click = gtk::GestureClick::builder().button(3).build();
     let weak = item.downgrade();
     right_click.connect_pressed(glib::clone!(
@@ -126,7 +126,7 @@ fn build_result_row(item: &gtk::ListItem, row_menu: &RowMenu, play_row: &PlayRow
     row
 }
 
-/// Remplit une ligne créée par `build_result_row` avec le résultat `item` (textes, ▶ / ⋮ selon que la page est lisible, pochette).
+/// Fills a row created by `build_result_row` with the result `item` (texts, ▶ / ⋮ depending on whether the page is playable, cover).
 fn bind_result_row(item: &gtk::ListItem, covers: &CoverCache) {
     let Some(obj) = item.item().and_downcast::<glib::BoxedAnyObject>() else { return };
     let Some(row_box) = item.child().and_downcast::<gtk::Box>() else { return };
@@ -136,11 +136,11 @@ fn bind_result_row(item: &gtk::ListItem, covers: &CoverCache) {
     let Some(sub) = title.next_sibling().and_downcast::<gtk::Label>() else { return };
     let r = obj.borrow::<ExplorerRow>();
     let Some(play_btn) = txt.next_sibling().and_downcast::<gtk::Button>() else { return };
-    let playable = r.url.starts_with("https://");
+    let playable = bandcamp::is_https(&r.url);
     play_btn.set_visible(playable);
-    play_btn.set_tooltip_text(Some(if r.kind == ItemKind::Artist { "Lire tous les albums de cet artiste" } else { "Lire" }));
+    play_btn.set_tooltip_text(Some(if r.kind == ItemKind::Artist { "Play all of this artist's albums" } else { "Play" }));
     if let Some(more) = play_btn.next_sibling() {
-        more.set_visible(playable); // menu pour les albums, morceaux et artistes
+        more.set_visible(playable); // menu for albums, tracks and artists
     }
     title.set_label(&r.title);
     sub.set_label(&r.sub);

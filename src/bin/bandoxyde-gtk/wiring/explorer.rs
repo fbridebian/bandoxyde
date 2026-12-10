@@ -1,18 +1,18 @@
-//! Câblage de l'onglet Explorer : recherche, filtres de « Découvrir », champ « Lieu », clic sur une ligne ou sur un artiste.
+//! Wiring of the Explorer tab: search, “Discover” filters, “Location” field, click on a row or on an artist.
 
 use crate::prelude::*;
 
-/// Délai de frappe avant de lancer la recherche de l'Explorer.
+/// Typing delay before launching the Explorer search.
 const SEARCH_DEBOUNCE: Duration = Duration::from_millis(300);
 
-/// Délai de frappe avant de relancer le discover de l'Explorer quand le champ « Tags » change.
+/// Typing delay before relaunching the Explorer's discover when the “Tags” field changes.
 const TAG_DEBOUNCE: Duration = Duration::from_millis(500);
 
-/// Délai de frappe avant de chercher des suggestions de lieux dans le champ « Lieu » de l'Explorer.
+/// Typing delay before looking for location suggestions in the Explorer's “Location” field.
 const PLACE_DEBOUNCE: Duration = Duration::from_millis(350);
 
-/// Affiche dans l'Explorer les albums d'un artiste (`url` : racine de son site). `set_text` émet `search-changed`, dont l'anti-rebond
-/// relancerait une recherche : `artist_guard` garde le nom affiché et `search_gen` annule le délai déjà programmé.
+/// Shows an artist's albums in the Explorer (`url`: root of their site). `set_text` emits `search-changed`, whose debounce
+/// would relaunch a search: `artist_guard` keeps the displayed name and `search_gen` cancels the delay already scheduled.
 fn show_artist(
     explorer_view: &ExplorerView,
     artist_guard: &RefCell<String>,
@@ -24,18 +24,18 @@ fn show_artist(
     *artist_guard.borrow_mut() = name.clone();
     explorer_view.search.set_text(&name);
     search_gen.set(search_gen.get().wrapping_add(1));
-    explorer_view.status.set_label(&format!("Albums de {name}…"));
+    explorer_view.status.set_label(&format!("Albums by {name}…"));
     request_artist(url, name);
 }
 
-/// Onglet Explorer : recherche, filtres, pagination, clic sur une ligne ou sur le nom de l'artiste.
+/// Explorer tab: search, filters, pagination, click on a row or on the artist's name.
 pub(crate) fn wire_explorer(ui: &Ui, act: &Actions) {
     wire_explorer_rows(ui, act);
     wire_explorer_search(ui, act);
     wire_explorer_filters(ui, act);
 }
 
-/// Explorer : menu et ▶ des lignes, clic sur une ligne, clic sur le nom de l'artiste (en-tête du lecteur).
+/// Explorer: menu and ▶ of the rows, click on a row, click on the artist's name (player header).
 fn wire_explorer_rows(ui: &Ui, act: &Actions) {
     let Ui {
         ev_tx,
@@ -47,8 +47,8 @@ fn wire_explorer_rows(ui: &Ui, act: &Actions) {
     } = ui.clone();
     let Actions { load_url, request_artist, .. } = act.clone();
     *explorer_view.row_menu.borrow_mut() = Some(make_row_menu(ui, act));
-    // ▶ des lignes : album / morceau -> lecture ; artiste -> on lit d'abord la liste de ses sorties (réseau,
-    // en arrière-plan), puis `Event::ArtistUrls` lance la lecture de toute la file.
+    // ▶ of the rows: album / track -> playback; artist -> we first read the list of their releases (network,
+    // in the background), then `Event::ArtistUrls` starts the playback of the whole queue.
     let play_row: Rc<dyn Fn(ItemKind, String, String)> = Rc::new(glib::clone!(
         #[strong]
         load_url,
@@ -59,7 +59,7 @@ fn wire_explorer_rows(ui: &Ui, act: &Actions) {
                 load_url(url);
                 return;
             }
-            let _ = ev_tx.try_send(Event::Info(format!("Recherche des albums de {title}…")));
+            let _ = ev_tx.try_send(Event::Info(format!("Looking up the albums by {title}…")));
             spawn_event(&ev_tx, move || {
                 let result = discover::artist_albums(&url, &title)
                     .map(|hits| hits.into_iter().filter(|h| h.kind.is_playable()).map(|h| h.url).collect::<Vec<_>>())
@@ -69,7 +69,7 @@ fn wire_explorer_rows(ui: &Ui, act: &Actions) {
         }
     ));
     *explorer_view.play_row.borrow_mut() = Some(play_row);
-    // Clic sur une ligne : album/morceau -> lecture ; artiste -> liste de ses sorties.
+    // Click on a row: album/track -> playback; artist -> list of their releases.
     explorer_view.view.connect_activate(glib::clone!(
         #[strong]
         explorer_view,
@@ -92,7 +92,7 @@ fn wire_explorer_rows(ui: &Ui, act: &Actions) {
         }
     ));
 
-    // Clic sur le nom de l'artiste (en-tête du lecteur) -> onglet Explorer avec ses albums.
+    // Click on the artist's name (player header) -> Explorer tab with their albums.
     album_header.artist.connect_clicked(glib::clone!(
         #[strong]
         album_header,
@@ -115,7 +115,7 @@ fn wire_explorer_rows(ui: &Ui, act: &Actions) {
             if name.trim().is_empty() {
                 return;
             }
-            // URL de la page affichée (en-tête), sinon page chargée : racine = domaine de l'artiste.
+            // URL of the displayed page (header), otherwise the loaded page: root = the artist's domain.
             let page = {
                 let h = header_url.borrow().clone();
                 if h.is_empty() {
@@ -133,14 +133,14 @@ fn wire_explorer_rows(ui: &Ui, act: &Actions) {
     ));
 }
 
-/// Explorer : champ de recherche de l'en-tête (avec debounce) et choix du type Tout / Artistes / Albums / Morceaux.
-/// Dès qu'on y saisit quelque chose, l'onglet Explorer passe au premier plan, sans attendre le délai.
+/// Explorer: header search field (with debounce) and choice of the All / Artists / Albums / Tracks type.
+/// As soon as something is typed there, the Explorer tab comes to the front, without waiting for the delay.
 fn wire_explorer_search(ui: &Ui, act: &Actions) {
     let Ui { pages: PageViews { explorer_view, view_stack, .. }, explorer: ExplorerState { artist_guard, search_gen, .. }, .. } =
         ui.clone();
     let Actions { request_search, request_discover, .. } = act.clone();
-    // Changer de genre dans une recherche relance la recherche (le filtre est côté serveur). Dans la vue d'un artiste,
-    // le filtre est local et déjà appliqué par `explorer`.
+    // Changing the kind in a search relaunches the search (the filter is server-side). In an artist's view,
+    // the filter is local and already applied by `explorer`.
     for (_, btn) in &explorer_view.kind_btns {
         btn.connect_toggled(glib::clone!(
             #[strong]
@@ -155,9 +155,9 @@ fn wire_explorer_search(ui: &Ui, act: &Actions) {
             }
         ));
     }
-    // --- Onglet Explorer : recherche globale + discover (requêtes en arrière-plan)
-    // Artiste : liste de ses sorties (grille #music-grid : /album/ + /track/).
-    // Recherche : debounce `SEARCH_DEBOUNCE` ; champ vide = retour au discover.
+    // --- Explorer tab: global search + discover (background requests)
+    // Artist: list of their releases (#music-grid grid: /album/ + /track/).
+    // Search: debounce `SEARCH_DEBOUNCE`; empty field = back to discover.
     explorer_view.search.connect_search_changed(glib::clone!(
         #[strong]
         search_gen,
@@ -191,7 +191,7 @@ fn wire_explorer_search(ui: &Ui, act: &Actions) {
                         if search_gen.get() != id {
                             return;
                         }
-                        // Vue artiste en cours : une recherche avec le même nom est ignorée.
+                        // Artist view in progress: a search with the same name is ignored.
                         let shown_artist = artist_guard.take();
                         if !shown_artist.is_empty() && text::fold(&text) == text::fold(&shown_artist) {
                             return;
@@ -208,11 +208,11 @@ fn wire_explorer_search(ui: &Ui, act: &Actions) {
     ));
 }
 
-/// Explorer : filtres de « Découvrir » (tri, période, tag, lieu), actualisation et « Charger plus ».
+/// Explorer: “Discover” filters (sort, period, tag, location), refresh and “Load more”.
 fn wire_explorer_filters(ui: &Ui, act: &Actions) {
     let Ui { ev_tx, pages: PageViews { explorer_view, .. }, explorer: ExplorerState { discover_next_page, .. }, .. } = ui.clone();
     let Actions { request_discover, .. } = act.clone();
-    // Filtres discover : combos = relance page 0 ; champs texte = Entrée ; bouton refresh.
+    // Discover filters: combos = restart at page 0; text fields = Enter; refresh button.
     for combo in [&explorer_view.sort, &explorer_view.time] {
         combo.connect_notify_local(
             Some("selected"),
@@ -229,7 +229,7 @@ fn wire_explorer_filters(ui: &Ui, act: &Actions) {
         move |_| request_discover(0, false)
     ));
     wire_explorer_location(&explorer_view, &ev_tx, &request_discover);
-    // Tag : changement de texte (même sans Entrée) = relance avec debounce.
+    // Tag: text change (even without Enter) = restart with debounce.
     let tag_debounce = Debounce::default();
     explorer_view.tag.connect_changed(glib::clone!(
         #[strong]
@@ -256,16 +256,16 @@ fn wire_explorer_filters(ui: &Ui, act: &Actions) {
         #[strong]
         discover_next_page,
         move |_| {
-            // discover_next_page contient la prochaine page non lue (peut être > page demandée
-            // si des filtres ont forcé le balayage de plusieurs pages).
+            // discover_next_page holds the next unread page (may be > the requested page
+            // if filters forced the sweep of several pages).
             let page = discover_next_page.get();
             request_discover(page, true);
         }
     ));
 }
 
-/// Champ « Lieu » de l'Explorer : Entrée relance la recherche ; la frappe propose des villes (recherche de lieux, avec debounce) ;
-/// en choisir une filtre côté serveur par son identifiant.
+/// “Location” field of the Explorer: Enter relaunches the search; typing offers cities (location search, with debounce);
+/// choosing one filters server-side by its identifier.
 fn wire_explorer_location(
     explorer_view: &Rc<ExplorerView>,
     ev_tx: &async_channel::Sender<Event>,
@@ -281,8 +281,8 @@ fn wire_explorer_location(
             request_discover(0, false);
         }
     ));
-    // Champ « Lieu » : la frappe propose des villes (recherche de lieux, avec debounce) ; en choisir une filtre côté
-    // serveur par son identifiant. Entrée sans choix = filtre sur le texte, côté client, comme avant.
+    // “Location” field: typing offers cities (location search, with debounce); choosing one filters server-side
+    // by its identifier.
     let loc_debounce = Debounce::default();
     explorer_view.loc.connect_changed(glib::clone!(
         #[strong]
@@ -295,7 +295,7 @@ fn wire_explorer_location(
             if explorer_view.loc_silent.get() {
                 return;
             }
-            explorer_view.loc_id.set(0); // le texte a changé : le lieu choisi ne vaut plus
+            explorer_view.loc_id.set(0); // the text changed: the chosen location no longer applies
             let text = e.text().trim().to_string();
             loc_debounce.call(
                 PLACE_DEBOUNCE,
@@ -309,7 +309,7 @@ fn wire_explorer_location(
                     move || {
                         if text.is_empty() {
                             explorer_view.loc_pop.popdown();
-                            request_discover(0, false); // champ vidé : retour à « partout »
+                            request_discover(0, false); // field emptied: back to “everywhere”
                         } else if text.chars().count() < 2 {
                             explorer_view.loc_pop.popdown();
                         } else {

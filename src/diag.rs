@@ -1,22 +1,22 @@
-//! Traces de diagnostic sur stderr.
+//! Diagnostic traces on stderr.
 //!
-//! Convention : chaque message commence par son domaine entre crochets (`[audio]`, `[gapless]`, `[http]`, `[données]`, `[verrou]`…).
-//! `BANDOXYDE_DEBUG` (n'importe quelle valeur) active les traces verbeuses : on les garde derrière `debug_enabled`. Un message qui
-//! signale un vrai problème (donnée illisible, verrou empoisonné, service indisponible) s'affiche toujours.
+//! Convention: every message starts with its domain in square brackets (`[audio]`, `[gapless]`, `[http]`, `[data]`, `[lock]`…).
+//! `BANDOXYDE_DEBUG` (any value) enables verbose traces: they are kept behind `debug_enabled`. A message that
+//! reports a real problem (unreadable data, poisoned lock, unavailable service) is always printed.
 //!
-//! Le noyau n'écrit sur stderr que par `report` : le format (`[domaine] message`) et la destination se changent ici seulement.
+//! The core writes to stderr only through `report`: the format (`[domain] message`) and the destination are changed here only.
 
 use std::fmt::Arguments;
 use std::sync::OnceLock;
 
-/// Vrai si `BANDOXYDE_DEBUG` est définie. La variable n'est lue qu'une fois, au premier appel.
+/// True if `BANDOXYDE_DEBUG` is set. The variable is read only once, on the first call.
 pub fn debug_enabled() -> bool {
     static ENABLED: OnceLock<bool> = OnceLock::new();
     *ENABLED.get_or_init(|| std::env::var_os("BANDOXYDE_DEBUG").is_some())
 }
 
-/// Écrit une ligne de diagnostic sur stderr : `[domaine] message`. Seul point d'émission du noyau ; pour une trace verbeuse,
-/// l'appelant garde l'appel derrière `debug_enabled`. Le message se passe par `format_args!(…)`.
+/// Writes a diagnostic line to stderr: `[domain] message`. The core's only emission point; for a verbose trace,
+/// the caller keeps the call behind `debug_enabled`. The message is passed as `format_args!(…)`.
 pub fn report(domain: &str, message: Arguments) {
     eprintln!("[{domain}] {message}");
 }

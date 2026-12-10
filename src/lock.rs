@@ -1,18 +1,18 @@
-//! Verrous `Mutex` : un seul comportement face à un verrou empoisonné (un thread a paniqué en le tenant).
+//! `Mutex` locks: a single behavior when facing a poisoned lock (a thread panicked while holding it).
 
 use std::sync::{Mutex, MutexGuard};
 
-/// Prend le verrou, même s'il est empoisonné.
+/// Takes the lock, even if it is poisoned.
 ///
-/// Un thread qui panique ne doit désactiver ni la limitation de cadence, ni les caches, ni le lecteur : les données protégées par
-/// ces verrous sont des caches ou des compteurs, que chaque opération laisse valides, ou des fichiers écrits de façon atomique.
-/// On reprend donc les données telles quelles, on lève l'empoisonnement (pour ne le signaler qu'une fois) et on le journalise
-/// sur stderr avec l'endroit de l'appel. Pour changer de politique (ignorer en silence, ou renoncer), c'est ici et nulle part ailleurs.
+/// A panicking thread must not disable rate limiting, the caches or the player: the data protected by
+/// these locks are caches or counters, which every operation leaves valid, or atomically written files.
+/// So the data is taken back as is, the poisoning is cleared (to report it only once) and it is logged
+/// on stderr with the call site. To change the policy (ignore silently, or give up), it is here and nowhere else.
 #[track_caller]
 pub fn lock_or_recover<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
-    let at = std::panic::Location::caller(); // hors de la fermeture : `track_caller` ne s'y propage pas
+    let at = std::panic::Location::caller(); // outside the closure: `track_caller` does not propagate into it
     m.lock().unwrap_or_else(|poisoned| {
-        crate::diag::report("verrou", format_args!("empoisonné ({at}) : un thread a paniqué en le tenant, reprise des données"));
+        crate::diag::report("lock", format_args!("poisoned ({at}): a thread panicked while holding it, data recovered"));
         m.clear_poison();
         poisoned.into_inner()
     })
@@ -24,13 +24,13 @@ mod tests {
     use std::sync::Arc;
 
     #[test]
-    fn reprise_apres_empoisonnement_puis_ne_le_signale_plus() {
+    fn recovery_after_poisoning_then_no_longer_reported() {
         let m = Arc::new(Mutex::new(1));
         let m2 = m.clone();
         let _ = std::thread::spawn(move || {
             let mut g = m2.lock().unwrap();
             *g = 2;
-            panic!("empoisonnement volontaire");
+            panic!("deliberate poisoning");
         })
         .join();
         assert!(m.is_poisoned());

@@ -1,13 +1,13 @@
-# Commandes de vérification en une ligne : `make check` avant de rendre un travail (voir `CLAUDE.md`).
-# Même liste que `CLAUDE.md` ; `make help` les rappelle. Le test de fumée est à part (écran virtuel et D-Bus requis).
+# One-line verification commands: `make check` before handing in any work (see `CLAUDE.md`).
+# Same list as `CLAUDE.md`; `make help` recalls them. The smoke test is separate (virtual screen and D-Bus required).
 
 .PHONY: help check fmt-check fmt clippy test docs smoke
 
 help:
-	@echo "make check   fmt-check + clippy + test + docs (la vérification complète, sans le test de fumée)"
-	@echo "make fmt      applique rustfmt"
-	@echo "make docs     cohérence doc <-> code, sans compiler (scripts/check-docs.sh)"
-	@echo "make smoke    test de fumée de l'interface (compile en debug, puis xvfb-run + dbus-run-session)"
+	@echo "make check   fmt-check + clippy + test + docs (the complete verification, without the smoke test)"
+	@echo "make fmt      apply rustfmt"
+	@echo "make docs     doc <-> code consistency, without compiling (scripts/check-docs.sh)"
+	@echo "make smoke    GUI smoke test (builds in debug, then xvfb-run + dbus-run-session)"
 
 check: fmt-check clippy test docs
 

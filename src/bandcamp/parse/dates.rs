@@ -1,4 +1,4 @@
-//! Date de sortie d'un album : type `Release`, affichage en français et lecture des formats de Bandcamp (RFC 2822 abrégée, ISO).
+//! Release date of an album: the `Release` type, display as a long English date, and parsing of Bandcamp's formats (abbreviated RFC 2822, ISO).
 
 use serde::{Deserialize, Serialize};
 
@@ -10,20 +10,19 @@ pub struct Release {
     pub year: i32,
 }
 
-const MOIS: [&str; 12] =
-    ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre"];
+const MONTHS: [&str; 12] =
+    ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 
 impl Release {
-    /// « 8 mars 2024 »
-    pub fn french(&self) -> String {
-        let day = if self.day == 1 { "1er".to_string() } else { self.day.to_string() };
-        // `month` peut venir d'un fichier de cache relu tel quel : jamais d'index direct.
-        let month = MOIS.get(self.month.wrapping_sub(1) as usize).copied().unwrap_or("?");
-        format!("{day} {month} {}", self.year)
+    /// “March 8, 2024”
+    pub fn long_date(&self) -> String {
+        // `month` can come from a cache file read back as is: never index directly.
+        let month = MONTHS.get(self.month.wrapping_sub(1) as usize).copied().unwrap_or("?");
+        format!("{month} {}, {}", self.day, self.year)
     }
 }
 
-/// Lit « 08 Mar 2024 00:00:00 GMT » (format de Bandcamp) ou « 2024-03-08… » (ISO).
+/// Reads “08 Mar 2024 00:00:00 GMT” (Bandcamp's format) or “2024-03-08…” (ISO).
 pub fn parse_release(s: &str) -> Option<Release> {
     let s = s.trim();
     let parts: Vec<&str> = s.split_whitespace().collect();

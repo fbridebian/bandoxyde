@@ -1,12 +1,12 @@
-//! Onglet Playlists, construction de la page : modèle (filtre, arbre dépliable), barre du haut, sélecteur de sources, état et liste.
+//! Playlists tab, page construction: model (filter, expandable tree), top bar, source selector, status and list.
 
 use super::rows::{build_node_factory, build_row_actions};
 use super::{update_playlist_status, PlChildren, PlNode, PlaylistDownloader, PlaylistView, TrackLoader};
 use crate::prelude::*;
 
-/// Construit l'onglet Playlists : recherche, sélecteur de sources, création d'une playlist locale, liste dépliable.
-/// `on_login` : bouton « Se connecter », visible quand aucun compte n'est connecté. `cfg` : la configuration lue une seule fois au
-/// démarrage (`main`) ; la page ne lit pas `config.json` (fil GTK).
+/// Builds the Playlists tab: search, source selector, creation of a local playlist, expandable list.
+/// `on_login`: “Log in” button, visible when no account is connected. `cfg`: the configuration read once at
+/// startup (`main`); the page does not read `config.json` (GTK thread).
 pub(crate) fn build_playlist_page(
     covers: Rc<CoverCache>,
     on_login: impl Fn() + 'static,
@@ -29,8 +29,8 @@ pub(crate) fn build_playlist_page(
     let view = gtk::ListView::new(Some(selection), Some(build_node_factory(covers, load_tracks.clone())));
     view.set_single_click_activate(true);
     view.set_show_separators(true);
-    // Les boutons d'une ligne déclenchent une action du groupe `playlists` avec l'adresse, le nom ou le couple (playlist, adresse)
-    // pour paramètre (posés à chaque liaison de la ligne, voir `RowParts::show`) : les lignes sont recyclées, rien n'est capturé.
+    // The buttons of a row trigger an action of the `playlists` group with the address, the name or the (playlist, address) pair
+    // as parameter (set on each binding of the row, see `RowParts::show`): rows are recycled, nothing is captured.
     view.insert_action_group("playlists", Some(&build_row_actions(&download_playlist, &local_hook)));
 
     let PlaylistControls {
@@ -100,12 +100,12 @@ pub(crate) fn build_playlist_page(
     pv
 }
 
-/// Un bouton du sélecteur de sources : une fois actif, il fixe les sources affichées à `(locales, en ligne)`.
+/// A button of the source selector: once active, it sets the displayed sources to `(local, online)`.
 fn connect_source_toggle(pv: &Rc<PlaylistView>, button: &gtk::ToggleButton, sources: (bool, bool)) {
     let pv = pv.clone();
     button.connect_toggled(move |b| {
         if !b.is_active() {
-            return; // le bouton qui perd l'activation : le nouveau actif s'en charge
+            return; // the button losing activation: the newly active one takes care of it
         }
         pv.show_local.set(sources.0);
         pv.show_online.set(sources.1);
@@ -113,9 +113,9 @@ fn connect_source_toggle(pv: &Rc<PlaylistView>, button: &gtk::ToggleButton, sour
     });
 }
 
-/// Filtre : la recherche et les sources affichées ne portent que sur les playlists, les pistes et entrées suivent leur playlist.
+/// Filter: the search and the displayed sources only apply to playlists, tracks and entries follow their playlist.
 fn build_filter(query: &Rc<RefCell<String>>, show_local: &Rc<Cell<bool>>, show_online: &Rc<Cell<bool>>) -> gtk::CustomFilter {
-    // Paramètres reçus par référence : on les possède avant la fermeture (`glib::clone!` clonerait la référence, voir `CLAUDE.md`).
+    // Parameters received by reference: we own them before the closure (`glib::clone!` would clone the reference, see `CLAUDE.md`).
     let (query, show_local, show_online) = (query.clone(), show_local.clone(), show_online.clone());
     gtk::CustomFilter::new(move |obj| {
         let Some(o) = obj.downcast_ref::<glib::BoxedAnyObject>() else { return true };
@@ -128,11 +128,11 @@ fn build_filter(query: &Rc<RefCell<String>>, show_local: &Rc<Cell<bool>>, show_o
     })
 }
 
-/// Arbre playlists → pistes ou entrées. Un dépliage crée (une fois) les lignes filles de la playlist : pour une playlist du compte,
-/// d'abord « Chargement… », dont l'affichage lance la lecture de ses pistes ; pour une playlist locale, ses entrées. `create_func`
-/// sert aussi à savoir si une ligne a des enfants : elle ne doit donc rien lancer elle-même.
+/// Tree playlists → tracks or entries. Expanding creates (once) the playlist's child rows: for an account playlist,
+/// first “Loading…”, whose display starts reading its tracks; for a local playlist, its entries. `create_func`
+/// is also used to know whether a row has children: it must therefore not start anything itself.
 fn build_tree_model(filtered: &gtk::FilterListModel, children: &PlChildren, local_children: &PlChildren) -> gtk::TreeListModel {
-    // Paramètres reçus par référence : on les possède avant la fermeture (`glib::clone!` clonerait la référence, voir `CLAUDE.md`).
+    // Parameters received by reference: we own them before the closure (`glib::clone!` would clone the reference, see `CLAUDE.md`).
     let (children, local_children) = (children.clone(), local_children.clone());
     gtk::TreeListModel::new(filtered.clone(), false, false, move |obj| {
         let boxed = obj.downcast_ref::<glib::BoxedAnyObject>()?;
@@ -146,7 +146,7 @@ fn build_tree_model(filtered: &gtk::FilterListModel, children: &PlChildren, loca
                 });
                 Some(store.clone().upcast())
             }
-            // Une playlist locale vide n'a rien à déplier.
+            // An empty local playlist has nothing to expand.
             PlNode::Local(l) if !l.entries.is_empty() => {
                 let mut map = local_children.borrow_mut();
                 let store = map.entry(l.name.clone()).or_insert_with(|| {
@@ -161,13 +161,13 @@ fn build_tree_model(filtered: &gtk::FilterListModel, children: &PlChildren, loca
                 });
                 Some(store.clone().upcast())
             }
-            _ => None, // une piste, une entrée ou une ligne provisoire n'a pas d'enfants
+            _ => None, // a track, an entry or a placeholder row has no children
         }
     })
 }
 
-/// Barre du haut (recherche, nouvelle playlist locale, « Charger plus », actualisation, connexion), sélecteur de sources et état de la
-/// liste, puis la liste elle-même, dans une colonne centrée.
+/// Top bar (search, new local playlist, “Load more”, refresh, login), source selector and list
+/// status, then the list itself, in a centered column.
 struct PlaylistControls {
     content: adw::Clamp,
     search: gtk::SearchEntry,
@@ -183,10 +183,10 @@ struct PlaylistControls {
     status: gtk::Label,
 }
 
-/// Bouton « + » : popover avec le nom de la nouvelle playlist locale. Renvoie le bouton, le champ et le bouton « Créer ».
+/// “+” button: popover with the name of the new local playlist. Returns the button, the field and the “Create” button.
 fn build_create_menu() -> (gtk::MenuButton, gtk::Entry, gtk::Button) {
-    let new_entry = gtk::Entry::builder().placeholder_text("Nom de la nouvelle playlist locale…").width_request(260).build();
-    let create_btn = gtk::Button::with_label("Créer");
+    let new_entry = gtk::Entry::builder().placeholder_text("Name of the new local playlist…").width_request(260).build();
+    let create_btn = gtk::Button::with_label("Create");
     create_btn.add_css_class("suggested-action");
     let row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
     row.set_margin_top(12);
@@ -198,8 +198,8 @@ fn build_create_menu() -> (gtk::MenuButton, gtk::Entry, gtk::Button) {
     let pop = gtk::Popover::builder().child(&row).build();
     let menu = gtk::MenuButton::builder().icon_name("list-add-symbolic").popover(&pop).build();
     menu.add_css_class("flat");
-    menu.set_tooltip_text(Some("Créer une playlist locale"));
-    // Le champ prend le focus à l'ouverture : on tape tout de suite le nom.
+    menu.set_tooltip_text(Some("Create a local playlist"));
+    // The field takes focus on opening: the name can be typed right away.
     pop.connect_show(glib::clone!(
         #[strong]
         new_entry,
@@ -210,20 +210,20 @@ fn build_create_menu() -> (gtk::MenuButton, gtk::Entry, gtk::Button) {
     (menu, new_entry, create_btn)
 }
 
-/// Sélecteur des sources affichées : trois boutons liés, un seul actif (Toutes, Locales, En ligne), réglés d'après `show_local` et
-/// `show_online`. `PlaylistView` câble leurs signaux.
+/// Selector of the displayed sources: three linked buttons, only one active (All, Local, Online), set from `show_local` and
+/// `show_online`. `PlaylistView` wires their signals.
 fn build_source_toggle(
     show_local: &Cell<bool>,
     show_online: &Cell<bool>,
 ) -> (gtk::Box, gtk::ToggleButton, gtk::ToggleButton, gtk::ToggleButton) {
-    let all_btn = gtk::ToggleButton::with_label("Toutes");
-    let local_btn = gtk::ToggleButton::with_label("Locales");
-    let online_btn = gtk::ToggleButton::with_label("En ligne");
+    let all_btn = gtk::ToggleButton::with_label("All");
+    let local_btn = gtk::ToggleButton::with_label("Local");
+    let online_btn = gtk::ToggleButton::with_label("Online");
     local_btn.set_group(Some(&all_btn));
     online_btn.set_group(Some(&all_btn));
-    all_btn.set_tooltip_text(Some("Afficher les playlists locales et celles du compte"));
-    local_btn.set_tooltip_text(Some("Afficher seulement les playlists locales"));
-    online_btn.set_tooltip_text(Some("Afficher seulement les playlists du compte (en ligne)"));
+    all_btn.set_tooltip_text(Some("Show local playlists and those of the account"));
+    local_btn.set_tooltip_text(Some("Show only local playlists"));
+    online_btn.set_tooltip_text(Some("Show only account (online) playlists"));
     match (show_local.get(), show_online.get()) {
         (true, false) => local_btn.set_active(true),
         (false, true) => online_btn.set_active(true),
@@ -237,23 +237,23 @@ fn build_source_toggle(
     (bar, all_btn, local_btn, online_btn)
 }
 
-/// Construit la page : barre du haut, état et liste (voir `PlaylistControls`).
+/// Builds the page: top bar, status and list (see `PlaylistControls`).
 fn build_controls(
     view: &gtk::ListView,
     show_local: &Cell<bool>,
     show_online: &Cell<bool>,
     on_login: impl Fn() + 'static,
 ) -> PlaylistControls {
-    let search = gtk::SearchEntry::builder().placeholder_text("Rechercher dans les playlists…").hexpand(true).build();
+    let search = gtk::SearchEntry::builder().placeholder_text("Search playlists…").hexpand(true).build();
     let (create_menu, new_entry, create_btn) = build_create_menu();
     let (sources_bar, all_btn, local_btn, online_btn) = build_source_toggle(show_local, show_online);
-    let refresh_btn = flat_icon_button("view-refresh-symbolic", "Recharger la liste des playlists du compte depuis Bandcamp");
-    refresh_btn.set_sensitive(false); // actif une fois connecté : `PlaylistView::set_session`
-    let more_btn = flat_label_button("Charger plus");
+    let refresh_btn = flat_icon_button("view-refresh-symbolic", "Reload the account's playlist list from Bandcamp");
+    refresh_btn.set_sensitive(false); // active once logged in: `PlaylistView::set_session`
+    let more_btn = flat_label_button("Load more");
     more_btn.set_visible(false);
-    let login_btn = flat_label_button("Se connecter");
-    login_btn.set_tooltip_text(Some("Se connecter à Bandcamp pour afficher les playlists de ton compte (privées et publiques)"));
-    login_btn.set_visible(false); // affiché par `PlaylistView::set_session(false)`
+    let login_btn = flat_label_button("Log in");
+    login_btn.set_tooltip_text(Some("Log in to Bandcamp to show your account's playlists (private and public)"));
+    login_btn.set_visible(false); // shown by `PlaylistView::set_session(false)`
     login_btn.connect_clicked(move |_| on_login());
     let top = gtk::Box::new(gtk::Orientation::Horizontal, 6);
     top.append(&search);

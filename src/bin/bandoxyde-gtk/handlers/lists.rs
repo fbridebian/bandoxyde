@@ -1,13 +1,13 @@
-//! Collection, Souhaits, playlists du compte et lecteurs de fond des lieux et des tags.
+//! Collection, Wishlist, account playlists and the background readers of locations and tags.
 
 use crate::prelude::*;
 
-/// Lecteurs de fond : lieux d'artistes et tags d'albums (résultats, fins de lecture, reprise des clés en attente).
+/// Background readers: artist locations and album tags (results, ends of reads, resuming the pending keys).
 pub(super) fn on_bg_reads(ui: &Ui, ev: Event) {
     let Ui { toasts, ev_tx, pages: PageViews { col_view, wish_view, feed_view, .. }, .. } = ui;
     match ev {
         Event::Location(origin, result) => {
-            let locs = &col_view.locs; // même table pour Collection et Souhaits
+            let locs = &col_view.locs; // same table for Collection and Wishlist
             match result {
                 Ok(loc) => {
                     let raw = loc.unwrap_or_default();
@@ -20,8 +20,8 @@ pub(super) fn on_bg_reads(ui: &Ui, ev: Event) {
             }
             for lv in [col_view, wish_view] {
                 if !lv.loc_query.borrow().is_empty() {
-                    // Un lieu lu ne peut qu'ajouter des correspondances (inconnu = hors filtre) : seuls les éléments
-                    // écartés sont réévalués.
+                    // A location read can only add matches (unknown = filtered out): only the items
+                    // that were dropped are re-evaluated.
                     lv.filter.changed(gtk::FilterChange::LessStrict);
                 }
                 update_status(lv);
@@ -40,7 +40,7 @@ pub(super) fn on_bg_reads(ui: &Ui, ev: Event) {
             }
             for lv in [col_view, wish_view] {
                 if !lv.tag_query.borrow().is_empty() {
-                    // Même principe que pour les lieux : des tags lus ne font qu'ajouter des correspondances.
+                    // Same principle as for locations: tags read only add matches.
                     lv.filter.changed(gtk::FilterChange::LessStrict);
                 }
                 update_status(lv);
@@ -50,9 +50,9 @@ pub(super) fn on_bg_reads(ui: &Ui, ev: Event) {
         Event::TagsDone { aborted, last_error } => {
             col_view.locs.tag_read.busy.set(false);
             if aborted {
-                let cause = last_error.map(|e| format!(" Dernière erreur : {e}.")).unwrap_or_default();
-                let retry = "Modifie le champ « Tag » pour réessayer.";
-                toasts.add_toast(toast(&format!("Lecture des tags interrompue (erreurs réseau).{cause} {retry}")));
+                let cause = last_error.map(|e| format!(" Last error: {e}.")).unwrap_or_default();
+                let retry = "Edit the “Tag” field to retry.";
+                toasts.add_toast(toast(&format!("Tag reading interrupted (network errors).{cause} {retry}")));
                 col_view.locs.tag_read.failed.borrow_mut().clear();
             } else {
                 sync_tags(col_view, wish_view, feed_view, ev_tx);
@@ -64,10 +64,10 @@ pub(super) fn on_bg_reads(ui: &Ui, ev: Event) {
         Event::LocationsDone { aborted } => {
             col_view.locs.loc_read.busy.set(false);
             if aborted {
-                toasts.add_toast(toast("Lecture des lieux interrompue (erreurs réseau). Modifie le champ « Lieu » pour réessayer."));
-                col_view.locs.loc_read.failed.borrow_mut().clear(); // le prochain essai repart de zéro
+                toasts.add_toast(toast("Location reading interrupted (network errors). Edit the “Location” field to retry."));
+                col_view.locs.loc_read.failed.borrow_mut().clear(); // the next attempt starts from scratch
             } else {
-                // Un champ « Lieu » modifié pendant la lecture peut avoir laissé des artistes en attente.
+                // A “Location” field edited during the read may have left artists waiting.
                 sync_locations(col_view, wish_view, feed_view, ev_tx);
             }
             update_status(col_view);
@@ -78,12 +78,12 @@ pub(super) fn on_bg_reads(ui: &Ui, ev: Event) {
     }
 }
 
-/// Collection, Souhaits et playlists du compte.
+/// Collection, Wishlist and account playlists.
 pub(super) fn on_lists(ui: &Ui, ev: Event) {
     let Ui { toasts, state, offline_prefetched, pages: PageViews { col_view, wish_view, pl_view, .. }, .. } = ui;
     match ev {
         Event::ListMsg { kind, msg } => {
-            // Message tardif d'une session déjà fermée : on l'ignore.
+            // Late message from a session already closed: ignored.
             if state.identity.borrow().is_none() {
                 return;
             }
@@ -93,7 +93,7 @@ pub(super) fn on_lists(ui: &Ui, ev: Event) {
                 Msg::Insert { at, items } => lv.insert_items(at, items),
             }
             update_status(lv);
-            // La collection peut arriver après l'album affiché : l'icône « possédé » doit suivre aussi.
+            // The collection may arrive after the displayed album: the “owned” icon must follow too.
             sync_header_buttons(ui);
         }
         Event::SyncDone { kind, result } => {
@@ -104,8 +104,8 @@ pub(super) fn on_lists(ui: &Ui, ev: Event) {
             match result {
                 Err(msg) => toasts.add_toast(toast(&msg)),
                 Ok(()) => {
-                    // Cache hors ligne : après une synchro réussie, pré-télécharge en
-                    // arrière-plan les infos d'album + pochettes (une fois par session).
+                    // Offline cache: after a successful sync, pre-downloads in the
+                    // background the album infos + covers (once per session).
                     if !offline_prefetched.replace(true) {
                         if let Some((id, fan)) = session(state) {
                             spawn_save(move || {
@@ -118,7 +118,7 @@ pub(super) fn on_lists(ui: &Ui, ev: Event) {
             }
         }
         Event::Playlists { page, append } => {
-            // Message tardif d'une session déjà fermée : on l'ignore.
+            // Late message from a session already closed: ignored.
             if state.identity.borrow().is_none() {
                 return;
             }
@@ -140,7 +140,7 @@ pub(super) fn on_lists(ui: &Ui, ev: Event) {
         }
         Event::PlaylistTracks { url, result } => pl_view.fill_tracks(&url, result),
         Event::PlaylistAlbums(result) => match result {
-            Ok((title, urls)) => download_playlist_albums(ui, &format!("la playlist « {title} »"), urls),
+            Ok((title, urls)) => download_playlist_albums(ui, &format!("the playlist “{title}”"), urls),
             Err(msg) => toasts.add_toast(toast(&msg)),
         },
         _ => {}

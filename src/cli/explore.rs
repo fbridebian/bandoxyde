@@ -1,9 +1,9 @@
-//! `bandoxyde search`, `bandoxyde artist` et `bandoxyde discover` : recherche et découverte sur Bandcamp, et analyse de leurs arguments.
+//! `bandoxyde search`, `bandoxyde artist` and `bandoxyde discover`: search and discovery on Bandcamp, and parsing of their arguments.
 
 use anyhow::{bail, Result};
 use bandoxyde::discover;
 
-/// Sépare la requête du filtre de genre facultatif (`a`, `t` ou `b`) placé en dernier :
+/// Splits the query from the optional genre filter (`a`, `t` or `b`) placed last:
 /// `["rock", "band", "a"]` donne (`"rock band"`, `"a"`).
 fn split_search_args(args: &[String]) -> (String, &str) {
     let mut parts: Vec<&str> = args.iter().map(String::as_str).collect();
@@ -17,19 +17,19 @@ fn split_search_args(args: &[String]) -> (String, &str) {
     (parts.join(" "), filter)
 }
 
-/// Recherche globale Bandcamp : `bandoxyde search <texte...> [a|t|b]`
-/// (a = albums, t = morceaux, b = artistes ; rien = tout).
+/// Bandcamp global search: `bandoxyde search <text...> [a|t|b]`
+/// (a = albums, t = tracks, b = artists; nothing = all).
 pub(crate) fn search_cmd(args: &[String]) -> Result<()> {
     let (query, filter) = split_search_args(args);
     if query.trim().is_empty() {
-        bail!("usage : bandoxyde search <texte> [a|t|b]");
+        bail!("usage: bandoxyde search <text> [a|t|b]");
     }
     let hits = discover::search(query.trim(), filter)?;
     if hits.is_empty() {
-        println!("(aucun résultat pour « {query} »)");
+        println!("(no results for “{query}”)");
         return Ok(());
     }
-    println!("{} résultat(s) pour « {query} » :", hits.len());
+    println!("{} result(s) for “{query}”:", hits.len());
     for h in &hits {
         let band = if h.band.is_empty() { String::new() } else { format!(" — {}", h.band) };
         println!("- [{}] {}{}\n    {}", h.kind.label(), h.name, band, h.url);
@@ -37,19 +37,26 @@ pub(crate) fn search_cmd(args: &[String]) -> Result<()> {
     Ok(())
 }
 
-/// Albums et morceaux d'un artiste : `bandoxyde artist <url-artiste> [nom]` (grille #music-grid de sa page).
+/// An artist's albums and tracks: `bandoxyde artist <artist-url> [name]` (`#music-grid` of their page).
 pub(crate) fn artist_cmd(args: &[String]) -> Result<()> {
-    let Some(url) = args.first() else { bail!("usage : bandoxyde artist <url-artiste> [nom]") };
-    let name = args.get(1).map(String::as_str).unwrap_or("artiste");
+    let Some(url) = args.first() else { bail!("usage: bandoxyde artist <artist-url> [name]") };
+    let name = args.get(1).map(String::as_str).unwrap_or("");
     let hits = discover::artist_albums(url, name)?;
-    println!("{} sortie(s) de « {} » :", hits.len(), name);
+    if name.is_empty() {
+        println!("{} release(s):", hits.len());
+        if hits.is_empty() {
+            println!("(nothing on the artist page: add the artist's name to also search by name)");
+        }
+    } else {
+        println!("{} release(s) by “{}”:", hits.len(), name);
+    }
     for h in &hits {
         println!("- [{}] {}\n    {}", h.kind.label(), h.name, h.url);
     }
     Ok(())
 }
 
-/// Options de `bandoxyde discover` après analyse des arguments.
+/// Options of `bandoxyde discover` after argument parsing.
 struct DiscoverArgs {
     params: discover::DiscoverParams,
     loc: String,
@@ -58,9 +65,9 @@ struct DiscoverArgs {
     legacy: bool,
 }
 
-/// Lit `[genre] [--sort new|top] [--tag x] [--loc texte] [--days N] [--page N] [--raw] [--legacy]`.
-/// Une valeur manquante ou invalide donne la valeur par défaut ; un argument inconnu est ignoré ; le premier mot sans `--` est le
-/// genre ; `--loc` prend tous les mots jusqu'au prochain `--`.
+/// Reads `[genre] [--sort new|top] [--tag x] [--loc text] [--days N] [--page N] [--raw] [--legacy]`.
+/// A missing or invalid value gives the default value; an unknown argument is ignored; the first word without `--` is the
+/// genre; `--loc` takes all the words up to the next `--`.
 fn parse_discover_args(args: &[String]) -> DiscoverArgs {
     let mut p = discover::DiscoverParams::default();
     let mut loc = String::new();
@@ -73,7 +80,10 @@ fn parse_discover_args(args: &[String]) -> DiscoverArgs {
             "--legacy" => legacy = true,
             "--sort" => {
                 i += 1;
-                p.sort = args.get(i).cloned().unwrap_or_else(|| "top".into());
+                // Only a slug of `SORTS` goes to the server; anything else keeps the default.
+                if let Some((slug, _)) = args.get(i).and_then(|a| discover::SORTS.iter().find(|(slug, _)| slug == a)) {
+                    p.sort = slug.to_string();
+                }
             }
             "--tag" => {
                 i += 1;
@@ -107,24 +117,35 @@ fn parse_discover_args(args: &[String]) -> DiscoverArgs {
     DiscoverArgs { params: p, loc, days, raw, legacy }
 }
 
-/// Discover Bandcamp : `bandoxyde discover [genre] [--sort new|top] [--tag x] [--loc texte] [--days N] [--page N] [--raw] [--legacy]`
-/// (--raw : réponse brute de discover_web ; --legacy : ancienne API seulement)
-/// Les filtres --loc et --days sont appliqués côté client (location_text / date de sortie).
+/// Raw discover_web response of page `p.page`. The pages are reached by cursor: those before it are requested one by one.
+fn raw_discover_page(p: &discover::DiscoverParams) -> Result<String> {
+    let mut cursor = "*".to_string();
+    for page in 0..p.page {
+        let (_, next) = discover::discover_web(p, &cursor)?;
+        let Some(next) = next else { bail!("no page {}: the last one is page {page}", p.page) };
+        cursor = next;
+    }
+    discover::discover_web_raw(p, &cursor)
+}
+
+/// Bandcamp discover: `bandoxyde discover [genre] [--sort new|top] [--tag x] [--loc text] [--days N] [--page N] [--raw] [--legacy]`
+/// (--raw: raw discover_web response; --legacy: old API only)
+/// The --loc and --days filters are applied client-side (location_text / release date).
 pub(crate) fn discover_cmd(args: &[String]) -> Result<()> {
     let DiscoverArgs { params: p, loc, days, raw, legacy } = parse_discover_args(args);
     if raw {
-        // Réponse brute de discover_web : sert à vérifier le format réel de l'API.
-        println!("{}", discover::discover_web_raw(&p, "*")?);
+        // Raw discover_web response: used to check the real API format.
+        println!("{}", raw_discover_page(&p)?);
         return Ok(());
     }
     let page = if legacy { discover::discover(&p)? } else { discover::discover_auto(&p)? };
     let now = bandoxyde::now_secs() as i64;
     let shown = page.items.iter().filter(|it| discover::item_matches(it, &loc, days, now)).collect::<Vec<_>>();
     println!(
-        "Discover — genre « {} », tri « {} »{} : {} affiché(s) sur {} (page {})",
+        "Discover — genre “{}”, sort “{}”{}: {} shown of {} (page {})",
         p.genre,
         p.sort,
-        if loc.is_empty() { String::new() } else { format!(", lieu « {loc} »") },
+        if loc.is_empty() { String::new() } else { format!(", location “{loc}”") },
         shown.len(),
         page.total,
         page.page
@@ -135,13 +156,13 @@ pub(crate) fn discover_cmd(args: &[String]) -> Result<()> {
             extra.push(l.clone());
         }
         if let Some(r) = &it.released {
-            extra.push(r.french());
+            extra.push(r.long_date());
         }
         let extra = if extra.is_empty() { String::new() } else { format!(" ({})", extra.join(", ")) };
         println!("- {} — {}{}\n    {}", it.title, it.artist, extra, it.url);
     }
     if p.page == 0 && page.total > page.items.len() as u64 {
-        println!("(page suivante : --page 1)");
+        println!("(next page: --page 1)");
     }
     Ok(())
 }
@@ -155,24 +176,24 @@ mod tests {
     }
 
     #[test]
-    fn recherche_avec_filtre_de_genre() {
+    fn search_with_genre_filter() {
         assert_eq!(split_search_args(&args(&["rock", "band", "a"])), ("rock band".to_string(), "a"));
         assert_eq!(split_search_args(&args(&["Noah", "b"])), ("Noah".to_string(), "b"));
-        // Sans filtre : tout est la requête (un « a » au milieu n'en est pas un).
+        // Without a filter: everything is the query (an “a” in the middle is not one).
         assert_eq!(split_search_args(&args(&["a", "day", "in"])), ("a day in".to_string(), ""));
-        // Un seul mot qui est un filtre : requête vide (l'appelant refuse).
+        // A single word that is a filter: empty query (the caller refuses).
         assert_eq!(split_search_args(&args(&["t"])), (String::new(), "t"));
     }
 
     #[test]
-    fn discover_sans_option() {
+    fn discover_without_options() {
         let d = parse_discover_args(&[]);
         assert_eq!(d.params.genre, "all");
         assert!(d.loc.is_empty() && d.days == 0 && !d.raw && !d.legacy);
     }
 
     #[test]
-    fn discover_toutes_les_options() {
+    fn discover_all_options() {
         let list = ["rock", "--sort", "new", "--tag", "punk", "--loc", "Saint", "Étienne", "--days", "7", "--page", "2", "--raw"];
         let d = parse_discover_args(&args(&list));
         assert_eq!(d.params.genre, "rock");
@@ -185,10 +206,19 @@ mod tests {
     }
 
     #[test]
-    fn discover_valeurs_manquantes_ou_invalides() {
-        // Valeur absente en fin de ligne, nombre invalide : valeurs par défaut ; un argument inconnu est ignoré ;
-        // seul le premier mot est le genre.
-        let d = parse_discover_args(&args(&["jazz", "blues", "--page", "x", "--inconnu", "--legacy", "--sort"]));
+    fn discover_unknown_sort_keeps_the_default() {
+        let d = parse_discover_args(&args(&["--sort", "recent", "--legacy"]));
+        assert_eq!(d.params.sort, discover::DEFAULT_SORT);
+        // The refused value is consumed: it is not read as the genre.
+        assert_eq!(d.params.genre, "all");
+        assert!(d.legacy);
+    }
+
+    #[test]
+    fn discover_missing_or_invalid_values() {
+        // Missing value at the end of the line, invalid number: default values; an unknown argument is ignored;
+        // only the first word is the genre.
+        let d = parse_discover_args(&args(&["jazz", "blues", "--page", "x", "--unknown", "--legacy", "--sort"]));
         assert_eq!(d.params.genre, "jazz");
         assert_eq!(d.params.page, 0);
         assert_eq!(d.params.sort, "top");

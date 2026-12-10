@@ -1,10 +1,10 @@
-//! Filtres de l'onglet Flux : la barre « Tout / Sorties / Suggestions » (`FeedFilter`), les requêtes lues à chaque évaluation
-//! (`FeedQueries`), ce que le filtre sait de chaque histoire (`FeedMeta`, `MetaTable`) et le filtre du store (`build_filter`).
-//! Aucun widget ici hormis `gtk::CustomFilter` ; la vue et ses lignes sont dans `mod.rs`.
+//! Feed tab filters: the “All / Releases / Suggestions” bar (`FeedFilter`), the queries read on each evaluation
+//! (`FeedQueries`), what the filter knows about each story (`FeedMeta`, `MetaTable`) and the store filter (`build_filter`).
+//! No widget here apart from `gtk::CustomFilter`; the view and its rows are in `mod.rs`.
 
 use crate::prelude::*;
 
-/// Filtre de la barre « Tout / Sorties / Suggestions ».
+/// Filter of the “All / Releases / Suggestions” bar.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum FeedFilter {
     All,
@@ -13,7 +13,7 @@ pub(crate) enum FeedFilter {
 }
 
 impl FeedFilter {
-    /// Une histoire de cette nature passe-t-elle le filtre ?
+    /// Does a story of this kind pass the filter?
     pub(super) fn keeps(self, kind: StoryKind) -> bool {
         match self {
             FeedFilter::All => true,
@@ -23,12 +23,12 @@ impl FeedFilter {
     }
 }
 
-/// Requêtes de filtre du Flux, lues à chaque évaluation du filtre (les trois textes sont déjà passés par `fold` ; vide = sans condition).
+/// Feed filter queries, read on each evaluation of the filter (the three texts are already passed through `fold`; empty = no condition).
 pub(super) struct FeedQueries {
     pub(super) kind: Cell<FeedFilter>,
-    /// Recherche libre (titre, artiste, catégorie).
+    /// Free search (title, artist, category).
     pub(super) words: RefCell<String>,
-    /// Lieu de l'artiste.
+    /// The artist's location.
     pub(super) place: RefCell<String>,
     /// Tag de l'album.
     pub(super) tag: RefCell<String>,
@@ -45,14 +45,14 @@ impl FeedQueries {
     }
 }
 
-/// Ce que les filtres savent d'une histoire, calculé une seule fois à son arrivée.
+/// What the filters know about a story, computed only once when it arrives.
 pub(super) struct FeedMeta {
     kind: StoryKind,
-    /// Texte de recherche (titre, artiste, catégorie), passé par `fold`.
+    /// Search text (title, artist, category), passed through `fold`.
     hay: String,
-    /// Adresse de la page de l'histoire : clé de ses tags.
+    /// Address of the story's page: key of its tags.
     url: String,
-    /// Clé de son artiste (`locations::artist_key`) : clé de son lieu ; `None` sans adresse exploitable.
+    /// Key of its artist (`locations::artist_key`): key of its location; `None` without a usable address.
     artist_key: Option<String>,
 }
 
@@ -68,12 +68,12 @@ impl FeedMeta {
     }
 }
 
-/// `FeedMeta` des lignes du store : adresse de la ligne → (texte de sa ligne d'explication, `FeedMeta`). Deux lignes de même adresse
-/// (sortie et suggestion du même album) se distinguent par leur explication (`story_sub`).
+/// `FeedMeta` of the store rows: row address → (text of its explanation line, `FeedMeta`). Two rows with the same address
+/// (release and suggestion of the same album) are told apart by their explanation (`story_sub`).
 pub(super) type MetaTable = HashMap<String, Vec<(String, FeedMeta)>>;
 
-/// Vrai si l'histoire passe le type, la recherche, le lieu et le tag demandés. Un lieu ou des tags pas encore lus ne correspondent pas
-/// dès qu'un lieu ou un tag est demandé (comme dans Collection et Souhaits).
+/// True if the story passes the requested type, search, location and tag. A location or tags not yet read do not match
+/// as soon as a location or a tag is requested (as in Collection and Wishlist).
 pub(super) fn story_matches(m: &FeedMeta, q: &FeedQueries, locs: &LocFilter) -> bool {
     q.kind.get().keeps(m.kind)
         && text::words_match(&m.hay, &q.words.borrow())
@@ -81,7 +81,7 @@ pub(super) fn story_matches(m: &FeedMeta, q: &FeedQueries, locs: &LocFilter) -> 
         && url_tags_match(Some(m.url.as_str()), &q.tag.borrow(), locs)
 }
 
-/// Filtre du store : retrouve l'histoire de chaque ligne dans `meta`, puis `story_matches`. Une ligne inconnue de la table est gardée.
+/// Store filter: finds each row's story in `meta`, then `story_matches`. A row unknown to the table is kept.
 pub(super) fn build_filter(q: &Rc<FeedQueries>, meta: &Rc<RefCell<MetaTable>>, locs: &Rc<LocFilter>) -> gtk::CustomFilter {
     gtk::CustomFilter::new(glib::clone!(
         #[strong]

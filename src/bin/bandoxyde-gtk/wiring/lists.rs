@@ -1,9 +1,9 @@
-//! Câblage des pages de listes : Collection et Souhaits, Téléchargés, Playlists.
+//! Wiring of the list pages: Collection and Wishlist, Downloads, Playlists.
 
 use crate::prelude::*;
 
-/// Lit en arrière-plan les lieux ou les tags manquants (`sync` : `sync_locations` ou `sync_tags`) quand `entry` change.
-/// Même anti-rebond que le refiltrage : la lecture ne démarre qu'à la fin de la frappe. Partagé avec l'onglet Flux (`wire_feed`).
+/// Reads in the background the missing locations or tags (`sync`: `sync_locations` or `sync_tags`) when `entry` changes.
+/// Same debounce as the refiltering: the read only starts once typing has ended. Shared with the Feed tab (`wire_feed`).
 pub(super) fn connect_debounced_sync(
     entry: &gtk::Entry,
     ui: &Ui,
@@ -41,19 +41,19 @@ pub(super) fn connect_debounced_sync(
     ));
 }
 
-/// Collection et Souhaits : actualisation et clic sur une ligne.
+/// Collection and Wishlist: refresh and click on a row.
 pub(crate) fn wire_lists(ui: &Ui, act: &Actions) {
-    let ui = ui.clone(); // valeur possédée : `glib::clone!` ne s'applique pas à une référence
+    let ui = ui.clone(); // owned value: `glib::clone!` does not apply to a reference
     let Ui { pages: PageViews { col_view, wish_view, .. }, .. } = ui.clone();
     let Actions { load_url, load_artist, request, .. } = act.clone();
-    let row_menu = make_row_menu(&ui, act); // menu contextuel (clic droit / ⋮) des lignes
+    let row_menu = make_row_menu(&ui, act); // context menu (right click / ⋮) of the rows
     for lv in [col_view, wish_view] {
         let kind = lv.kind;
         *lv.row_menu.borrow_mut() = Some(row_menu.clone());
-        // Bouton ▶ des lignes d'artiste.
+        // ▶ button of the artist rows.
         *lv.play_artist.borrow_mut() = Some(load_artist.clone());
-        // Champs « Lieu » et « Tag » : les valeurs manquantes sont lues en arrière-plan (voir `sync_locations` et `sync_tags`).
-        // Ces gestionnaires sont connectés après ceux de `build_list_page`, qui ont déjà mis la requête à jour.
+        // “Location” and “Tag” fields: missing values are read in the background (see `sync_locations` and `sync_tags`).
+        // These handlers are connected after those of `build_list_page`, which have already updated the query.
         connect_debounced_sync(&lv.loc, &ui, sync_locations);
         connect_debounced_sync(&lv.tag, &ui, sync_tags);
         lv.refresh_btn.connect_clicked(glib::clone!(
@@ -78,7 +78,7 @@ pub(crate) fn wire_lists(ui: &Ui, act: &Actions) {
             move |_, pos| {
                 let Some(row) = lv.selection.item(pos).and_downcast::<gtk::TreeListRow>() else { return };
                 if row.depth() == 0 {
-                    row.set_expanded(!row.is_expanded()); // artiste : (dé)plier
+                    row.set_expanded(!row.is_expanded()); // artist: expand / collapse
                     return;
                 }
                 let Some(obj) = row.item().and_downcast::<glib::BoxedAnyObject>() else { return };
@@ -94,9 +94,9 @@ pub(crate) fn wire_lists(ui: &Ui, act: &Actions) {
     }
 }
 
-/// Onglet Téléchargés : menu contextuel des lignes (clic droit, ⋮) et bouton « Changer… » du dossier de téléchargement.
+/// Downloads tab: context menu of the rows (right click, ⋮) and “Change…” button of the download folder.
 pub(crate) fn wire_offline(ui: &Ui) {
-    let ui = ui.clone(); // valeur possédée : `glib::clone!` ne s'applique pas à une référence
+    let ui = ui.clone(); // owned value: `glib::clone!` does not apply to a reference
     let offline_view = ui.pages.offline_view.clone();
     *offline_view.menu.borrow_mut() = Some(make_offline_menu(&ui));
     offline_view.change_btn.connect_clicked(glib::clone!(
@@ -106,10 +106,10 @@ pub(crate) fn wire_offline(ui: &Ui) {
     ));
 }
 
-/// Onglet Playlists : actualisation et pagination des playlists du compte, clic sur une ligne (playlist locale ou du compte), création
-/// d'une playlist locale et actions de leurs lignes (voir `local_playlists.rs`).
+/// Playlists tab: refresh and pagination of the account's playlists, click on a row (local or account playlist), creation
+/// of a local playlist and actions of their rows (see `local_playlists.rs`).
 pub(crate) fn wire_playlists(ui: &Ui, act: &Actions) {
-    let ui = ui.clone(); // valeur possédée : `glib::clone!` ne s'applique pas à une référence
+    let ui = ui.clone(); // owned value: `glib::clone!` does not apply to a reference
     let Ui { ev_tx, pages: PageViews { pl_view, .. }, .. } = ui.clone();
     let Actions { load_playlist, load_playlist_tracks, request_playlists, download_playlist, play_local, download_local, .. } = act.clone();
     *pl_view.load_tracks.borrow_mut() = Some(load_playlist_tracks);
@@ -129,8 +129,8 @@ pub(crate) fn wire_playlists(ui: &Ui, act: &Actions) {
         request_playlists,
         move |_| request_playlists(true)
     ));
-    // Clic sur une playlist (ou sur une de ses pistes ou entrées) : charge la playlist dans le lecteur. Sur une erreur de lecture :
-    // réessaie.
+    // Click on a playlist (or on one of its tracks or entries): loads the playlist into the player. On a read error:
+    // retry.
     pl_view.view.connect_activate(glib::clone!(
         #[strong]
         pl_view,
@@ -152,7 +152,7 @@ pub(crate) fn wire_playlists(ui: &Ui, act: &Actions) {
             }
         }
     ));
-    // --- Création d'une playlist locale (bouton « + » de la barre du haut)
+    // --- Creating a local playlist (“+” button of the top bar)
     let create_local: Rc<dyn Fn()> = Rc::new(glib::clone!(
         #[strong]
         pl_view,
@@ -166,10 +166,10 @@ pub(crate) fn wire_playlists(ui: &Ui, act: &Actions) {
             pl_view.new_entry.set_text("");
             pl_view.create_menu.popdown();
             if !pl_view.shows_local() {
-                pl_view.all_btn.set_active(true); // la nouvelle playlist doit se voir, même si seules celles du compte étaient affichées
+                pl_view.all_btn.set_active(true); // the new playlist must be visible, even if only the account's were displayed
             }
             let n = name.clone();
-            run_local(&ev_tx, move || offline_playlists::create(&n), move |()| format!("Playlist « {name} » créée"));
+            run_local(&ev_tx, move || offline_playlists::create(&n), move |()| format!("Playlist “{name}” created"));
         }
     ));
     pl_view.create_btn.connect_clicked(glib::clone!(

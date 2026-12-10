@@ -1,15 +1,15 @@
-//! Widgets de l'onglet Explorer hors liste de résultats : zone de filtres du discover (`build_filter_widgets` : tri, période, tag, lieu et ses
-//! suggestions, relance, ⤓), barre « Tout / Artistes / Albums / Morceaux » (`build_kind_bar`) et bouton ⤓ (`new_download_button`).
+//! Explorer tab widgets outside the results list: discover filter area (`build_filter_widgets`: sort, period, tag, location and its
+//! suggestions, refresh, ⤓), “All / Artists / Albums / Tracks” bar (`build_kind_bar`) and ⤓ button (`new_download_button`).
 
 use crate::prelude::*;
 
-/// Liste déroulante compacte (un `GtkDropDown`, pas un `AdwComboRow`) : plusieurs tiennent sur une seule ligne.
+/// Compact drop-down (a `GtkDropDown`, not an `AdwComboRow`): several fit on a single line.
 fn combo_of_labels(labels: &[&str]) -> gtk::DropDown {
     let model = gtk::StringList::new(labels);
     gtk::DropDown::builder().model(&model).hexpand(true).build()
 }
 
-/// Widgets de la zone de filtres du discover (tri / période, tag, lieu avec ses suggestions, relance).
+/// Widgets of the discover filter area (sort / period, tag, location with its suggestions, refresh).
 pub(super) struct FilterWidgets {
     pub(super) filters: gtk::Box,
     pub(super) sort: gtk::DropDown,
@@ -19,15 +19,15 @@ pub(super) struct FilterWidgets {
     pub(super) loc_pop: gtk::Popover,
     pub(super) loc_list: gtk::ListBox,
     pub(super) refresh_btn: gtk::Button,
-    /// ⤓ : télécharger les résultats affichés ; sur la ligne de ↻, tout à droite.
+    /// ⤓: download the displayed results; on the ↻ row, far right.
     pub(super) dl_btn: gtk::Button,
 }
 
-/// Bouton ⤓ des résultats de l'Explorer. Il prend l'espace libre de sa rangée et se cale à droite.
+/// ⤓ button of the Explorer results. It takes the free space of its row and sits to the right.
 pub(super) fn new_download_button() -> gtk::Button {
     let btn = flat_icon_button(
         "folder-download-symbolic",
-        "Télécharger en mp3 les albums et morceaux affichés (hors artistes), dans le dossier de téléchargement",
+        "Download the displayed albums and tracks as mp3 (artists excluded), into the download folder",
     );
     btn.set_hexpand(true);
     btn.set_halign(gtk::Align::End);
@@ -36,33 +36,34 @@ pub(super) fn new_download_button() -> gtk::Button {
 
 pub(super) fn build_filter_widgets() -> FilterWidgets {
     let sort = combo_of_labels(&SORTS.iter().map(|(_, l)| *l).collect::<Vec<_>>());
-    sort.set_tooltip_text(Some("Tri"));
-    sort.set_selected(1); // best-sellers
+    sort.set_tooltip_text(Some("Sort"));
+    // Initial sort: that of `DEFAULT_SORT`, found by its slug (and not by its rank in `SORTS`).
+    sort.set_selected(SORTS.iter().position(|(slug, _)| *slug == DEFAULT_SORT).unwrap_or(0) as u32);
     let time = combo_of_labels(&TIME_WINDOWS.iter().map(|(_, l)| *l).collect::<Vec<_>>());
-    time.set_tooltip_text(Some("Période"));
-    // Tri / période côte à côte sur une seule ligne, à largeur égale.
+    time.set_tooltip_text(Some("Period"));
+    // Sort / period side by side on a single line, of equal width.
     let row1 = gtk::Box::new(gtk::Orientation::Horizontal, 6);
     row1.set_homogeneous(true);
     row1.append(&sort);
     row1.append(&time);
 
-    // Le texte d'exemple dit d'emblée que plusieurs tags sont possibles et comment les séparer.
-    let tag = gtk::Entry::builder().placeholder_text("Tags : ambient, drone…").width_request(190).build();
-    tag.set_tooltip_text(Some("Un ou plusieurs tags ou genres, séparés par des virgules (ex. dark ambient, drone)"));
-    let loc = gtk::Entry::builder().placeholder_text("Lieu…").width_request(120).build();
-    loc.set_tooltip_text(Some("Lieu : tape une ville et choisis une suggestion (Entrée = filtre sur le texte)"));
+    // The example text says right away that several tags are possible and how to separate them.
+    let tag = gtk::Entry::builder().placeholder_text("Tags: ambient, drone…").width_request(190).build();
+    tag.set_tooltip_text(Some("One or more tags or genres, separated by commas (e.g. dark ambient, drone)"));
+    let loc = gtk::Entry::builder().placeholder_text("Location…").width_request(120).build();
+    loc.set_tooltip_text(Some("Location: type a city and choose a suggestion (Enter = filter on the text)"));
     let loc_list = gtk::ListBox::new();
     loc_list.set_selection_mode(gtk::SelectionMode::None);
     loc_list.set_activate_on_single_click(true);
     loc_list.set_width_request(240);
-    // autohide désactivé : le champ garde le focus pendant la frappe.
+    // autohide disabled: the field keeps focus while typing.
     let loc_pop = gtk::Popover::builder().autohide(false).has_arrow(false).position(gtk::PositionType::Bottom).child(&loc_list).build();
     loc_pop.set_parent(&loc);
     loc.connect_destroy({
         let pop = loc_pop.clone();
         move |_| pop.unparent()
     });
-    // Échap ferme les suggestions.
+    // Esc closes the suggestions.
     let esc = gtk::EventControllerKey::new();
     esc.connect_key_pressed({
         let pop = loc_pop.clone();
@@ -76,7 +77,7 @@ pub(super) fn build_filter_widgets() -> FilterWidgets {
         }
     });
     loc.add_controller(esc);
-    let refresh_btn = flat_icon_button("view-refresh-symbolic", "Relancer la recherche discover");
+    let refresh_btn = flat_icon_button("view-refresh-symbolic", "Rerun the discover search");
     let dl_btn = new_download_button();
     let row2 = gtk::Box::new(gtk::Orientation::Horizontal, 6);
     row2.append(&tag);
@@ -89,12 +90,12 @@ pub(super) fn build_filter_widgets() -> FilterWidgets {
     FilterWidgets { filters, sort, time, tag, loc, loc_pop, loc_list, refresh_btn, dl_btn }
 }
 
-/// Barre « Tout / Artistes / Albums / Morceaux » (liée, masquée par défaut) et ses boutons, avec leur genre.
+/// “All / Artists / Albums / Tracks” bar (linked, hidden by default) and its buttons, with their kind.
 pub(super) fn build_kind_bar() -> (gtk::Box, Vec<(Option<ItemKind>, gtk::ToggleButton)>) {
-    let all_btn = gtk::ToggleButton::builder().label("Tout").active(true).build();
-    let artists_btn = gtk::ToggleButton::with_label("Artistes");
+    let all_btn = gtk::ToggleButton::builder().label("All").active(true).build();
+    let artists_btn = gtk::ToggleButton::with_label("Artists");
     let albums_btn = gtk::ToggleButton::with_label("Albums");
-    let tracks_btn = gtk::ToggleButton::with_label("Morceaux");
+    let tracks_btn = gtk::ToggleButton::with_label("Tracks");
     artists_btn.set_group(Some(&all_btn));
     albums_btn.set_group(Some(&all_btn));
     tracks_btn.set_group(Some(&all_btn));

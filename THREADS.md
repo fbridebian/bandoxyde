@@ -1,90 +1,90 @@
-# Threads et verrous
+# Threads and locks
 
-Page de référence : qui possède quoi, qui parle à qui, et quels verrous ne jamais imbriquer. À relire avant d'ajouter un thread, un
-`Mutex` ou un `static`. Les détails de chaque module sont dans `ARCHITECTURE.md`.
+Reference page: who owns what, who talks to whom, and which locks must never be nested. To reread before adding a thread, a
+`Mutex` or a `static`. The details of each module are in `ARCHITECTURE.md`.
 
-## Qui possède quoi
+## Who owns what
 
-| Thread | Possède | Ne doit jamais |
+| Thread | Owns | Must never |
 |---|---|---|
-| **Fil GTK** (boucle principale) | Tous les widgets, l'état `Rc<RefCell<…>>` / `Rc<Cell<…>>` de l'interface (dont les verrous logiques `downloading`, `syncing`, `busy`), MPRIS (`glib::spawn_future_local`) | Bloquer : réseau, disque, trousseau D-Bus. Tout passe par un thread de fond ; la seule lecture de `config.json` de l'interface est celle de `main()`, avant `app.run()` (aucune fenêtre n'existe encore), dont la copie est passée aux pages |
-| **Thread audio** (`audio.rs`) | Le `Player` (rodio n'est pas `Send`), la file, l'ordre de lecture (`Sequencer`), le moteur des demandes de lecture (`requests.rs`) | Faire du réseau ou lire un fichier : `Player::request_*` lance le chargement dans un fil et rend la main |
-| **Fils de chargement de piste** (un par demande, `Player::spawn_load`) | Rien : ils renvoient leurs octets au `Player` par un canal (`loaded_tx` → `poll_load`) | Toucher au `Player` |
-| **Fils d'action** (`spawn_event`, `spawn_events`, `spawn_guarded`, `spawn_then`, `spawn_save` de `background.rs` ; `thread::spawn` du module `downloads`…) | Un travail ponctuel (requête, lecture ou écriture de fichiers) | Toucher aux widgets : le résultat revient par `Event` |
-| **Fils de pochettes** (`cover_cache.rs`, `COVER_WORKERS`) | Le récepteur partagé des URLs (`Arc<Mutex<Receiver>>`) | Tenir ce verrou pendant `covers::fetch` : un seul fil téléchargerait à la fois |
-| **Fils de lecture de fond** (`collection/workers.rs`, téléchargements `run_batch` : album seul ou lot) | Un travail long, entrecoupé de `bandcamp::bulk_pause()` | Enchaîner des requêtes sans pause |
+| **GTK thread** (main loop) | All the widgets, the interface's `Rc<RefCell<…>>` / `Rc<Cell<…>>` state (including the logical locks `downloading`, `syncing`, `busy`), MPRIS (`glib::spawn_future_local`) | Block: network, disk, D-Bus keyring. Everything goes through a background thread; the interface's only read of `config.json` is the one in `main()`, before `app.run()` (no window exists yet), and its copy is passed to the pages |
+| **Audio thread** (`audio.rs`) | The `Player` (rodio is not `Send`), the queue, the playback order (`Sequencer`), the playback request engine (`requests.rs`) | Do network or read a file: `Player::request_*` starts the load in a thread and hands control back |
+| **Track loading threads** (one per request, `Player::spawn_load`) | Nothing: they send their bytes back to the `Player` through a channel (`loaded_tx` → `poll_load`) | Touch the `Player` |
+| **Action threads** (`spawn_event`, `spawn_events`, `spawn_guarded`, `spawn_then`, `spawn_save` of `background.rs`; `thread::spawn` of the `downloads` module…) | A one-off job (request, reading or writing files) | Touch the widgets: the result comes back through an `Event` |
+| **Cover threads** (`cover_cache.rs`, `COVER_WORKERS`) | The shared receiver of URLs (`Arc<Mutex<Receiver>>`) | Hold this lock during `covers::fetch`: only one thread would download at a time |
+| **Background reading threads** (`collection/workers.rs`, `run_batch` downloads: single album or batch) | A long job, interleaved with `bandcamp::bulk_pause()` | Chain requests without a pause |
 
-## Qui parle à qui
+## Who talks to whom
 
-- **Interface → thread audio** : `mpsc::Sender<Cmd>` (`events.rs`). Une commande n'attend jamais de réponse.
-- **Thread audio → interface** et **tout fil de fond → interface** : `async_channel::Sender<Event>`, traité par `handlers/` sur le fil
-  GTK. Depuis un fil : `send_blocking` (ou `spawn_event`) ; depuis le fil GTK : `try_send`, jamais `send_blocking`.
-- **Bouton « Annuler » du bandeau → fil de téléchargement** : `Arc<AtomicBool>` (`ui.download.batch_stop`), lu entre deux pistes (`download_album_with`).
-- **Fils de chargement → `Player`** : un canal `mpsc` interne. Chaque demande de lecture porte un numéro (`ticket`) ; le résultat d'une
-  demande abandonnée (nouvelle demande, arrêt, nouvelle file) est ignoré à son arrivée, et le fil, qui compare son `ticket` au numéro
-  vivant (`Requests::live_ticket`) avant d'ouvrir une connexion, ne télécharge plus la piste.
+- **Interface → audio thread**: `mpsc::Sender<Cmd>` (`events.rs`). A command never waits for a response.
+- **Audio thread → interface** and **any background thread → interface**: `async_channel::Sender<Event>`, handled by `handlers/` on the
+  GTK thread. From a thread: `send_blocking` (or `spawn_event`); from the GTK thread: `try_send`, never `send_blocking`.
+- **Banner “Cancel” button → download thread**: `Arc<AtomicBool>` (`ui.download.batch_stop`), read between two tracks (`download_album_with`).
+- **Loading threads → `Player`**: an internal `mpsc` channel. Each playback request carries a number (`ticket`); the result of an
+  abandoned request (new request, stop, new queue) is ignored on arrival, and the thread, which compares its `ticket` to the live
+  number (`Requests::live_ticket`) before opening a connection, no longer downloads the track.
 
-## Lancer un travail de fond dans l'interface
+## Launching background work in the interface
 
-Source unique de ces règles : `CLAUDE.md`, `docs/INTERFACE-GTK.md` et `docs/RECETTES.md` y renvoient. Elles valent pour le **binaire GTK**
-(`src/bin/bandoxyde-gtk/`), dont le fil principal ne doit jamais bloquer (réseau, disque, trousseau D-Bus). Les helpers sont dans
-`background.rs` ; on n'écrit pas à la main un `thread::spawn` + `send_blocking`, ni un `thread::spawn` + `async_channel::bounded(1)` +
+Single source of these rules: `CLAUDE.md`, `docs/INTERFACE-GTK.md` and `docs/RECIPES.md` refer to it. They apply to the **GTK binary**
+(`src/bin/bandoxyde-gtk/`), whose main thread must never block (network, disk, D-Bus keyring). The helpers are in
+`background.rs`; do not hand-write a `thread::spawn` + `send_blocking`, nor a `thread::spawn` + `async_channel::bounded(1)` +
 `glib::spawn_future_local`.
 
-| Besoin | Helper |
+| Need | Helper |
 |---|---|
-| Un seul événement à la fin | `spawn_event(&ev_tx, move \|\| -> Event { … })` |
-| Plusieurs événements (progression, puis résultat), sans verrou à relâcher | `spawn_events(&ev_tx, move \|ev_tx\| …)` |
-| Le fil doit relâcher un verrou logique (`downloading`, `syncing`, `busy`) même s'il panique, et n'a qu'un résultat à rendre | `spawn_guarded(&ev_tx, end, work)` : tu donnes l'événement de fin et le travail |
-| Idem, mais plusieurs événements ou arrêt demandé | `DoneGuard` (`guard.rs`) créée dans le thread avec l'état d'échec ; remplace-la par le résultat (`*garde = résultat`) et n'envoie pas toi-même l'événement de fin : la garde l'envoie à sa destruction |
-| Le résultat ne peut pas voyager dans un `Event` (une fermeture qui capture des widgets ou des `Rc` le traite) | `spawn_then(work, then)` : le thread ne reçoit que `work`, `then` reste sur le fil GTK |
-| Écrire un réglage, ou un autre travail facultatif sans rien à rapporter | `spawn_save(move \|\| config::set_…(…))` |
+| A single event at the end | `spawn_event(&ev_tx, move \|\| -> Event { … })` |
+| Several events (progress, then result), no lock to release | `spawn_events(&ev_tx, move \|ev_tx\| …)` |
+| The thread must release a logical lock (`downloading`, `syncing`, `busy`) even if it panics, and has only one result to return | `spawn_guarded(&ev_tx, end, work)`: you give the end event and the work |
+| Same, but several events or a requested stop | `DoneGuard` (`guard.rs`) created in the thread with the failure state; replace it with the result (`*guard = result`) and do not send the end event yourself: the guard sends it when dropped |
+| The result cannot travel in an `Event` (a closure that captures widgets or `Rc`s handles it) | `spawn_then(work, then)`: the thread only receives `work`, `then` stays on the GTK thread |
+| Writing a setting, or any other optional job with nothing to report | `spawn_save(move \|\| config::set_…(…))` |
 
-- Un `thread::spawn` nu ne reste que pour les workers longs (`collection/workers.rs`, `downloads/mod.rs` (`start_download`), pochettes, audio).
-- Le thread ne capture ni widget ni `Rc` (non `Send`) ; son résultat revient par `Event`, traité par `handlers/` sur le fil GTK.
-- Une lecture dont une réponse périmée doit être écartée : un numéro de génération dans l'`Event`, comparé dans le gestionnaire
+- A bare `thread::spawn` only remains for long workers (`collection/workers.rs`, `downloads/mod.rs` (`start_download`), covers, audio).
+- The thread captures neither widgets nor `Rc`s (not `Send`); its result comes back through an `Event`, handled by `handlers/` on the GTK thread.
+- A read whose stale response must be dropped: a generation number in the `Event`, compared in the handler
   (`Event::LocalPlaylists`, `PlaylistView::next_local_generation`).
-- Le noyau (`src/`) et le client terminal lancent leurs threads directement par `std::thread::spawn` (`infocache.rs`, `player/mod.rs`…), avec
-  les verrous et l'ordre de cette page.
+- The core (`src/`) and the terminal client start their threads directly with `std::thread::spawn` (`infocache.rs`, `player/mod.rs`…), with
+  the locks and the order of this page.
 
-## Verrous et état global du noyau
+## Locks and global state of the core
 
-Tous les `Mutex` se prennent avec `lock_or_recover` (`lock.rs`) : un verrou empoisonné par une panique est repris, pas propagé. Les
-données protégées sont des caches, des compteurs ou des fichiers écrits de façon atomique, que chaque opération laisse valides.
+All `Mutex`es are taken with `lock_or_recover` (`lock.rs`): a lock poisoned by a panic is taken back, not propagated. The protected
+data are caches, counters or atomically written files, which every operation leaves valid.
 
-| Verrou | Protège | Où |
+| Lock | Protects | Where |
 |---|---|---|
-| `STORE_LOCK` + verrou de fichier `store.lock` (`store_lock()`) | Les cycles lire → modifier → réécrire de `offline_playlists/` (playlists), de `offline` (`index.json`) et de `config.rs` (`config.json`, via `update`), entre threads **et** entre processus ; aussi l'écriture des caches du compte (listes, tags, lieux) par rapport à `library::clear` (voir `GENERATION`) | `fsutil.rs` |
-| `GENERATION` (`AtomicU64`, pas un verrou) | Génération des caches du compte, incrémentée par `library::clear` **sous `store_lock`** ; un thread de fond la relève au départ (`library::generation`) et écrit par `library::write_if_current`, qui la compare sous `store_lock` et n'écrit rien si elle a changé | `library.rs` |
-| `INDEX_CACHE` | Copie en mémoire de `index.json` (`shared_index`) | `offline/index.rs` |
-| `CONFIG_CACHE` | Copie en mémoire de `config.json` (`config::load`), relue seulement quand le fichier change | `config.rs` |
-| `PACING` | Cadence minimale des requêtes et pause après un 429 | `bandcamp/http.rs` |
-| `RATE_LIMIT_HOOK` | Rappel « Bandcamp limite les requêtes » (toast) | `bandcamp/http.rs` |
-| `IN_FLIGHT` | Pages en cours de chargement (pas de doublon) | `infocache.rs` |
-| `ACTIVE_LOADS` (`AtomicUsize`, pas un verrou) | Nombre de chargements d'infos d'album en arrière-plan (plafond `MAX_BACKGROUND_LOADS`) ; une `Slot` rend sa place à la destruction | `infocache.rs` |
-| `CURSORS` | Curseurs de pagination de la dernière recherche Explorer | `discover/web.rs` |
-| `Prefetch.slot`, `.fails`, `.inflight` | Octets pré-téléchargés de la piste suivante, échecs, téléchargements en cours | `player/prefetch.rs` |
+| `STORE_LOCK` + file lock `store.lock` (`store_lock()`) | The read → modify → rewrite cycles of `offline_playlists/` (playlists), `offline` (`index.json`) and `config.rs` (`config.json`, through `update`), between threads **and** between processes; also the writing of the account caches (lists, tags, locations) relative to `library::clear` (see `GENERATION`) | `fsutil.rs` |
+| `GENERATION` (`AtomicU64`, not a lock) | Generation of the account caches, incremented by `library::clear` **under `store_lock`**; a background thread reads it at the start (`library::generation`) and writes through `library::write_if_current`, which compares it under `store_lock` and writes nothing if it changed | `library.rs` |
+| `INDEX_CACHE` | In-memory copy of `index.json` (`shared_index`) | `offline/index.rs` |
+| `CONFIG_CACHE` | In-memory copy of `config.json` (`config::load`), re-read only when the file changes | `config.rs` |
+| `PACING` | Minimum pacing of requests and pause after a 429 | `bandcamp/http.rs` |
+| `RATE_LIMIT_HOOK` | “Bandcamp is limiting requests” callback (toast) | `bandcamp/http.rs` |
+| `IN_FLIGHT` | Pages being loaded (no duplicates) | `infocache.rs` |
+| `ACTIVE_LOADS` (`AtomicUsize`, not a lock) | Number of background album-info loads (cap `MAX_BACKGROUND_LOADS`); a `Slot` gives its place back when dropped | `infocache.rs` |
+| `CURSORS` | Pagination cursors of the last Explorer search | `discover/web.rs` |
+| `Prefetch.slot`, `.fails`, `.inflight` | Pre-downloaded bytes of the next track, failures, downloads in progress | `player/prefetch.rs` |
 
-## Règles
+## Rules
 
-1. **`store_lock()` n'est pas réentrant** : ne jamais l'imbriquer (deadlock). Ne jamais le tenir pendant une requête réseau ; le tenir
-   pendant tout le cycle lire → modifier → réécrire, pas moins. Les fonctions `offline` qui modifient l'index le font sous ce verrou ;
-   les lectures (`shared_index`, `is_downloaded`) ne le prennent pas.
-2. **Ordre des verrous** : `store_lock` puis `INDEX_CACHE` ou `CONFIG_CACHE`, jamais l'inverse (`save_index` et `config::save_in` vident la copie en
-   mémoire sous `store_lock` ; `shared_index` et `config::load` ne prennent que leur propre cache). Ne jamais prendre `store_lock` en tenant
-   `INDEX_CACHE` ou `CONFIG_CACHE`. Les deux caches se prennent le temps de comparer ou de remplacer une entrée, jamais pendant la lecture du fichier
-   (règle 3) : l'empreinte (date de modification + taille) est prise avant la lecture, donc une écriture concurrente est relue au prochain appel.
-3. **Ne jamais dormir ni faire d'entrée-sortie en tenant un `Mutex` du noyau.** `throttle()` relâche `PACING` avant son `sleep` : un
-   `while let` ou un `match` sur `pacing().…` le garderait pris pendant tout le corps (voir le commentaire dans `throttle`).
-4. **`RATE_LIMIT_HOOK` reste pris pendant l'appel du rappel** : le rappel ne doit ni bloquer, ni appeler `set_rate_limit_hook`
-   (deadlock). Celui de l'interface fait un `try_send`, rien d'autre.
-5. **Le `Prefetch` ne prend qu'un verrou à la fois** (`slot`, `fails` ou `inflight`) : ne pas les imbriquer. `take_or_wait` attend un
-   pré-téléchargement en cours par sondage (sommeil entre deux essais, aucun verrou tenu) ; le fil de pré-téléchargement dépose ses octets
-   (`put`) AVANT de lever sa réservation (`end`), et lève toujours celle-ci, même sur panique.
-6. **Un nouveau thread qui parle à l'interface passe par `Event`**, avec le helper de « Lancer un travail de fond dans l'interface » (ci-dessus). Le thread ne capture ni widget ni `Rc` (non `Send`).
-7. **Un nouveau `static` ou `Mutex` global** s'ajoute à la table ci-dessus, avec son ordre vis-à-vis des autres verrous.
-8. **Pauses vers Bandcamp** : la cadence des requêtes est appliquée à chaque requête ; les travaux de fond qui en enchaînent des
-   centaines appellent `bandcamp::bulk_pause()` entre deux éléments. Pas de `sleep` propre à un module.
-9. **Pas de fil par élément dans un travail de fond** : un travail qui enchaîne des centaines d'adresses charge dans son propre thread
-   (`infocache::prefetch_now`), pas par `infocache::prefetch`, qui lance un fil et rend la main : les fils s'empileraient pendant une
-   pause après un 429. `infocache::prefetch` et `refresh` sont plafonnés (`MAX_BACKGROUND_LOADS`) : au-delà, la demande est abandonnée.
+1. **`store_lock()` is not reentrant**: never nest it (deadlock). Never hold it during a network request; hold it
+   for the whole read → modify → rewrite cycle, no less. The `offline` functions that modify the index do so under this lock;
+   reads (`shared_index`, `is_downloaded`) do not take it.
+2. **Lock order**: `store_lock` then `INDEX_CACHE` or `CONFIG_CACHE`, never the reverse (`save_index` and `config::save_in` empty the in-memory
+   copy under `store_lock`; `shared_index` and `config::load` only take their own cache). Never take `store_lock` while holding
+   `INDEX_CACHE` or `CONFIG_CACHE`. The two caches are taken only long enough to compare or replace an entry, never during the file read
+   (rule 3): the fingerprint (modification date + size) is taken before reading, so a concurrent write is re-read on the next call.
+3. **Never sleep or do I/O while holding a core `Mutex`.** `throttle()` releases `PACING` before its `sleep`: a
+   `while let` or a `match` on `pacing().…` would keep it taken for the whole body (see the comment in `throttle`).
+4. **`RATE_LIMIT_HOOK` stays taken during the callback call**: the callback must neither block nor call `set_rate_limit_hook`
+   (deadlock). The interface's one does a `try_send`, nothing else.
+5. **`Prefetch` only takes one lock at a time** (`slot`, `fails` or `inflight`): do not nest them. `take_or_wait` waits for an ongoing
+   pre-download by polling (sleep between two tries, no lock held); the pre-download thread deposits its bytes
+   (`put`) BEFORE lifting its reservation (`end`), and always lifts it, even on panic.
+6. **A new thread that talks to the interface goes through `Event`**, with the helper from “Launching background work in the interface” (above). The thread captures neither widgets nor `Rc`s (not `Send`).
+7. **A new global `static` or `Mutex`** is added to the table above, with its order relative to the other locks.
+8. **Pauses toward Bandcamp**: request pacing is applied to every request; background jobs that chain hundreds of
+   them call `bandcamp::bulk_pause()` between two items. No module-specific `sleep`.
+9. **No thread per item in a background job**: a job that chains hundreds of addresses loads in its own thread
+   (`infocache::prefetch_now`), not through `infocache::prefetch`, which starts a thread and returns: threads would pile up during a
+   pause after a 429. `infocache::prefetch` and `refresh` are capped (`MAX_BACKGROUND_LOADS`): beyond that, the request is dropped.

@@ -1,4 +1,4 @@
-//! Gestionnaires d'événements : tout ce que le thread audio et les tâches de fond renvoient à l'interface.
+//! Event handlers: everything the audio thread and the background tasks send back to the interface.
 
 mod account;
 mod album;
@@ -13,7 +13,7 @@ use lists::{on_bg_reads, on_lists};
 use misc::on_misc;
 use playback::on_playback;
 
-/// Aiguille un événement vers le gestionnaire de son thème.
+/// Routes an event to the handler of its theme.
 pub(crate) async fn handle_event(ui: &Ui, act: &Actions, mpris: &Option<MprisPlayer>, ev: Event) {
     match ev {
         Event::Now(_) | Event::Paused(_) | Event::Position(_) | Event::Seeked(_) | Event::Volume(_) | Event::Modes(..) | Event::Ended => {

@@ -1,17 +1,17 @@
-//! Menu contextuel des lignes de Collection et Souhaits (clic droit ou bouton ⋮) : lire, ajouter à la file,
-//! ajouter à une playlist locale, ajouter aux / retirer des souhaits, télécharger (un album, ou tous ceux d'un artiste :
+//! Context menu of the Collection and Wishlist rows (right click or ⋮ button): play, add to the queue,
+//! add to a local playlist, add to / remove from the wishlist, download (one album, or all those of an artist:
 //! voir `downloads`),
-//! ouvrir sur Bandcamp — sans passer par le lecteur. Dans l'Explorer, le menu d'une ligne d'artiste fait de même,
-//! mais ses albums sont d'abord cherchés sur Bandcamp (en arrière-plan) au moment de l'action choisie.
-//! Le menu des lignes de l'onglet Téléchargés (`make_offline_menu`) est ici aussi : mêmes actions sur des albums déjà sur le disque
-//! (lecture sans réseau), plus ouvrir le dossier, retélécharger un album incomplet et supprimer du disque.
+//! open on Bandcamp — without going through the player. In the Explorer, an artist row's menu does the same,
+//! but their albums are first looked up on Bandcamp (in the background) when the chosen action runs.
+//! The menu of the Downloads tab's rows (`make_offline_menu`) is here too: same actions on albums already on disk
+//! (playback without network), plus open the folder, re-download an incomplete album and delete from disk.
 //!
-//! Ce fichier porte les types (cibles et fermetures de menu), le ♥ (`toggle_wishlist`), le popover, `Menu` (le constructeur d'entrées :
-//! `item`, `separator` et les entrées communes `add_to_local_playlist` / `open_on_bandcamp`) et les aides communes, puis
-//! `make_row_menu` et `make_offline_menu`. Le contenu des menus est dans deux sous-modules :
-//! - `remote.rs` : albums et artistes de Collection, Souhaits et Explorer (`fill_album_menu`, `fill_artist_menu`,
+//! This file holds the types (menu targets and closures), the ♥ (`toggle_wishlist`), the popover, `Menu` (the entry builder:
+//! `item`, `separator` and the common entries `add_to_local_playlist` / `open_on_bandcamp`) and the common helpers, then
+//! `make_row_menu` and `make_offline_menu`. The contents of the menus are in two submodules:
+//! - `remote.rs`: albums and artists of Collection, Wishlist and Explorer (`fill_album_menu`, `fill_artist_menu`,
 //!   `fill_remote_artist_menu`) ;
-//! - `downloaded.rs` : albums et artistes de l'onglet Téléchargés (`fill_offline_album_menu`, `fill_offline_artist_menu`).
+//! - `downloaded.rs`: albums and artists of the Downloads tab (`fill_offline_album_menu`, `fill_offline_artist_menu`).
 
 use crate::prelude::*;
 
@@ -21,8 +21,8 @@ mod remote;
 use downloaded::{fill_offline_album_menu, fill_offline_artist_menu};
 use remote::{fill_album_menu, fill_artist_menu, fill_remote_artist_menu};
 
-/// Ce sur quoi porte le menu : un album (ou morceau), tous les éléments d'un artiste dont on connaît déjà les albums
-/// (Collection / Souhaits), ou un artiste de l'Explorer, dont les albums ne sont connus qu'en allant les chercher.
+/// What the menu is about: an album (or track), all the items of an artist whose albums are already known
+/// (Collection / Wishlist), or an artist of the Explorer, whose albums are only known by going to fetch them.
 pub(crate) enum RowTarget {
     Album {
         url: String,
@@ -32,35 +32,35 @@ pub(crate) enum RowTarget {
         name: String,
         urls: Vec<String>,
     },
-    /// Artiste d'un résultat de l'Explorer : `url` est sa page Bandcamp. Les albums sont cherchés à l'action.
+    /// Artist of an Explorer result: `url` is their Bandcamp page. The albums are looked up when the action runs.
     RemoteArtist {
         name: String,
         url: String,
     },
 }
 
-/// Ouvre le menu : (widget où accrocher le popover, point cliqué dans ce widget, bouton ⋮ de la ligne, cible).
-/// Le point est `None` pour le bouton ⋮ (le menu s'ouvre sous le bouton). Le bouton ⋮ sert aussi d'ancre au popover
-/// « ajouter à une playlist locale », qui a besoin d'un bouton parent.
+/// Opens the menu: (widget to attach the popover to, point clicked in that widget, the row's ⋮ button, target).
+/// The point is `None` for the ⋮ button (the menu opens under the button). The ⋮ button also serves as the popover's anchor for
+/// “add to a local playlist”, which needs a parent button.
 pub(crate) type MenuFn = Rc<dyn Fn(&gtk::Widget, Option<(i32, i32)>, &gtk::Button, RowTarget)>;
 
-/// Action du menu des lignes. Posée après coup par `wire_lists` (comme `PlayArtist`).
+/// Row menu action. Set afterwards by `wire_lists` (like `PlayArtist`).
 pub(crate) type RowMenu = Rc<RefCell<Option<MenuFn>>>;
 
-/// Ce sur quoi porte le menu d'une ligne de l'onglet Téléchargés : un album, ou tous les albums téléchargés d'un artiste.
+/// What the menu of a Downloads tab row is about: an album, or all the downloaded albums of an artist.
 #[derive(Clone)]
 pub(crate) enum OfflineTarget {
     Album(offline::OfflineAlbum),
     Artist { name: String, albums: Vec<offline::OfflineAlbum> },
 }
 
-/// Ouvre le menu d'une ligne de l'onglet Téléchargés : mêmes paramètres que `MenuFn`, avec une `OfflineTarget`.
+/// Opens the menu of a Downloads tab row: same parameters as `MenuFn`, with an `OfflineTarget`.
 pub(crate) type OfflineMenuFn = Rc<dyn Fn(&gtk::Widget, Option<(i32, i32)>, &gtk::Button, OfflineTarget)>;
 
-/// Action du menu des lignes de l'onglet Téléchargés. Posée après coup par `wire_offline` (comme `RowMenu`).
+/// Action of the Downloads tab rows' menu. Set afterwards by `wire_offline` (like `RowMenu`).
 pub(crate) type OfflineMenu = Rc<RefCell<Option<OfflineMenuFn>>>;
 
-/// Détache un popover de son parent une fois fermé (sinon chaque ouverture en laisserait un accroché à la ligne).
+/// Detaches a popover from its parent once closed (otherwise each opening would leave one attached to the row).
 pub(crate) fn unparent_when_closed(pop: &gtk::Popover) {
     pop.connect_closed(|p| {
         let p = p.clone();
@@ -68,9 +68,9 @@ pub(crate) fn unparent_when_closed(pop: &gtk::Popover) {
     });
 }
 
-/// Le popover d'un menu de ligne et sa colonne d'entrées, avec ce que les entrées partagent : le bouton ⋮ de la ligne (ancre du popover
-/// « ajouter à une playlist locale ») et l'interface. `menu.item(label, f)` ajoute une entrée ; les entrées communes à plusieurs menus
-/// sont des méthodes (`add_to_local_playlist`, `open_on_bandcamp`).
+/// The popover of a row menu and its column of entries, with what the entries share: the row's ⋮ button (anchor of the
+/// “add to a local playlist” popover) and the interface. `menu.item(label, f)` adds an entry; the entries common to several menus
+/// are methods (`add_to_local_playlist`, `open_on_bandcamp`).
 struct Menu<'a> {
     pop: &'a gtk::Popover,
     col: &'a gtk::Box,
@@ -79,7 +79,7 @@ struct Menu<'a> {
 }
 
 impl Menu<'_> {
-    /// Ajoute une entrée au menu : un clic referme le popover puis lance `f`.
+    /// Adds an entry to the menu: a click closes the popover and then runs `f`.
     fn item(&self, label: &str, f: impl Fn() + 'static) -> gtk::Button {
         let lbl = gtk::Label::builder().label(label).xalign(0.0).build();
         let b = gtk::Button::builder().child(&lbl).build();
@@ -95,42 +95,42 @@ impl Menu<'_> {
         b
     }
 
-    /// Ligne de séparation avant les entrées destructrices.
+    /// Separator line before the destructive entries.
     fn separator(&self) {
         self.col.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
     }
 
-    /// « Ajouter à une playlist locale… » : `urls` sont les pages à ajouter, `label` le texte du popover qui s'ouvre.
+    /// “Add to a local playlist…”: `urls` are the pages to add, `label` the text of the popover that opens.
     fn add_to_local_playlist(&self, urls: Vec<String>, label: &str) {
         let Ui { ev_tx, state, .. } = self.ui.clone();
         let (more, label) = (self.more.clone(), label.to_string());
-        self.item("Ajouter à une playlist locale…", move || show_add_popover(&more, urls.clone(), &label, &ev_tx, &state));
+        self.item("Add to a local playlist…", move || show_add_popover(&more, urls.clone(), &label, &ev_tx, &state));
     }
 
-    /// « Ouvrir sur Bandcamp » : ouvre `uri` dans le navigateur par défaut.
+    /// “Open on Bandcamp”: opens `uri` in the default browser.
     fn open_on_bandcamp(&self, uri: String) {
         let Ui { window, ev_tx, .. } = self.ui.clone();
-        self.item("Ouvrir sur Bandcamp", move || open_in_browser(&window, &uri, &ev_tx));
+        self.item("Open on Bandcamp", move || open_in_browser(&window, &uri, &ev_tx));
     }
 }
 
-/// Ajoute `url` aux souhaits Bandcamp, ou l'en retire s'il y est déjà (même logique pour le ♥ de l'en-tête du lecteur
-/// et pour les menus contextuels de Collection, Souhaits et Explorer). Le résultat arrive par `Event::Wishlisted`.
-/// Renvoie vrai si une requête réseau est partie (l'appelant peut alors griser son bouton jusqu'à cet événement).
+/// Adds `url` to the Bandcamp wishlist, or removes it if it is already there (same logic for the ♥ in the player header
+/// and for the context menus of Collection, Wishlist and Explorer). The result arrives through `Event::Wishlisted`.
+/// Returns true if a network request went out (the caller can then grey out their button until that event).
 pub(crate) fn toggle_wishlist(ui: &Ui, url: String, title: String) -> bool {
     if bandcamp::page_kind(&url).is_none() {
         return false;
     }
     let ev_tx = ui.ev_tx.clone();
     let Some((identity, fan)) = session(&ui.state) else {
-        let _ = ev_tx.try_send(Event::Info("Connecte-toi à Bandcamp pour gérer tes souhaits.".into()));
+        let _ = ev_tx.try_send(Event::Info("Log in to Bandcamp to manage your wishlist.".into()));
         return false;
     };
     if ui.pages.wish_view.has_url(&url) {
-        // Déjà dans les souhaits : on l'en retire.
+        // Already in the wishlist: remove it.
         spawn_event(&ev_tx, move || {
             let r = bandoxyde::collect::remove_from_wishlist(&url, &identity, fan.id).map(|()| {
-                // Cache disque à jour : la synchro incrémentale ne détecte pas les retraits.
+                // Disk cache up to date: incremental sync does not detect removals.
                 let _ = library::remove_cached(ListKind::Wishlist, fan.id, &url);
                 title
             });
@@ -138,9 +138,9 @@ pub(crate) fn toggle_wishlist(ui: &Ui, url: String, title: String) -> bool {
         });
         return true;
     }
-    // Déjà connu côté appli : inutile de demander à Bandcamp.
+    // Already known on the app side: no need to ask Bandcamp.
     if ui.pages.col_view.has_url(&url) {
-        let _ = ev_tx.try_send(Event::Info("Cet album est déjà dans ta collection.".into()));
+        let _ = ev_tx.try_send(Event::Info("This album is already in your collection.".into()));
         return false;
     }
     spawn_event(&ev_tx, move || {
@@ -150,30 +150,30 @@ pub(crate) fn toggle_wishlist(ui: &Ui, url: String, title: String) -> bool {
     true
 }
 
-/// Ouvre une adresse dans le navigateur par défaut. Seules les adresses `https://` partent (`bandcamp::is_https`) : une adresse d'une page
-/// distante ou d'un `album.json` modifié ne doit pas pouvoir lancer un autre schéma (`file://`, `smb://`…).
+/// Opens an address in the default browser. Only `https://` addresses go out (`bandcamp::is_https`): an address from a remote
+/// page or from an edited `album.json` must not be able to launch another scheme (`file://`, `smb://`…).
 fn open_in_browser(window: &adw::ApplicationWindow, uri: &str, ev_tx: &async_channel::Sender<Event>) {
     let ev_tx = ev_tx.clone();
     if !bandcamp::is_https(uri) {
-        let _ = ev_tx.try_send(Event::Error("Adresse refusée : seules les adresses https sont ouvertes.".into()));
+        let _ = ev_tx.try_send(Event::Error("Address refused: only https addresses are opened.".into()));
         return;
     }
     gtk::UriLauncher::new(uri).launch(Some(window), None::<&gtk::gio::Cancellable>, move |res| {
         if res.is_err() {
-            let _ = ev_tx.try_send(Event::Error("Impossible d'ouvrir le lien dans le navigateur.".into()));
+            let _ = ev_tx.try_send(Event::Error("Cannot open the link in the browser.".into()));
         }
     });
 }
 
-/// Affiche le popover « ajouter à une playlist locale » pour `urls`, accroché au bouton ⋮ de la ligne.
+/// Shows the “add to a local playlist” popover for `urls`, attached to the row's ⋮ button.
 fn show_add_popover(more: &gtk::Button, urls: Vec<String>, label: &str, ev_tx: &async_channel::Sender<Event>, state: &Rc<State>) {
     add_local_popover_multi(more, urls, label, ev_tx.clone(), state.clone()).popup();
 }
 
-/// Cherche (réseau, en arrière-plan) les albums et singles d'un artiste de l'Explorer, puis lance `f` avec leurs adresses
-/// sur le fil de l'interface. Un message informe de la recherche, puis de l'absence de résultat ou de l'erreur.
+/// Looks up (network, in the background) the albums and singles of an Explorer artist, then runs `f` with their addresses
+/// on the interface thread. A message reports the lookup, then the absence of results or the error.
 fn with_artist_urls(name: String, url: String, ev_tx: async_channel::Sender<Event>, f: impl FnOnce(Vec<String>) + 'static) {
-    let _ = ev_tx.try_send(Event::Info(format!("Recherche des albums de {name}…")));
+    let _ = ev_tx.try_send(Event::Info(format!("Looking up the albums by {name}…")));
     let searched = name.clone();
     spawn_then(
         move || {
@@ -184,17 +184,17 @@ fn with_artist_urls(name: String, url: String, ev_tx: async_channel::Sender<Even
         move |result| match result {
             Some(Ok(urls)) if !urls.is_empty() => f(urls),
             Some(Ok(_)) => {
-                let _ = ev_tx.try_send(Event::Info(format!("Aucun album trouvé pour « {name} ».")));
+                let _ = ev_tx.try_send(Event::Info(format!("No album found for “{name}”.")));
             }
             Some(Err(msg)) => {
-                let _ = ev_tx.try_send(Event::Error(format!("Erreur : {msg}")));
+                let _ = ev_tx.try_send(Event::Error(format!("Error: {msg}")));
             }
             None => {}
         },
     );
 }
 
-/// Ce que partagent les entrées des menus : l'interface et les actions de chargement.
+/// What the menu entries share: the interface and the loading actions.
 #[derive(Clone)]
 struct MenuCtx {
     ui: Ui,
@@ -203,7 +203,7 @@ struct MenuCtx {
     enqueue: Rc<dyn Fn(String, Vec<String>)>,
 }
 
-/// Construit l'action « ouvrir le menu » des lignes de Collection / Souhaits.
+/// Builds the “open the menu” action of the Collection / Wishlist rows.
 pub(crate) fn make_row_menu(ui: &Ui, act: &Actions) -> MenuFn {
     let Actions { load_url, load_artist, enqueue, .. } = act.clone();
     let ctx = MenuCtx { ui: ui.clone(), load_url, load_artist, enqueue };
@@ -219,8 +219,8 @@ pub(crate) fn make_row_menu(ui: &Ui, act: &Actions) -> MenuFn {
     })
 }
 
-/// Popover d'un menu de ligne : accroché à `parent`, au point cliqué s'il y en a un (sinon sous le widget) ; `fill` y ajoute les
-/// entrées (`Menu::item`). Il est détaché de son parent à sa fermeture.
+/// Popover of a row menu: attached to `parent`, at the clicked point if there is one (otherwise under the widget); `fill` adds the
+/// entries (`Menu::item`). It is detached from its parent when closed.
 fn popup_menu(parent: &gtk::Widget, point: Option<(i32, i32)>, fill: impl FnOnce(&gtk::Popover, &gtk::Box)) {
     let pop = gtk::Popover::new();
     pop.set_parent(parent);
@@ -239,7 +239,7 @@ fn popup_menu(parent: &gtk::Widget, point: Option<(i32, i32)>, fill: impl FnOnce
     pop.popup();
 }
 
-/// Construit l'action « ouvrir le menu » des lignes de l'onglet Téléchargés.
+/// Builds the “open the menu” action of the Downloads tab rows.
 pub(crate) fn make_offline_menu(ui: &Ui) -> OfflineMenuFn {
     let ui = ui.clone();
     Rc::new(move |parent: &gtk::Widget, point: Option<(i32, i32)>, more: &gtk::Button, target: OfflineTarget| {

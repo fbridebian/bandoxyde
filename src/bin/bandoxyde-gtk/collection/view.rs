@@ -1,4 +1,4 @@
-//! `ListView` (une liste distante : collection ou souhaits), son statut et la construction de la page.
+//! `ListView` (a remote list: collection or wishlist), its status and the construction of the page.
 
 use super::filters::{apply_filter, build_filter, build_filter_button};
 use super::rows::build_row_factory;
@@ -6,77 +6,77 @@ use super::tree::{make_tree, schedule_regroup};
 use super::workers::{location_progress, tag_progress};
 use crate::prelude::*;
 
-/// Une liste distante (collection ou souhaits) : modèle complet en mémoire, mais seules
-/// les lignes visibles sont construites (`ListView`), même avec des milliers d'éléments.
+/// A remote list (collection or wishlist): full model in memory, but only
+/// the visible rows are built (`ListView`), even with thousands of items.
 pub(crate) struct ListView {
     pub(crate) kind: ListKind,
-    /// Racine de la page (l'onglet n'est affiché que connecté : voir `set_account_tabs`).
+    /// Root of the page (the tab is only shown when logged in: see `set_account_tabs`).
     pub(crate) root: adw::Clamp,
     pub(crate) store: gtk::gio::ListStore,
-    /// Adresses des éléments de `store`, tenues à jour par `replace_items` / `insert_items` / `remove_url` / `clear`
-    /// (seuls points d'écriture du store) : `has_url` répond en O(1) au lieu de parcourir toute la liste.
+    /// Addresses of the items of `store`, kept up to date by `replace_items` / `insert_items` / `remove_url` / `clear`
+    /// (the store's only write points): `has_url` answers in O(1) instead of walking the whole list.
     urls: RefCell<HashSet<String>>,
     pub(crate) filter: gtk::CustomFilter,
     pub(crate) filtered: gtk::FilterListModel,
-    /// Sélection (aucune) posée sur l'arbre artistes → éléments ; son modèle est remplacé à chaque regroupement.
+    /// Selection (none) set on the artists → items tree; its model is replaced on each regrouping.
     pub(crate) selection: gtk::NoSelection,
-    /// Un élément par artiste (`Group`), dans l'ordre d'affichage.
+    /// One item per artist (`Group`), in display order.
     pub(super) groups: gtk::gio::ListStore,
     pub(super) tree: RefCell<gtk::TreeListModel>,
-    /// L'arbre courant a été déplié d'office (filtre actif) : son état n'est pas celui de l'utilisateur.
+    /// The current tree was expanded automatically (active filter): its state is not the user's.
     pub(super) tree_autoexpanded: Cell<bool>,
-    /// Artistes (clé `fold`) ouverts par l'utilisateur hors filtre.
+    /// Artists (`fold` key) opened by the user outside a filter.
     pub(super) open: RefCell<HashSet<String>>,
-    /// Empreinte de la liste filtrée au dernier regroupement.
+    /// Fingerprint of the filtered list at the last regrouping.
     pub(super) last_sig: Cell<u64>,
     pub(super) regroup_pending: Cell<bool>,
-    /// Artistes classés de A à Z (sinon par dernier ajout).
+    /// Artists sorted from A to Z (otherwise by last added).
     pub(super) sort_az: Cell<bool>,
-    /// Le prochain regroupement remonte la liste en haut (changement d'ordre).
+    /// The next regrouping scrolls the list back to the top (order change).
     pub(super) scroll_reset: Cell<bool>,
-    /// Action du bouton ▶ d'un artiste.
+    /// Action of an artist's ▶ button.
     pub(crate) play_artist: PlayArtist,
-    /// Menu contextuel des lignes (clic droit ou bouton ⋮).
+    /// Context menu of the rows (right click or ⋮ button).
     pub(crate) row_menu: RowMenu,
     pub(crate) view: gtk::ListView,
     pub(crate) search: gtk::SearchEntry,
-    /// Filtre libre par lieu de l'artiste (en plus de la recherche), comme le champ « Lieu » d'Explorer.
+    /// Free filter by the artist's location (in addition to the search), like the Explorer's “Location” field.
     pub(crate) loc: gtk::Entry,
-    /// Filtre libre par tag de l'album (lus sur la page de chaque élément, au besoin).
+    /// Free filter by the album's tag (read from each item's page, as needed).
     pub(crate) tag: gtk::Entry,
     pub(crate) refresh_btn: gtk::Button,
-    /// Télécharger en mp3 la liste affichée (Collection uniquement ; masqué sur Souhaits).
+    /// Download the displayed list as mp3 (Collection only; hidden on Wishlist).
     pub(crate) dl_btn: gtk::Button,
     pub(crate) status: gtk::Label,
     pub(crate) query: Rc<RefCell<String>>,
-    /// Requête « Lieu » (déjà passée par `fold`).
+    /// “Location” query (already passed through `fold`).
     pub(crate) loc_query: Rc<RefCell<String>>,
-    /// Requête « Tag » (déjà passée par `fold`).
+    /// “Tag” query (already passed through `fold`).
     pub(crate) tag_query: Rc<RefCell<String>>,
     pub(crate) locs: Rc<LocFilter>,
     pub(crate) syncing: Cell<bool>,
 }
 
 impl ListView {
-    /// Vrai si un élément de la liste a l'adresse `url` (recherche O(1)).
+    /// True if an item of the list has the address `url` (O(1) lookup).
     pub(crate) fn has_url(&self, url: &str) -> bool {
         self.urls.borrow().contains(url)
     }
 
-    /// Remplace tout le contenu de la liste.
+    /// Replaces the whole content of the list.
     pub(crate) fn replace_items(&self, items: Vec<Item>) {
         *self.urls.borrow_mut() = items.iter().filter_map(|it| it.url.clone()).collect();
         self.store.splice(0, self.store.n_items(), &wrap_entries(items));
     }
 
-    /// Insère `items` à la position `at` (ramenée à la fin de la liste si elle la dépasse).
+    /// Inserts `items` at position `at` (brought back to the end of the list if it exceeds it).
     pub(crate) fn insert_items(&self, at: usize, items: Vec<Item>) {
         self.urls.borrow_mut().extend(items.iter().filter_map(|it| it.url.clone()));
         let at = (at as u32).min(self.store.n_items());
         self.store.splice(at, 0, &wrap_entries(items));
     }
 
-    /// Retire de la liste tous les éléments d'adresse `url`.
+    /// Removes from the list all the items with address `url`.
     pub(crate) fn remove_url(&self, url: &str) {
         if !self.urls.borrow_mut().remove(url) {
             return;
@@ -96,7 +96,7 @@ impl ListView {
         }
     }
 
-    /// Vide la liste.
+    /// Empties the list.
     pub(crate) fn clear(&self) {
         self.urls.borrow_mut().clear();
         self.store.remove_all();
@@ -107,54 +107,54 @@ fn wrap_entries(items: Vec<Item>) -> Vec<glib::BoxedAnyObject> {
     items.into_iter().map(|it| glib::BoxedAnyObject::new(ListEntry::new(it))).collect()
 }
 
-/// Met à jour la ligne d'état de la liste (éléments affichés sur le total, artistes, filtres actifs).
+/// Updates the list's status line (items displayed out of the total, artists, active filters).
 pub(crate) fn update_status(lv: &ListView) {
     let total = lv.store.n_items();
     let shown = lv.filtered.n_items();
-    let noun = |n: u32| if n == 1 { "élément" } else { "éléments" };
+    let noun = |n: u32| if n == 1 { "item" } else { "items" };
     let loc_active = !lv.loc_query.borrow().is_empty();
     let tag_active = !lv.tag_query.borrow().is_empty();
     let artists = lv.groups.n_items();
     let mut base = if lv.query.borrow().is_empty() && !loc_active && !tag_active {
-        format!("{artists} artiste(s) · {total} {}", noun(total))
+        format!("{artists} artist(s) · {total} {}", noun(total))
     } else {
-        format!("{artists} artiste(s) · {shown} sur {total} {}", noun(total))
+        format!("{artists} artist(s) · {shown} of {total} {}", noun(total))
     };
     if loc_active {
         let (known, all) = location_progress(lv);
         if known < all {
-            base = format!("{base} · lieux lus : {known}/{all} artistes");
+            base = format!("{base} · locations read: {known}/{all} artists");
         }
     }
     if tag_active {
         let (known, unreadable, all) = tag_progress(lv);
         if known < all {
             base = if unreadable > 0 {
-                format!("{base} · tags lus : {known}/{all} ({unreadable} illisible(s))")
+                format!("{base} · tags read: {known}/{all} ({unreadable} unreadable)")
             } else {
                 format!("{base} · tags lus : {known}/{all}")
             };
         }
     }
-    lv.status.set_label(&if lv.syncing.get() { format!("{base} · synchronisation…") } else { base });
+    lv.status.set_label(&if lv.syncing.get() { format!("{base} · syncing…") } else { base });
 }
 
-/// Construit la page d'une liste (Collection ou Souhaits selon `kind`) : barre, filtres et liste virtualisée.
-/// `cfg` : la configuration lue une seule fois au démarrage (`main`) ; la page ne lit pas `config.json` (fil GTK).
+/// Builds the page of a list (Collection or Wishlist depending on `kind`): bar, filters and virtualized list.
+/// `cfg`: the configuration read once at startup (`main`); the page does not read `config.json` (GTK thread).
 pub(crate) fn build_list_page(
     kind: ListKind,
     covers: Rc<CoverCache>,
     locs: Rc<LocFilter>,
     cfg: &bandoxyde::config::Config,
 ) -> Rc<ListView> {
-    // Modèle : store → filtre (recherche sur TOUS les éléments) → sélection → vue
+    // Model: store → filter (search on ALL the items) → selection → view
     let query = Rc::new(RefCell::new(String::new()));
     let loc_query = Rc::new(RefCell::new(String::new()));
     let tag_query = Rc::new(RefCell::new(String::new()));
     let store = gtk::gio::ListStore::new::<glib::BoxedAnyObject>();
     let filter = build_filter(&query, &loc_query, &tag_query, &locs);
     let filtered = gtk::FilterListModel::new(Some(store.clone()), Some(filter.clone()));
-    // Puis regroupement par artiste : filtered → artistes (`regroup`) → arbre artistes/éléments → sélection → vue.
+    // Then grouping by artist: filtered → artists (`regroup`) → artists/items tree → selection → view.
     let groups = gtk::gio::ListStore::new::<glib::BoxedAnyObject>();
     let tree = make_tree(&groups, false);
     let selection = gtk::NoSelection::new(Some(tree.clone()));
@@ -170,18 +170,18 @@ pub(crate) fn build_list_page(
     view.set_single_click_activate(true);
     view.set_show_separators(true);
 
-    // Page : filtre + actualiser, état, liste
-    let (search, loc, tag) = build_filter_fields("Rechercher dans toute la liste…");
-    let sort_dd = gtk::DropDown::from_strings(&["Dernier ajout", "A → Z"]);
+    // Page: filter + refresh, status, list
+    let (search, loc, tag) = build_filter_fields("Search the whole list…");
+    let sort_dd = gtk::DropDown::from_strings(&["Last added", "A → Z"]);
     sort_dd.set_selected(u32::from(sort_az));
-    sort_dd.set_tooltip_text(Some("Ordre des artistes"));
-    let refresh_btn = flat_icon_button("view-refresh-symbolic", "Resynchroniser toute la liste avec Bandcamp");
+    sort_dd.set_tooltip_text(Some("Artist order"));
+    let refresh_btn = flat_icon_button("view-refresh-symbolic", "Resync the whole list with Bandcamp");
     let dl_btn = flat_icon_button(
         "folder-download-symbolic",
-        "Télécharger en mp3 les albums affichés (toute la collection sans filtre), dans le dossier de téléchargement",
+        "Download the displayed albums as mp3 (the whole collection when unfiltered), into the download folder",
     );
     dl_btn.set_visible(kind == ListKind::Collection);
-    // Tag, lieu et ordre des artistes vivent dans un popover (bouton entonnoir) : la barre ne garde que recherche + ↻.
+    // Tag, location and artist order live in a popover (funnel button): the bar only keeps search + ↻.
     let filter_box = build_filter_button(&tag, &loc, Some(&sort_dd));
     let top = gtk::Box::new(gtk::Orientation::Horizontal, 6);
     top.append(&search);
@@ -233,10 +233,10 @@ pub(crate) fn build_list_page(
     lv
 }
 
-/// Branche les signaux de la page : ordre des artistes, regroupement après chaque changement de la liste filtrée,
-/// recherche, filtres Lieu et Tag.
+/// Hooks up the page's signals: artist order, regrouping after each change of the filtered list,
+/// search, Location and Tag filters.
 fn connect_signals(lv: &Rc<ListView>, sort_dd: &gtk::DropDown) {
-    // Ordre des artistes : dernier ajout / A → Z (mémorisé dans la config, une valeur par liste).
+    // Artist order: last added / A → Z (remembered in the config, one value per list).
     sort_dd.connect_selected_notify({
         let lv = lv.clone();
         move |d| {
@@ -250,7 +250,7 @@ fn connect_signals(lv: &Rc<ListView>, sort_dd: &gtk::DropDown) {
             spawn_save(move || bandoxyde::config::set_sort_az(wishlist, az));
         }
     });
-    // Tout changement de la liste filtrée (recherche, lieu, tag, synchro) relance le regroupement par artiste.
+    // Any change of the filtered list (search, location, tag, sync) restarts the grouping by artist.
     lv.filtered.connect_items_changed({
         let lv = lv.clone();
         move |_, _, _, _| schedule_regroup(&lv)
@@ -262,8 +262,8 @@ fn connect_signals(lv: &Rc<ListView>, sort_dd: &gtk::DropDown) {
             apply_filter(&lv);
         }
     });
-    // Filtre par lieu : même principe, mais la requête est mise à jour tout de suite et le refiltrage attend la fin de la
-    // frappe (la lecture des lieux manquants est lancée, avec le même anti-rebond, par `wire_lists`).
+    // Location filter: same principle, but the query is updated right away and the refiltering waits for the end of the
+    // typing (reading the missing locations is launched, with the same debounce, by `wire_lists`).
     let debounce = Debounce::default();
     lv.loc.connect_changed(glib::clone!(
         #[strong]
@@ -274,7 +274,7 @@ fn connect_signals(lv: &Rc<ListView>, sort_dd: &gtk::DropDown) {
             debounce.call(FILTER_DEBOUNCE, move || apply_filter(&lv));
         }
     ));
-    // Filtre par tag : même principe (la lecture des tags manquants est lancée par `wire_lists`).
+    // Tag filter: same principle (reading the missing tags is launched by `wire_lists`).
     let debounce = Debounce::default();
     lv.tag.connect_changed(glib::clone!(
         #[strong]

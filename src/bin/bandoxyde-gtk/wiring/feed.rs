@@ -1,23 +1,23 @@
-//! Câblage de l'onglet Flux : menu et ▶ des lignes, clic sur une ligne, filtre, lecture en fond des lieux et des tags, actualisation,
-//! « Charger plus » et lecture à la première ouverture de l'onglet.
+//! Wiring of the Feed tab: menu and ▶ of the rows, click on a row, filter, background reading of locations and tags, refresh,
+//! “Load more” and reading on the tab's first opening.
 
 use super::lists::connect_debounced_sync;
 use crate::prelude::*;
 
-/// Onglet Flux : tout est en lecture seule (rien n'est écrit sur le compte par le flux lui-même ; le menu des lignes garde ses actions
-/// habituelles : lire, ajouter à la file ou à une playlist locale, souhaits, télécharger).
+/// Feed tab: everything is read-only (nothing is written to the account by the feed itself; the rows' menu keeps its
+/// usual actions: play, add to the queue or to a local playlist, wishlist, download).
 pub(crate) fn wire_feed(ui: &Ui, act: &Actions) {
     let Ui { pages: PageViews { feed_view, view_stack, .. }, .. } = ui.clone();
     let Actions { load_url, request_feed, .. } = act.clone();
     *feed_view.row_menu.borrow_mut() = Some(make_row_menu(ui, act));
-    // ▶ : les histoires sont des albums ou des morceaux, jamais des artistes.
+    // ▶: stories are albums or tracks, never artists.
     let play_row: Rc<dyn Fn(ItemKind, String, String)> = Rc::new(glib::clone!(
         #[strong]
         load_url,
         move |_: ItemKind, url: String, _: String| load_url(url)
     ));
     *feed_view.play_row.borrow_mut() = Some(play_row);
-    // Clic sur une ligne : lecture.
+    // Click on a row: playback.
     feed_view.view.connect_activate(glib::clone!(
         #[strong]
         feed_view,
@@ -29,8 +29,8 @@ pub(crate) fn wire_feed(ui: &Ui, act: &Actions) {
             }
         }
     ));
-    // Champs « Lieu » et « Tag » : les valeurs manquantes sont lues en arrière-plan (voir `sync_locations` et `sync_tags`, lecteurs communs à
-    // Collection, Souhaits et Flux). Ces gestionnaires sont connectés après ceux de `build_feed_page`, qui ont déjà mis la requête à jour.
+    // “Location” and “Tag” fields: missing values are read in the background (see `sync_locations` and `sync_tags`, readers shared by
+    // Collection, Wishlist and Feed). These handlers are connected after those of `build_feed_page`, which have already updated the query.
     connect_debounced_sync(&feed_view.loc, ui, sync_locations);
     connect_debounced_sync(&feed_view.tag, ui, sync_tags);
     for (filter, btn) in &feed_view.filter_btns {
@@ -55,8 +55,8 @@ pub(crate) fn wire_feed(ui: &Ui, act: &Actions) {
         request_feed,
         move |_| request_feed(true)
     ));
-    // Première ouverture de l'onglet : lecture du flux. Sans session, `request_feed` ne fait rien (l'onglet est alors masqué) ;
-    // après une erreur, rouvrir l'onglet réessaie.
+    // First opening of the tab: reading the feed. Without a session, `request_feed` does nothing (the tab is then hidden);
+    // after an error, reopening the tab retries.
     view_stack.connect_visible_child_name_notify(glib::clone!(
         #[strong]
         feed_view,

@@ -1,4 +1,4 @@
-//! Chemins des téléchargements : répertoires de lecture hors ligne, noms de fichiers sûrs, dossier d'un album.
+//! Download paths: offline playback directories, safe file names, an album's folder.
 
 use crate::bandcamp::{Album, AlbumInfo};
 use crate::fsutil::read_file_capped;
@@ -6,10 +6,10 @@ use anyhow::{Context, Result};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// Racines consultées pour la lecture hors ligne : le répertoire de téléchargement
-/// configuré d'abord, puis le répertoire par défaut de l'appli s'il est différent
-/// (les albums téléchargés avant un changement de réglage restent trouvés). Appelée très souvent (chaque pochette locale, chaque piste
-/// préchargée) : le réglage vient de la copie en mémoire de `config::load`, relue seulement quand `config.json` change.
+/// Roots consulted for offline playback: the configured download directory
+/// first, then the app's default directory if different
+/// (albums downloaded before a setting change are still found). Called very often (each local cover, each
+/// preloaded track): the setting comes from the in-memory copy of `config::load`, re-read only when `config.json` changes.
 pub fn offline_roots() -> Vec<PathBuf> {
     let mut roots = vec![crate::config::download_dir()];
     if let Ok(def) = crate::fsutil::data_root() {
@@ -20,39 +20,39 @@ pub fn offline_roots() -> Vec<PathBuf> {
     roots
 }
 
-/// Dossier de téléchargement utilisable pour `raw`, à enregistrer dans `config.json` ou à passer à `download_album` : chemin rendu
-/// absolu (par `std::path::absolute`, par rapport au dossier courant : un chemin relatif donnerait un autre résultat quand l'appli est
-/// lancée depuis le `.desktop`), dossier créé s'il manque, puis essai d'écriture (un fichier témoin créé et aussitôt supprimé).
+/// Usable download folder for `raw`, to save in `config.json` or to pass to `download_album`: path made
+/// absolute (by `std::path::absolute`, relative to the current folder: a relative path would give another result when the app is
+/// launched from the `.desktop`), folder created if missing, then a write test (a sentinel file created and immediately deleted).
 pub fn prepare_download_dir(raw: &Path) -> Result<PathBuf> {
-    let dir = std::path::absolute(raw).with_context(|| format!("chemin invalide : {}", raw.display()))?;
-    fs::create_dir_all(&dir).with_context(|| format!("impossible de créer le dossier {}", dir.display()))?;
+    let dir = std::path::absolute(raw).with_context(|| format!("invalid path: {}", raw.display()))?;
+    fs::create_dir_all(&dir).with_context(|| format!("cannot create the folder {}", dir.display()))?;
     let probe = dir.join(format!(".bandoxyde-ecriture-{}", std::process::id()));
     fs::OpenOptions::new()
         .write(true)
         .create_new(true)
         .open(&probe)
-        .with_context(|| format!("le dossier {} n'est pas accessible en écriture", dir.display()))?;
-    let _ = fs::remove_file(&probe); // le fichier témoin ne sert qu'à l'essai : un échec de suppression n'empêche rien
+        .with_context(|| format!("the folder {} is not writable", dir.display()))?;
+    let _ = fs::remove_file(&probe); // the sentinel file is only for the test: a failure to delete it prevents nothing
     Ok(dir)
 }
 
-/// Nom de fichier/dossier sûr (pas de séparateurs, ni de points finales, longueur bornée).
+/// Safe file/folder name (no separators, no trailing dots, bounded length).
 pub fn sanitize(name: &str) -> String {
     let mut s: String = name.chars().map(|c| if "/\\:*?\"<>|".contains(c) || c.is_control() { '_' } else { c }).collect();
     s = s.trim().trim_matches('.').trim().to_string();
     if s.is_empty() {
-        s = "sans-nom".to_string();
+        s = "unnamed".to_string();
     }
     let s: String = s.chars().take(80).collect();
     truncate_bytes(&s, MAX_NAME_BYTES)
 }
 
-/// Plafond (en octets) d'un nom de dossier ou de fichier : 255 octets au maximum sur la plupart des systèmes
-/// de fichiers, et il faut garder de la marge pour « NN - », « .mp3 », les suffixes « (2) » et les fichiers
-/// temporaires. 80 caractères en occupent jusqu'à 320 s'ils sont tous sur 4 octets (émojis).
+/// Cap (in bytes) of a folder or file name: 255 bytes at most on most file systems,
+/// and some margin must be kept for “NN - ”, “.mp3”, the “(2)” suffixes and the
+/// temporary files. 80 characters take up to 320 if they are all 4 bytes (emojis).
 pub(super) const MAX_NAME_BYTES: usize = 200;
 
-/// Coupe `s` à `max` octets au plus, sans jamais couper un caractère en deux.
+/// Cuts `s` to at most `max` bytes, never cutting a character in two.
 fn truncate_bytes(s: &str, max: usize) -> String {
     if s.len() <= max {
         return s.to_string();
@@ -64,11 +64,11 @@ fn truncate_bytes(s: &str, max: usize) -> String {
     s[..end].trim_end().to_string()
 }
 
-/// Plafond de lecture d'un `album.json` (les infos de l'album et de ses pistes : bien moins qu'une pochette). Un dossier partagé (NAS) peut
-/// contenir n'importe quoi sous ce nom, et la lecture se fait en entier en mémoire : un fichier démesuré est refusé, pas chargé.
+/// Read cap of an `album.json` (the info of the album and its tracks: much less than a cover). A shared folder (NAS) may
+/// contain anything under this name, and reading happens entirely in memory: an oversized file is refused, not loaded.
 pub(super) const MAX_ALBUM_JSON_BYTES: u64 = 8 << 20;
 
-/// Ce dossier contient-il déjà CET album (d'après son `album.json`) ?
+/// Does this folder already contain THIS album (according to its `album.json`)?
 fn dir_is_album(dir: &Path, info: &AlbumInfo) -> bool {
     let Ok(raw) = read_file_capped(&dir.join("album.json"), MAX_ALBUM_JSON_BYTES, "album.json") else { return false };
     let Ok(saved) = serde_json::from_slice::<Album>(&raw) else { return false };
@@ -77,9 +77,9 @@ fn dir_is_album(dir: &Path, info: &AlbumInfo) -> bool {
     mine.iter().flatten().any(|m| theirs.iter().flatten().any(|t| t == m))
 }
 
-/// Dossier d'un album : `<root>/<Artiste>/<Album>`, suffixé « (2) », « (3) »… si ce nom est déjà pris par un
-/// AUTRE album (deux noms différents peuvent devenir identiques une fois nettoyés : « AC/DC » et « AC:DC »,
-/// ou deux sorties du même titre). Un album déjà téléchargé retrouve toujours son propre dossier.
+/// Folder of an album: `<root>/<Artist>/<Album>`, suffixed “(2)”, “(3)”… if that name is already taken by
+/// ANOTHER album (two different names can become identical once cleaned: “AC/DC” and “AC:DC”,
+/// or two releases of the same title). An already downloaded album always finds its own folder.
 pub fn album_dir_for(info: &AlbumInfo, root: &Path) -> PathBuf {
     let artist_dir = root.join(sanitize(&info.artist));
     let name = sanitize(&info.title);
@@ -89,5 +89,5 @@ pub fn album_dir_for(info: &AlbumInfo, root: &Path) -> PathBuf {
             return candidate;
         }
     }
-    artist_dir.join(format!("{name} (100)")) // improbable : 99 albums de même nom
+    artist_dir.join(format!("{name} (100)")) // unlikely: 99 albums of the same name
 }

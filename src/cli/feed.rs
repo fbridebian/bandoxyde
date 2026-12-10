@@ -1,4 +1,4 @@
-//! `bandoxyde feed` : le flux du compte (nouvelles sorties des artistes suivis, suggestions), en lecture seule.
+//! `bandoxyde feed`: the account feed (new releases from followed artists, suggestions), read-only.
 
 use super::account::require_identity;
 use anyhow::Result;
@@ -6,18 +6,18 @@ use bandoxyde::account::Account;
 use bandoxyde::bandcamp;
 use bandoxyde::feed::{describe_feed, StoryKind};
 
-/// Texte qui dit pourquoi une histoire est dans le flux.
+/// Text that says why a story is in the feed.
 fn why(kind: StoryKind, category: Option<&str>, story_type: &str) -> String {
     match (kind, category) {
-        (StoryKind::Release, _) => "nouvelle sortie".to_string(),
-        (StoryKind::Suggestion, Some(c)) => format!("suggéré dans « {c} »"),
+        (StoryKind::Release, _) => "new release".to_string(),
+        (StoryKind::Suggestion, Some(c)) => format!("suggested in “{c}”"),
         (StoryKind::Suggestion, None) => "suggestion".to_string(),
-        (StoryKind::Other, _) if story_type.is_empty() => "autre".to_string(),
-        (StoryKind::Other, _) => format!("autre : {story_type}"),
+        (StoryKind::Other, _) if story_type.is_empty() => "other".to_string(),
+        (StoryKind::Other, _) => format!("other: {story_type}"),
     }
 }
 
-/// Affiche `pages` pages du flux (`raw` : la réponse brute de la première page, pour diagnostiquer un changement de format).
+/// Shows `pages` pages of the feed (`raw`: the raw response of the first page, to diagnose a format change).
 pub(crate) fn feed_cmd(pages: u32, raw: bool) -> Result<()> {
     let identity = require_identity()?;
     let acc = Account::new(&identity);
@@ -34,17 +34,17 @@ pub(crate) fn feed_cmd(pages: u32, raw: bool) -> Result<()> {
             return Ok(());
         }
         if n == 0 {
-            println!("Flux de {} :", fan.username);
+            println!("Feed of {}:", fan.username);
         }
         for s in &page.stories {
             let artist = if s.artist.is_empty() { String::new() } else { format!(" — {}", s.artist) };
             println!("- [{}] {}{}\n    {}", why(s.kind, s.category.as_deref(), &s.story_type), s.title, artist, s.url);
         }
         if page.skipped > 0 {
-            eprintln!("({} entrée(s) non reconnue(s) : `bandoxyde feed --raw` montre la réponse brute)", page.skipped);
+            eprintln!("({} unrecognized entries: `bandoxyde feed --raw` shows the raw response)", page.skipped);
         }
         if page.stories.is_empty() && n == 0 {
-            println!("(aucune histoire reconnue)");
+            println!("(no recognized story)");
         }
         older_than = page.older_than.filter(|_| page.more_available);
         if older_than.is_none() {

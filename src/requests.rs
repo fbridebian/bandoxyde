@@ -1,13 +1,13 @@
-//! Moteur des demandes de lecture : indépendant de l'audio, donc testé sans carte son.
+//! Playback request engine: independent of audio, hence tested without a sound card.
 //!
-//! Une demande liste des pistes à essayer dans l'ordre (la piste choisie, ou les candidates de « suivant »). Le moteur prend la
-//! première, la fait démarrer si ses octets sont déjà en mémoire, sinon demande son chargement (lecture du fichier ou
-//! téléchargement, dans un fil à part) et rend la main (`Progress::Loading`) : le résultat revient plus tard par `Requests::finish`.
-//! Une piste illisible est sautée si la demande le permet, et la suivante essayée. Ce que le moteur ne sait pas faire (accès à la
-//! file, aux octets, au sink) lui est fourni par le trait `Deck`, que `Player` implémente.
+//! A request lists tracks to try in order (the chosen track, or the “next” candidates). The engine takes the
+//! first one, starts it if its bytes are already in memory, otherwise asks for it to be loaded (file read or
+//! download, in a separate thread) and returns control (`Progress::Loading`): the result comes back later through `Requests::finish`.
+//! An unreadable track is skipped if the request allows it, and the next one tried. What the engine cannot do (access to the
+//! queue, the bytes, the sink) is provided by the `Deck` trait, which `Player` implements.
 //!
-//! Chaque demande a un numéro (`ticket`) : le résultat d'un chargement d'une demande abandonnée (nouvelle demande, annulation) est
-//! ignoré à son arrivée.
+//! Each request has a number (`ticket`): the result of a load for an abandoned request (new request, cancellation) is
+//! ignored when it arrives.
 
 use crate::bandcamp::Track;
 use anyhow::{anyhow, Result};
@@ -15,89 +15,89 @@ use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
-/// Avancement d'une demande de lecture (`Player::request_play`, `request_next`, `request_previous`) ou de son chargement (`poll_load`).
+/// Progress of a playback request (`Player::request_play`, `request_next`, `request_previous`) or of its load (`poll_load`).
 #[derive(Debug)]
 pub enum Progress {
-    /// Rien de nouveau (aucun chargement terminé, ou résultat d'une demande abandonnée).
+    /// Nothing new (no load finished, or result of an abandoned request).
     Idle,
-    /// La piste doit être chargée : la lecture en cours continue, `poll_load` rendra le résultat.
+    /// The track must be loaded: the current playback continues, `poll_load` will return the result.
     Loading,
-    /// Une piste a démarré (son indice dans la file). Les pistes sautées en chemin sont lisibles par `drain_skipped`.
+    /// A track started (its index in the queue). The tracks skipped on the way can be read with `drain_skipped`.
     Started(usize),
-    /// Plus de piste à jouer. `auto` : la demande venait de la fin d'une piste (enchaînement automatique).
+    /// No more tracks to play. `auto`: the request came from the end of a track (automatic chaining).
     EndOfQueue { auto: bool },
-    /// La lecture demandée a échoué (flux illisible, ou toutes les pistes essayées sont illisibles). `auto` : voir `EndOfQueue`.
+    /// The requested playback failed (unreadable stream, or all the tracks tried are unreadable). `auto`: see `EndOfQueue`.
     Failed { error: anyhow::Error, auto: bool },
 }
 
-/// Sens de la navigation qui démarre une piste (pour tenir l'historique du mode aléatoire à jour).
+/// Direction of the navigation that starts a track (to keep the shuffle history up to date).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Nav {
     Forward,
     Back,
 }
 
-/// Ce dont le moteur a besoin : l'accès à la file, aux octets et au sink.
+/// What the engine needs: access to the queue, the bytes and the sink.
 pub(crate) trait Deck {
-    /// Octets d'une piste prête à jouer (partagés, jamais recopiés).
+    /// Bytes of a track ready to play (shared, never copied).
     type Bytes;
-    /// La piste `index` de la file, si elle existe encore.
+    /// Queue track `index`, if it still exists.
     fn track(&self, index: usize) -> Option<Track>;
-    /// Octets de `track` déjà en mémoire (pré-téléchargés), sans entrée-sortie. `None` : il faut `spawn_load`.
+    /// Bytes of `track` already in memory (pre-downloaded), without I/O. `None`: `spawn_load` is needed.
     fn ready_bytes(&mut self, track: &Track) -> Option<Self::Bytes>;
-    /// Lance le chargement de `track` (fichier ou réseau) dans un fil : le résultat revient par `Requests::finish(ticket, …)`.
+    /// Starts the load of `track` (file or network) in a thread: the result comes back through `Requests::finish(ticket, …)`.
     fn spawn_load(&mut self, ticket: u64, track: Track);
-    /// Démarre la piste `index` : elle devient la piste en cours et remplace (et stoppe) l'ancienne.
+    /// Starts track `index`: it becomes the current track and replaces (and stops) the old one.
     fn start(&mut self, index: usize, nav: Nav, bytes: Self::Bytes) -> Result<()>;
-    /// Garde l'adresse de flux renouvelée de la piste `index`.
+    /// Keeps the renewed stream address of track `index`.
     fn renew_url(&mut self, index: usize, url: String);
 }
 
-/// Demande en cours : pistes à essayer, dans l'ordre. La première est celle qui se charge.
+/// Current request: tracks to try, in order. The first is the one being loaded.
 struct Pending {
     ticket: u64,
     todo: VecDeque<(usize, Nav)>,
-    /// Vrai : une piste illisible est sautée et la suivante essayée ; faux : l'échec est rendu tel quel.
+    /// True: an unreadable track is skipped and the next one tried; false: the failure is returned as is.
     skip_errors: bool,
-    /// Vrai : la demande vient de la fin d'une piste (enchaînement automatique), non d'une commande de la personne.
+    /// True: the request comes from the end of a track (automatic chaining), not from a command by the person.
     auto: bool,
 }
 
-/// État des demandes de lecture : la demande en attente, le numéro de la dernière, les pistes sautées.
+/// State of the playback requests: the pending request, the number of the last one, the skipped tracks.
 #[derive(Default)]
 pub(crate) struct Requests {
     pending: Option<Pending>,
     ticket: u64,
-    /// Copie partagée du numéro de la demande vivante (voir `live_ticket`) : celui de la dernière demande, changé par une annulation.
+    /// Shared copy of the live request's number (see `live_ticket`): that of the last request, changed by a cancellation.
     live: Arc<AtomicU64>,
     skipped: Vec<String>,
 }
 
 impl Requests {
-    /// Une demande attend-elle un chargement ?
+    /// Is a request waiting for a load?
     pub(crate) fn is_loading(&self) -> bool {
         self.pending.is_some()
     }
 
-    /// Numéro de la demande vivante, lisible depuis un fil de chargement : tant qu'il vaut le `ticket` du fil, la demande n'a été ni
-    /// remplacée ni annulée. Un fil dont le numéro a changé n'a plus de raison de toucher au réseau ; son résultat serait ignoré.
+    /// Number of the live request, readable from a loading thread: as long as it equals the thread's `ticket`, the request has been neither
+    /// replaced nor cancelled. A thread whose number has changed has no reason to touch the network any more; its result would be ignored.
     pub(crate) fn live_ticket(&self) -> Arc<AtomicU64> {
         self.live.clone()
     }
 
-    /// Abandonne la demande en attente (la lecture en cours n'est pas touchée).
+    /// Abandons the pending request (the current playback is not touched).
     pub(crate) fn cancel(&mut self) {
         self.pending = None;
-        self.ticket += 1; // plus aucun fil en cours ne porte le numéro vivant
+        self.ticket += 1; // no running thread carries the live number any more
         self.live.store(self.ticket, Ordering::SeqCst);
     }
 
-    /// Titres des pistes sautées par la dernière demande (flux illisible), vidés au passage.
+    /// Titles of the tracks skipped by the last request (unreadable stream), cleared on the way.
     pub(crate) fn drain_skipped(&mut self) -> Vec<String> {
         std::mem::take(&mut self.skipped)
     }
 
-    /// Ouvre une demande : `todo` = pistes à essayer dans l'ordre. Elle abandonne la précédente.
+    /// Opens a request: `todo` = tracks to try in order. It abandons the previous one.
     pub(crate) fn begin<D: Deck>(&mut self, deck: &mut D, todo: Vec<(usize, Nav)>, skip_errors: bool, auto: bool) -> Progress {
         self.ticket += 1;
         self.live.store(self.ticket, Ordering::SeqCst);
@@ -106,7 +106,7 @@ impl Requests {
         self.advance(deck)
     }
 
-    /// Traite le résultat d'un chargement (octets, adresse de flux renouvelée). `None` : il répondait à une demande abandonnée.
+    /// Handles the result of a load (bytes, renewed stream address). `None`: it was answering an abandoned request.
     pub(crate) fn finish<D: Deck>(&mut self, deck: &mut D, ticket: u64, result: Result<(D::Bytes, Option<String>)>) -> Option<Progress> {
         let (index, nav) = match &self.pending {
             Some(p) if p.ticket == ticket => p.todo.front().copied()?,
@@ -130,8 +130,8 @@ impl Requests {
         }
     }
 
-    /// Fait avancer la demande en cours jusqu'à sa prochaine étape : une piste démarre, un chargement est lancé, ou plus aucune
-    /// piste n'est à essayer.
+    /// Moves the current request forward to its next step: a track starts, a load is launched, or no more
+    /// tracks are left to try.
     fn advance<D: Deck>(&mut self, deck: &mut D) -> Progress {
         loop {
             let (ticket, auto, next) = match &self.pending {
@@ -143,11 +143,11 @@ impl Requests {
                 return if self.skipped.is_empty() {
                     Progress::EndOfQueue { auto }
                 } else {
-                    Progress::Failed { error: anyhow!("pistes illisibles : {}", self.skipped.join(" ; ")), auto }
+                    Progress::Failed { error: anyhow!("unreadable tracks: {}", self.skipped.join("; ")), auto }
                 };
             };
             let Some(track) = deck.track(index) else {
-                self.drop_front(); // l'indice ne désigne plus rien (file remplacée)
+                self.drop_front(); // the index designates nothing any more (queue replaced)
                 continue;
             };
             let Some(bytes) = deck.ready_bytes(&track) else {
@@ -168,8 +168,8 @@ impl Requests {
         }
     }
 
-    /// Enregistre l'échec de la piste `index`, en tête de la demande. `Some` : échec définitif (l'erreur est rendue telle quelle) ;
-    /// `None` : la piste est sautée (son titre ira dans `drain_skipped`), à l'appelant d'essayer la suivante.
+    /// Records the failure of track `index`, at the head of the request. `Some`: final failure (the error is returned as is);
+    /// `None`: the track is skipped (its title will go to `drain_skipped`), up to the caller to try the next one.
     fn fail_front<D: Deck>(&mut self, deck: &D, index: usize, error: anyhow::Error) -> Option<Progress> {
         let (skip, auto) = self.pending.as_ref().map_or((false, false), |p| (p.skip_errors, p.auto));
         if !skip {
@@ -182,7 +182,7 @@ impl Requests {
         None
     }
 
-    /// Retire de la demande en cours la piste en tête.
+    /// Removes the track at the head from the current request.
     fn drop_front(&mut self) {
         if let Some(p) = self.pending.as_mut() {
             p.todo.pop_front();
@@ -195,13 +195,13 @@ mod tests {
     use super::*;
     use std::collections::HashSet;
 
-    /// Faux lecteur : des pistes numérotées de 0 à `tracks - 1` dont les octets sont leur propre numéro.
+    /// Fake player: tracks numbered 0 to `tracks - 1` whose bytes are their own number.
     #[derive(Default)]
     struct FakeDeck {
         tracks: usize,
-        /// Pistes dont les octets sont déjà en mémoire.
+        /// Tracks whose bytes are already in memory.
         ready: HashSet<usize>,
-        /// Pistes qui refusent de démarrer (décodage impossible).
+        /// Tracks that refuse to start (cannot be decoded).
         broken: HashSet<usize>,
         started: Vec<(usize, Nav)>,
         spawned: Vec<(u64, usize)>,
@@ -238,7 +238,7 @@ mod tests {
         }
         fn start(&mut self, index: usize, nav: Nav, _: usize) -> Result<()> {
             if self.broken.contains(&index) {
-                return Err(anyhow!("flux illisible"));
+                return Err(anyhow!("unreadable stream"));
             }
             self.started.push((index, nav));
             Ok(())
@@ -251,23 +251,23 @@ mod tests {
     const FWD: Nav = Nav::Forward;
 
     #[test]
-    fn numero_vivant_suit_la_derniere_demande_et_son_annulation() {
-        let mut d = fake(3, &[], &[]); // aucune piste prête : chaque demande lance un chargement
+    fn live_ticket_follows_the_last_request_and_its_cancellation() {
+        let mut d = fake(3, &[], &[]); // no track ready: each request starts a load
         let mut r = Requests::default();
         let live = r.live_ticket();
         r.begin(&mut d, vec![(0, FWD)], false, false);
-        let premier = d.spawned[0].0;
-        assert_eq!(live.load(Ordering::SeqCst), premier, "la demande en cours est la vivante");
+        let first_ticket = d.spawned[0].0;
+        assert_eq!(live.load(Ordering::SeqCst), first_ticket, "the current request is the live one");
         r.begin(&mut d, vec![(1, FWD)], false, false);
         let second = d.spawned[1].0;
-        assert_ne!(live.load(Ordering::SeqCst), premier, "une nouvelle demande abandonne la précédente");
+        assert_ne!(live.load(Ordering::SeqCst), first_ticket, "a new request abandons the previous one");
         assert_eq!(live.load(Ordering::SeqCst), second);
         r.cancel();
-        assert_ne!(live.load(Ordering::SeqCst), second, "une annulation abandonne la demande en cours");
+        assert_ne!(live.load(Ordering::SeqCst), second, "a cancellation abandons the current request");
     }
 
     #[test]
-    fn piste_deja_prete_demarre_aussitot() {
+    fn track_already_ready_starts_immediately() {
         let mut d = fake(3, &[1], &[]);
         let mut r = Requests::default();
         assert!(matches!(r.begin(&mut d, vec![(1, FWD)], false, false), Progress::Started(1)));
@@ -277,13 +277,13 @@ mod tests {
     }
 
     #[test]
-    fn piste_a_charger_demarre_a_la_fin_du_chargement() {
+    fn track_to_load_starts_when_loading_ends() {
         let mut d = fake(3, &[], &[]);
         let mut r = Requests::default();
         assert!(matches!(r.begin(&mut d, vec![(2, FWD)], false, false), Progress::Loading));
         assert!(r.is_loading());
         assert_eq!(d.spawned, [(1, 2)]);
-        assert!(d.started.is_empty(), "rien ne démarre avant la fin du chargement");
+        assert!(d.started.is_empty(), "nothing starts before the load finishes");
         let step = r.finish(&mut d, 1, Ok((2, Some("fresh".into()))));
         assert!(matches!(step, Some(Progress::Started(2))));
         assert_eq!(d.started, [(2, FWD)]);
@@ -292,36 +292,36 @@ mod tests {
     }
 
     #[test]
-    fn echec_d_une_demande_de_la_personne_n_essaie_pas_la_suivante() {
+    fn failure_of_a_user_request_does_not_try_the_next() {
         let mut d = fake(3, &[0, 1], &[0]);
         let mut r = Requests::default();
         let step = r.begin(&mut d, vec![(0, FWD), (1, FWD)], false, false);
-        assert!(matches!(&step, Progress::Failed { auto: false, error } if error.to_string() == "flux illisible"));
+        assert!(matches!(&step, Progress::Failed { auto: false, error } if error.to_string() == "unreadable stream"));
         assert!(d.started.is_empty());
         assert!(!r.is_loading());
     }
 
     #[test]
-    fn piste_illisible_sautee_puis_suivante_demarree() {
+    fn unreadable_track_skipped_then_next_started() {
         let mut d = fake(3, &[0, 1], &[0]);
         let mut r = Requests::default();
         assert!(matches!(r.begin(&mut d, vec![(0, FWD), (1, FWD)], true, true), Progress::Started(1)));
         assert_eq!(d.started, [(1, FWD)]);
-        assert_eq!(r.drain_skipped(), ["T0 (flux illisible)"]);
-        assert!(r.drain_skipped().is_empty(), "vidées au passage");
+        assert_eq!(r.drain_skipped(), ["T0 (unreadable stream)"]);
+        assert!(r.drain_skipped().is_empty(), "cleared on the way");
     }
 
     #[test]
-    fn toutes_illisibles_echec_avec_les_titres_et_l_origine_de_la_demande() {
+    fn all_unreadable_fails_with_the_titles_and_the_origin_of_the_request() {
         let mut d = fake(2, &[0, 1], &[0, 1]);
         let mut r = Requests::default();
         let step = r.begin(&mut d, vec![(0, FWD), (1, FWD)], true, true);
-        assert!(matches!(&step, Progress::Failed { auto: true, error } if error.to_string().starts_with("pistes illisibles : T0 (")));
+        assert!(matches!(&step, Progress::Failed { auto: true, error } if error.to_string().starts_with("unreadable tracks: T0 (")));
         assert!(!r.is_loading());
     }
 
     #[test]
-    fn rien_a_essayer_ou_indice_hors_file_fin_de_file() {
+    fn nothing_to_try_or_index_outside_queue_end_of_queue() {
         let mut d = fake(3, &[], &[]);
         let mut r = Requests::default();
         assert!(matches!(r.begin(&mut d, vec![], true, true), Progress::EndOfQueue { auto: true }));
@@ -330,11 +330,11 @@ mod tests {
     }
 
     #[test]
-    fn chargement_en_echec_saute_la_piste_et_charge_la_suivante() {
+    fn failed_load_skips_the_track_and_loads_the_next() {
         let mut d = fake(3, &[], &[]);
         let mut r = Requests::default();
         assert!(matches!(r.begin(&mut d, vec![(0, FWD), (1, FWD)], true, false), Progress::Loading));
-        // La piste 0 est introuvable : la 1 est chargée à son tour, dans la même demande.
+        // Track 0 is not found: track 1 is loaded in turn, in the same request.
         let step = r.finish(&mut d, 1, Err(anyhow!("404")));
         assert!(matches!(step, Some(Progress::Loading)));
         assert_eq!(d.spawned, [(1, 0), (1, 1)]);
@@ -344,19 +344,19 @@ mod tests {
     }
 
     #[test]
-    fn resultat_d_une_demande_abandonnee_ignore() {
+    fn result_of_an_abandoned_request_ignored() {
         let mut d = fake(3, &[], &[]);
         let mut r = Requests::default();
         assert!(matches!(r.begin(&mut d, vec![(0, FWD)], false, false), Progress::Loading));
         assert!(matches!(r.begin(&mut d, vec![(1, FWD)], false, false), Progress::Loading));
-        assert!(r.finish(&mut d, 1, Ok((0, None))).is_none(), "la première demande a été remplacée");
+        assert!(r.finish(&mut d, 1, Ok((0, None))).is_none(), "the first request has been replaced");
         assert!(d.started.is_empty() && r.is_loading());
         assert!(matches!(r.finish(&mut d, 2, Ok((1, None))), Some(Progress::Started(1))));
         assert_eq!(d.started, [(1, FWD)]);
     }
 
     #[test]
-    fn annulation_ignore_le_resultat_a_venir() {
+    fn cancellation_ignores_the_upcoming_result() {
         let mut d = fake(2, &[], &[]);
         let mut r = Requests::default();
         assert!(matches!(r.begin(&mut d, vec![(0, FWD)], false, false), Progress::Loading));
@@ -367,7 +367,7 @@ mod tests {
     }
 
     #[test]
-    fn echec_au_demarrage_apres_chargement_est_un_echec_de_la_piste() {
+    fn failure_at_start_after_loading_is_a_track_failure() {
         let mut d = fake(2, &[], &[0]);
         let mut r = Requests::default();
         assert!(matches!(r.begin(&mut d, vec![(0, FWD)], false, false), Progress::Loading));
@@ -377,12 +377,12 @@ mod tests {
     }
 
     #[test]
-    fn nouvelle_demande_repart_de_zero() {
+    fn new_request_starts_from_scratch() {
         let mut d = fake(3, &[0, 1, 2], &[0]);
         let mut r = Requests::default();
         assert!(matches!(r.begin(&mut d, vec![(0, FWD), (1, FWD)], true, false), Progress::Started(1)));
         assert!(matches!(r.begin(&mut d, vec![(2, Nav::Back)], false, false), Progress::Started(2)));
-        assert!(r.drain_skipped().is_empty(), "les pistes sautées de la demande précédente sont oubliées");
+        assert!(r.drain_skipped().is_empty(), "the tracks skipped by the previous request are forgotten");
         assert_eq!(d.started, [(1, FWD), (2, Nav::Back)]);
     }
 }

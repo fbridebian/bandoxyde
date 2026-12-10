@@ -1,13 +1,13 @@
-//! Commandes envoyées au thread audio et événements renvoyés à l'interface.
+//! Commands sent to the audio thread and events sent back to the interface.
 
 use crate::prelude::*;
 
 #[derive(Clone)]
 pub(crate) enum Cmd {
     Load(Vec<Track>),
-    /// Ajoute des pistes à la fin de la file en cours, sans la remplacer ni interrompre la lecture.
+    /// Appends tracks to the end of the current queue, without replacing it or interrupting playback.
     Enqueue(Vec<Track>),
-    /// Vide la file et arrête la lecture (le thread audio répond par `Event::Ended`).
+    /// Empties the queue and stops playback (the audio thread answers with `Event::Ended`).
     Clear,
     Play(usize),
     Toggle,
@@ -20,40 +20,40 @@ pub(crate) enum Cmd {
     CycleRepeat,
     SetShuffle(bool),
     SetRepeat(RepeatMode),
-    /// Cookie de session (ou `None`) : sert à renouveler les flux expirés.
+    /// Session cookie (or `None`): used to renew expired streams.
     Identity(Option<String>),
 }
 
-/// Compte dont le cookie vient d'être vérifié auprès de Bandcamp (`Event::Account`).
+/// Account whose cookie has just been checked with Bandcamp (`Event::Account`).
 pub(crate) struct VerifiedAccount {
     pub(crate) fan: Fan,
-    /// Identité (cookie), gardée en mémoire pour les requêtes authentifiées.
+    /// Identity (cookie), kept in memory for authenticated requests.
     pub(crate) id: String,
-    /// `Some(fichier)` quand le cookie a été enregistré dans ce fichier faute de trousseau (le gestionnaire le dit à la personne) ;
-    /// `None` : trousseau, session éphémère ou cookie déjà enregistré (lancement).
+    /// `Some(file)` when the cookie was saved to this file for lack of a keyring (the handler tells the person);
+    /// `None`: keyring, ephemeral session or cookie already saved (startup).
     pub(crate) stored_in_file: Option<std::path::PathBuf>,
 }
 
 pub(crate) enum Event {
     Tracks(Result<Album, String>),
-    /// Album(s) à ajouter à la fin de la file (menu contextuel) ; file vide : équivaut à `Tracks`.
+    /// Album(s) to append to the end of the queue (context menu); empty queue: equivalent to `Tracks`.
     Queue(Result<Album, String>),
     Now(usize),
     Paused(bool),
     Position(f64),
     Seeked(f64),
     Volume(f64),
-    /// État shuffle/répétition (boutons de la barre + MPRIS).
+    /// Shuffle/repeat state (bar buttons + MPRIS).
     Modes(bool, RepeatMode),
     Ended,
     Error(String),
-    /// Message d'information simple (toast), sans autre effet.
+    /// Simple information message (toast), with no other effect.
     Info(String),
-    /// Compte vérifié (ou message d'erreur).
+    /// Account checked (or error message).
     Account(Result<VerifiedAccount, String>),
-    /// Aucun cookie enregistré au démarrage.
+    /// No cookie saved at startup.
     NoAccount,
-    /// Mise à jour d'une liste (cache, nouveautés…), voir `library::sync`.
+    /// Update of a list (cache, new items…), see `library::sync`.
     ListMsg {
         kind: ListKind,
         msg: Msg,
@@ -63,104 +63,104 @@ pub(crate) enum Event {
         result: Result<(), String>,
     },
     Cover(String, Vec<u8>),
-    /// Échec de téléchargement d'une pochette : on libère l'URL pour permettre un nouvel essai.
+    /// Failure to download a cover: the URL is released to allow a new attempt.
     CoverFailed(String),
-    /// Page de la liste des playlists (privées + publiques) du compte connecté.
+    /// Page of the playlist list (private + public) of the connected account.
     Playlists {
         page: Result<PlaylistPage, String>,
         append: bool,
     },
-    /// Pistes d'une playlist du compte dépliée dans l'onglet Playlists (lues sur la page de la playlist, au premier dépliage).
+    /// Tracks of an account playlist expanded in the Playlists tab (read from the playlist's page, on first expansion).
     PlaylistTracks {
         url: String,
         result: Result<Vec<Track>, String>,
     },
-    /// Albums d'une playlist du compte (titre, adresses des pages), lus pour la télécharger : l'interface demande confirmation.
+    /// Albums of an account playlist (title, page addresses), read in order to download it: the interface asks for confirmation.
     PlaylistAlbums(Result<(String, Vec<String>), String>),
-    /// Infos complètes de l'album de la piste en cours (lecture de playlist) :
-    /// ne met à jour que l'en-tête, pas la file d'attente.
+    /// Full info of the album of the track being played (playlist playback):
+    /// only updates the header, not the queue.
     AlbumInfo {
         url: String,
         result: Result<AlbumInfo, String>,
     },
-    /// Changement sur les playlists locales (ajout/suppression/création) ; message pour toast.
-    /// Une erreur ne change rien : seul un succès relit les playlists.
+    /// Change to the local playlists (add/delete/create); message for a toast.
+    /// An error changes nothing: only a success re-reads the playlists.
     Local(Result<String, String>),
-    /// Playlists locales relues sur le disque (`make_rebuild_playlists`) : remplacent les lignes locales de l'onglet Playlists.
-    /// `generation` (voir `PlaylistView::next_local_generation`) permet au gestionnaire d'écarter une lecture périmée quand deux
-    /// demandes se suivent de près.
+    /// Local playlists re-read from disk (`make_rebuild_playlists`): replace the Playlists tab's local rows.
+    /// `generation` (see `PlaylistView::next_local_generation`) lets the handler drop a stale read when two
+    /// requests follow each other closely.
     LocalPlaylists {
         generation: u32,
         result: Result<Vec<offline_playlists::LocalPlaylist>, String>,
     },
-    /// Suppression d'albums téléchargés (un ou plusieurs) ; message pour toast. Relit l'onglet Téléchargés même en cas d'erreur
-    /// (une suppression en lot peut avoir réussi en partie).
+    /// Deletion of downloaded albums (one or several); message for a toast. Re-reads the Downloads tab even on error
+    /// (a batch deletion may have partly succeeded).
     OfflineAlbumsChanged(Result<String, String>),
-    /// Albums téléchargés, dossier de téléchargement courant et pages déjà téléchargées (dans ce dossier ou dans un ancien : lus sur disque en arrière-plan).
-    /// L'interface garde ce dossier et ces pages en mémoire (`OfflineView`) : le fil GTK ne relit ni la config ni l'index.
+    /// Downloaded albums, current download folder and already downloaded pages (in this folder or an old one: read from disk in the background).
+    /// The interface keeps this folder and these pages in memory (`OfflineView`): the GTK thread re-reads neither the config nor the index.
     OfflineAlbums {
         albums: Vec<offline::OfflineAlbum>,
         dir: std::path::PathBuf,
-        /// URL de page → racine et dossier de l'album, pour toutes les racines de lecture, pas seulement `dir`
+        /// Page URL → album root and folder, for all the reading roots, not only `dir`
         /// (voir `offline::downloaded_pages`).
         downloaded: HashMap<String, offline::DownloadedPage>,
     },
-    /// Résultat de l'enregistrement du dossier de téléchargement (`choose_download_dir`) : affiché en toast ; un succès relit l'onglet Téléchargés.
+    /// Result of saving the download folder (`choose_download_dir`): shown as a toast; a success re-reads the Downloads tab.
     DownloadDirChanged(Result<String, String>),
-    /// Page du flux du compte (onglet Flux) : `append` = « Charger plus ». `generation` (voir `FeedView::generation`) permet d'écarter la
-    /// réponse d'une lecture lancée avant une déconnexion.
+    /// Page of the account feed (Feed tab): `append` = “Load more”. `generation` (see `FeedView::generation`) lets the handler drop the
+    /// response of a read launched before a logout.
     Feed {
         generation: u32,
         page: Result<FeedPage, String>,
         append: bool,
     },
-    /// Résultats de l'onglet Explorer (recherche globale ou discover) : lignes + total serveur.
+    /// Results of the Explorer tab (global search or discover): rows + server total.
     Explorer {
         mode: ExplorerMode,
         page: u32,
         result: Result<(Vec<ExplorerRow>, u64), String>,
         append: bool,
-        /// Résultats de la vue d'un artiste (albums + morceaux) : affiche le filtre Tout / Albums / Morceaux.
+        /// Results of an artist's view (albums + tracks): shows the All / Albums / Tracks filter.
         artist: bool,
     },
-    /// Suggestions de lieux pour le champ « Lieu » de l'Explorer : texte cherché + résultat.
+    /// Location suggestions for the Explorer's “Location” field: searched text + result.
     Places {
         query: String,
         result: Result<Vec<discover::Place>, String>,
     },
-    /// Adresses des albums / morceaux d'un artiste de l'Explorer (bouton ▶ de sa ligne), lues en arrière-plan :
-    /// on les lit ensuite en une file.
+    /// Addresses of the albums / tracks of an Explorer artist (▶ button of their row), read in the background:
+    /// they are then played as one queue.
     ArtistUrls {
         name: String,
         result: Result<Vec<String>, String>,
     },
     ShowLogin,
-    /// Lieu d'un artiste (clé = origine de sa page) lu en arrière-plan pour le filtre par lieu
-    /// de Collection / Souhaits : `Ok(None)` = page lue sans lieu affiché, `Err` = échec réseau.
+    /// Location of an artist (key = origin of their page) read in the background for the location filter
+    /// of Collection / Wishlist: `Ok(None)` = page read with no displayed location, `Err` = network failure.
     Location(String, Result<Option<String>, String>),
-    /// Tags d'un élément (clé = URL de sa page) lus en arrière-plan pour le filtre « Tag ».
+    /// Tags of an item (key = URL of its page) read in the background for the “Tag” filter.
     Tags(String, Result<Vec<String>, String>),
-    /// Fin de la lecture des tags ; `aborted` = arrêt après des échecs répétés (`last_error` : la dernière cause).
+    /// End of the tag reading; `aborted` = stopped after repeated failures (`last_error`: the last cause).
     TagsDone {
         aborted: bool,
         last_error: Option<String>,
     },
-    /// Fin de la lecture des lieux ; `aborted` = arrêt après des échecs répétés (pas de relance automatique).
+    /// End of the location reading; `aborted` = stopped after repeated failures (no automatic retry).
     LocationsDone {
         aborted: bool,
     },
-    /// Téléchargement en lot : album en cours (position à partir de 1, total, libellé).
+    /// Batch download: current album (position starting at 1, total, label).
     BatchProgress {
         index: usize,
         total: usize,
         label: String,
     },
-    /// Résultat de l'ajout (`added`) ou du retrait aux/des souhaits Bandcamp : titre de l'album, ou message d'erreur.
+    /// Result of adding (`added`) or removing to/from the Bandcamp wishlist: album title, or error message.
     Wishlisted {
         added: bool,
         url: String,
         result: Result<String, String>,
     },
-    /// Fin du téléchargement en lot (terminé, annulé ou interrompu).
+    /// End of the batch download (finished, cancelled or interrupted).
     BatchDone(BatchSummary),
 }

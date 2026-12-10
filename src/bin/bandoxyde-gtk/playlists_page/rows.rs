@@ -1,10 +1,10 @@
-//! Onglet Playlists, lignes de la liste : widgets d'une ligne, fabrique, et actions GIO de leurs boutons (groupe `playlists`).
+//! Playlists tab, list rows: row widgets, factory, and GIO actions of their buttons (`playlists` group).
 
 use super::{PlNode, PlaylistDownloader, TrackLoader};
 use crate::prelude::*;
 
-/// Groupe d'actions des boutons des lignes : `download` (playlist du compte, paramètre : son adresse), `local-*` (playlist locale,
-/// paramètre : son nom) et `entry-*` (entrée d'une playlist locale, paramètre : (nom de la playlist, adresse de l'entrée)).
+/// Action group of the row buttons: `download` (account playlist, parameter: its address), `local-*` (local playlist,
+/// parameter: its name) and `entry-*` (entry of a local playlist, parameter: (playlist name, entry address)).
 pub(super) fn build_row_actions(download_playlist: &PlaylistDownloader, local_hook: &LocalActionHook) -> gtk::gio::SimpleActionGroup {
     let group = gtk::gio::SimpleActionGroup::new();
     let download = gtk::gio::SimpleAction::new("download", Some(glib::VariantTy::STRING));
@@ -39,7 +39,7 @@ pub(super) fn build_row_actions(download_playlist: &PlaylistDownloader, local_ho
     group
 }
 
-/// Ajoute à `group` l'action `name`, de paramètre de type `T` : l'activer appelle l'exécuteur `hook` avec `make(paramètre)`.
+/// Adds to `group` the action `name`, with a parameter of type `T`: activating it calls the executor `hook` with `make(parameter)`.
 fn add_local_action<T: glib::variant::StaticVariantType + glib::variant::FromVariant + 'static>(
     group: &gtk::gio::SimpleActionGroup,
     name: &str,
@@ -61,29 +61,29 @@ fn add_local_action<T: glib::variant::StaticVariantType + glib::variant::FromVar
     group.add_action(&action);
 }
 
-/// Ce que fait un bouton d'une ligne : (action du groupe `playlists`, paramètre, info-bulle). `None` : bouton masqué.
+/// What a row button does: (action of the `playlists` group, parameter, tooltip). `None`: button hidden.
 type RowButton<'a> = Option<(&'a str, glib::Variant, &'a str)>;
 
-/// Widgets d'une ligne de l'arbre (créés par `build_row_widget`, retrouvés à chaque liaison par `from_expander`).
+/// Widgets of a tree row (created by `build_row_widget`, found again on each binding by `from_expander`).
 struct RowParts {
     img: gtk::Image,
     title: gtk::Label,
     sub: gtk::Label,
     play: gtk::Image,
-    /// Télécharger les albums de la playlist (lignes de playlist seulement).
+    /// Download the playlist's albums (playlist rows only).
     dl: gtk::Button,
-    /// Supprimer la playlist locale, ou retirer une entrée.
+    /// Delete the local playlist, or remove an entry.
     trash: gtk::Button,
-    /// Renommer la playlist locale.
+    /// Rename the local playlist.
     edit: gtk::Button,
-    /// Monter la playlist locale, ou une entrée.
+    /// Move the local playlist, or an entry, up.
     up: gtk::Button,
-    /// Descendre la playlist locale, ou une entrée.
+    /// Move the local playlist, or an entry, down.
     down: gtk::Button,
 }
 
 impl RowParts {
-    /// Retrouve les widgets d'une ligne construite par `build_row_widget` (`None` si la structure ne correspond pas).
+    /// Finds the widgets of a row built by `build_row_widget` (`None` if the structure does not match).
     fn from_expander(expander: &gtk::TreeExpander) -> Option<RowParts> {
         let row = expander.child().and_downcast::<gtk::Box>()?;
         let img = row.first_child().and_downcast::<gtk::Image>()?;
@@ -99,7 +99,7 @@ impl RowParts {
         Some(RowParts { img, title, sub, play, dl, trash, edit, up, down })
     }
 
-    /// Règle les cinq boutons de la ligne : chacun reçoit son action, son paramètre et son info-bulle, ou est masqué.
+    /// Sets the row's five buttons: each receives its action, its parameter and its tooltip, or is hidden.
     fn set_buttons(&self, dl: RowButton<'_>, trash: RowButton<'_>, edit: RowButton<'_>, up: RowButton<'_>, down: RowButton<'_>) {
         for (button, spec) in [(&self.dl, dl), (&self.trash, trash), (&self.edit, edit), (&self.up, up), (&self.down, down)] {
             match spec {
@@ -114,38 +114,32 @@ impl RowParts {
         }
     }
 
-    /// Affiche `node` dans la ligne. Renvoie l'adresse de la playlist à lire si c'est la ligne provisoire « Chargement… ».
+    /// Displays `node` in the row. Returns the address of the playlist to read if it is the “Loading…” placeholder row.
     fn show(&self, node: &PlNode, covers: &CoverCache) -> Option<String> {
         let RowParts { img, title, sub, play, .. } = self;
         match node {
             PlNode::Playlist(p) => {
-                let vis = if p.is_private { "privée" } else { "publique" };
+                let vis = if p.is_private { "private" } else { "public" };
                 title.set_label(&p.title);
-                sub.set_label(&format!("{} piste(s) · {}", p.num_tracks, vis));
+                sub.set_label(&format!("{} track(s) · {}", p.num_tracks, vis));
                 img.set_pixel_size(48);
                 play.set_visible(true);
-                self.set_buttons(
-                    Some(("download", p.url.to_variant(), "Télécharger les albums de cette playlist (mp3)")),
-                    None,
-                    None,
-                    None,
-                    None,
-                );
+                self.set_buttons(Some(("download", p.url.to_variant(), "Download this playlist's albums (mp3)")), None, None, None, None);
                 covers.show(img, p.art_url.as_deref());
                 None
             }
             PlNode::Local(l) => {
                 title.set_label(&l.name);
-                sub.set_label(&format!("{} entrée(s) · locale", l.entries.len()));
+                sub.set_label(&format!("{} item(s) · local", l.entries.len()));
                 img.set_pixel_size(48);
                 play.set_visible(true);
                 let name = l.name.to_variant();
                 self.set_buttons(
-                    Some(("local-download", name.clone(), "Télécharger les albums de cette playlist (mp3)")),
-                    Some(("local-delete", name.clone(), "Supprimer cette playlist")),
-                    Some(("local-rename", name.clone(), "Renommer cette playlist")),
-                    Some(("local-up", name.clone(), "Monter cette playlist")),
-                    Some(("local-down", name, "Descendre cette playlist")),
+                    Some(("local-download", name.clone(), "Download this playlist's albums (mp3)")),
+                    Some(("local-delete", name.clone(), "Delete this playlist")),
+                    Some(("local-rename", name.clone(), "Rename this playlist")),
+                    Some(("local-up", name.clone(), "Move this playlist up")),
+                    Some(("local-down", name, "Move this playlist down")),
                 );
                 covers.show(img, l.entries.iter().find_map(|e| e.art_url.as_deref()));
                 None
@@ -168,16 +162,16 @@ impl RowParts {
                 let target = (playlist.clone(), entry.url.clone()).to_variant();
                 self.set_buttons(
                     None,
-                    Some(("entry-remove", target.clone(), "Retirer de la playlist")),
+                    Some(("entry-remove", target.clone(), "Remove from the playlist")),
                     None,
-                    Some(("entry-up", target.clone(), "Monter cette entrée")),
-                    Some(("entry-down", target, "Descendre cette entrée")),
+                    Some(("entry-up", target.clone(), "Move this entry up")),
+                    Some(("entry-down", target, "Move this entry down")),
                 );
                 covers.show(img, entry.art_url.as_deref());
                 None
             }
             PlNode::Loading(url) => {
-                title.set_label("Chargement des pistes…");
+                title.set_label("Loading tracks…");
                 sub.set_label("");
                 img.set_pixel_size(40);
                 play.set_visible(false);
@@ -186,8 +180,8 @@ impl RowParts {
                 Some(url.clone())
             }
             PlNode::Failed { msg, .. } => {
-                title.set_label(&format!("Erreur : {msg}"));
-                sub.set_label("Clique pour réessayer.");
+                title.set_label(&format!("Error: {msg}"));
+                sub.set_label("Click to retry.");
                 img.set_pixel_size(40);
                 play.set_visible(false);
                 self.set_buttons(None, None, None, None, None);
@@ -198,7 +192,7 @@ impl RowParts {
     }
 }
 
-/// Widget vide d'une ligne : pochette, titre + sous-titre, icône de lecture, boutons ⤓ 🗑 ✏ ↑ ↓, dans un `TreeExpander`.
+/// Empty widget of a row: cover, title + subtitle, play icon, ⤓ 🗑 ✏ ↑ ↓ buttons, in a `TreeExpander`.
 fn build_row_widget() -> gtk::TreeExpander {
     let (img, txt) = row_text();
     let play = gtk::Image::from_icon_name("media-playback-start-symbolic");
@@ -211,14 +205,14 @@ fn build_row_widget() -> gtk::TreeExpander {
     row.append(&img);
     row.append(&txt);
     row.append(&play);
-    // Même ordre que `RowParts::from_expander`.
-    // L'action, le paramètre et l'info-bulle sont posés à chaque liaison (`RowParts::set_buttons`) ; les info-bulles d'ici sont les valeurs de départ.
+    // Same order as `RowParts::from_expander`.
+    // The action, parameter and tooltip are set on each binding (`RowParts::set_buttons`); the tooltips here are the starting values.
     for (icon, tip) in [
-        ("folder-download-symbolic", "Télécharger"),
-        ("user-trash-symbolic", "Supprimer"),
-        ("document-edit-symbolic", "Renommer"),
-        ("go-up-symbolic", "Monter"),
-        ("go-down-symbolic", "Descendre"),
+        ("folder-download-symbolic", "Download"),
+        ("user-trash-symbolic", "Delete"),
+        ("document-edit-symbolic", "Rename"),
+        ("go-up-symbolic", "Move up"),
+        ("go-down-symbolic", "Move down"),
     ] {
         let button = flat_icon_button(icon, tip);
         button.set_valign(gtk::Align::Center);
@@ -229,7 +223,7 @@ fn build_row_widget() -> gtk::TreeExpander {
     expander
 }
 
-/// Fabrique des lignes de l'arbre (playlists, pistes, entrées, « Chargement… », erreurs : voir `PlNode`).
+/// Row factory of the tree (playlists, tracks, entries, “Loading…”, errors: see `PlNode`).
 pub(super) fn build_node_factory(covers: Rc<CoverCache>, load_tracks: TrackLoader) -> gtk::SignalListItemFactory {
     let factory = gtk::SignalListItemFactory::new();
     factory.connect_setup(|_, item| {
@@ -247,7 +241,7 @@ pub(super) fn build_node_factory(covers: Rc<CoverCache>, load_tracks: TrackLoade
             let Some(obj) = tree_row.item().and_downcast::<glib::BoxedAnyObject>() else { return };
             let Some(parts) = RowParts::from_expander(&expander) else { return };
             let to_load = parts.show(&obj.borrow::<PlNode>(), &covers);
-            // « Chargement… » n'existe que sous une playlist du compte dépliée : son affichage déclenche la lecture des pistes.
+            // “Loading…” only exists under an expanded account playlist: showing it triggers the track reads.
             if let Some(url) = to_load {
                 let load = load_tracks.borrow().clone();
                 if let Some(load) = load {

@@ -1,30 +1,30 @@
-//! Recherche globale et « discover » Bandcamp — API JSON non documentées de bandcamp.com,
-//! utilisables sans cookie (aucun secret n'y est envoyé) :
+//! Bandcamp global search and “discover” — undocumented JSON APIs of bandcamp.com,
+//! usable without a cookie (no secret is sent to them):
 //!
 //! - search   : POST /api/bcsearch_public_api/1/autocomplete_elastic
-//! - discover : GET  /api/discover/2/get?g=&s=&p=&f=all[&t=]  (le paramètre `w` du serveur
-//!   n'accepte que 0/90/365 — toute autre valeur renvoie 0 résultat — donc le filtrage
-//!   par période se fait côté client, cf. `item_matches`)
+//! - discover: GET  /api/discover/2/get?g=&s=&p=&f=all[&t=]  (the server's `w` parameter
+//!   only accepts 0/90/365 — any other value returns 0 results — so filtering
+//!   by period is done client-side, see `item_matches`)
 //!
-//! - discover_web : POST /api/discover/1/discover_web (celle de la page bandcamp.com/discover ; pagination par
-//!   curseur). Le test `reseau_discover_web` vérifie sur le vrai serveur l'essentiel de la réponse (résultats, adresses https,
-//!   curseur) ; l'analyse ne lit que les champs vus dans une réponse réelle (`tests/fixtures/discover_web.json`, API non documentée), et la
-//!   réponse brute se relit avec `bandoxyde discover --raw`. `discover_auto` l'essaie d'abord et se replie sur l'ancienne API `discover/2/get` si elle échoue.
+//! - discover_web: POST /api/discover/1/discover_web (the one of the bandcamp.com/discover page; cursor
+//!   pagination). The `network_discover_web` test checks the essentials of the response on the real server (results, https addresses,
+//!   cursor); parsing only reads the fields seen in a real response (`tests/fixtures/discover_web.json`, undocumented API), and the
+//!   raw response can be re-read with `bandoxyde discover --raw`. `discover_auto` tries it first and falls back to the old `discover/2/get` API if it fails.
 //!
-//! Avec l'ancienne API, la localisation et la période ne sont pas des paramètres serveur fiables (testé) :
-//! elles sont filtrées côté client sur `location_text` et `publish_date` de chaque item.
+//! With the old API, location and period are not reliable server parameters (tested):
+//! they are filtered client-side on each item's `location_text` and `publish_date`.
 //!
 //! Contenu :
-//! - ici : tris et fenêtres de temps, dates, `DiscoverParams` / `DiscoverItem` / `DiscoverPage`, l'ancienne API (`discover`,
-//!   `parse_discover`) et le filtrage côté client (`item_matches`) ;
-//! - `search.rs` : recherche globale et albums d'un artiste (`SearchHit`) ;
-//! - `web.rs` : `discover_web` (page bandcamp.com/discover), tags normalisés, `discover_auto` ;
-//! - `places.rs` : recherche de lieux (`geoname_search`).
+//! - here: sorts and time windows, dates, `DiscoverParams` / `DiscoverItem` / `DiscoverPage`, the old API (`discover`,
+//!   `parse_discover`) and client-side filtering (`item_matches`);
+//! - `search.rs`: global search and an artist's albums (`SearchHit`);
+//! - `web.rs`: `discover_web` (bandcamp.com/discover page), normalized tags, `discover_auto`;
+//! - `places.rs`: place search (`geoname_search`).
 //!
-//! Les noms publics des sous-modules sont ré-exportés explicitement ci-dessous : un nouveau nom public doit être ajouté à la liste
-//! `pub use` correspondante, sinon il reste invisible hors du module.
+//! The public names of the submodules are re-exported explicitly below: a new public name must be added to the matching
+//! `pub use` list, otherwise it stays invisible outside the module.
 
-use crate::bandcamp::{self, Release};
+use crate::bandcamp::{self, json_text, Release};
 use crate::playlists::art_url_from_id;
 use anyhow::{anyhow, Result};
 use serde_json::Value;
@@ -39,16 +39,19 @@ pub use web::{
     discover_auto, discover_web, discover_web_raw, norm_tag, parse_discover_web, web_body, web_tags, TOTAL_UNKNOWN, WEB_PAGE_SIZE,
 };
 
-/// Tris discover (slug, libellé). « Recommandés » (`rec`) est retiré : il ne fonctionne pas avec discover_web.
-pub const SORTS: &[(&str, &str)] = &[("new", "Nouveautés"), ("top", "Best-sellers")];
+/// Discover sorts (slug, label). “Recommended” (`rec`) is removed: it does not work with discover_web.
+pub const SORTS: &[(&str, &str)] = &[("new", "New"), ("top", "Best sellers")];
 
-/// Fenêtres de temps proposées (jours, libellé). Le paramètre serveur `w` n'est pas fiable
-/// (seules 0/90/365 sont acceptées, les autres donnent 0 résultat) : le filtrage par
-/// période se fait donc côté client sur la date de sortie de chaque item (`item_matches`).
+/// Sort offered by default (a slug of `SORTS`): the one of `DiscoverParams::default` and of the Explorer's selector.
+pub const DEFAULT_SORT: &str = "top";
+
+/// Time windows offered (days, label). The server's `w` parameter is not reliable
+/// (only 0/90/365 are accepted, the others give 0 results): filtering by
+/// period is therefore done client-side on each item's release date (`item_matches`).
 pub const TIME_WINDOWS: &[(u32, &str)] =
-    &[(0, "Depuis toujours"), (7, "7 derniers jours"), (30, "30 derniers jours"), (180, "6 derniers mois"), (365, "Cette année")];
+    &[(0, "All time"), (7, "Last 7 days"), (30, "Last 30 days"), (180, "Last 6 months"), (365, "This year")];
 
-/// Jours depuis l'epoch civil (algorithme de H. Hinnant) — évite une dépendance chrono.
+/// Days since the civil epoch (H. Hinnant's algorithm) — avoids a chrono dependency.
 pub fn days_from_civil(y: i64, m: u32, d: u32) -> i64 {
     let y = if m <= 2 { y - 1 } else { y };
     let era = if y >= 0 { y } else { y - 399 } / 400;
@@ -59,16 +62,12 @@ pub fn days_from_civil(y: i64, m: u32, d: u32) -> i64 {
     era * 146097 + doe - 719468
 }
 
-/// Date de sortie -> secondes epoch (approximatif, à la journée près).
+/// Release date -> epoch seconds (approximate, to the day).
 pub fn release_epoch(r: &Release) -> i64 {
     days_from_civil(r.year as i64, r.month, r.day) * 86_400
 }
 
-fn text(v: &Value, key: &str) -> Option<String> {
-    v.get(key).and_then(Value::as_str).map(str::to_string)
-}
-
-/// Percent-encoding minimal (le tag discover est un slug, mais restons sûrs).
+/// Minimal percent-encoding (the discover tag is a slug, but let's be safe).
 fn urlencode(s: &str) -> String {
     let mut out = String::new();
     for b in s.bytes() {
@@ -81,25 +80,25 @@ fn urlencode(s: &str) -> String {
     out
 }
 
-/// Paramètres d'une recherche discover : genre, tri, page, tag, fenêtre de dates et lieu.
+/// Parameters of a discover search: genre, sort, page, tag, date window and location.
 #[derive(Debug, Clone)]
 pub struct DiscoverParams {
-    /// Slug de genre ("all" = tous).
+    /// Genre slug ("all" = all).
     pub genre: String,
-    /// Tri : "new" | "top".
+    /// Sort: "new" | "top".
     pub sort: String,
     pub page: u32,
     pub tag: String,
-    /// Fenêtre de temps en jours (voir `TIME_WINDOWS`) ; 0 = depuis toujours. Jamais envoyée au serveur : la période se filtre côté client
+    /// Time window in days (see `TIME_WINDOWS`); 0 = all time. Never sent to the server: the period is filtered client-side
     /// (`item_matches`).
     pub window_days: u32,
-    /// discover_web : identifiant de lieu (`geoname_id`, voir `search_places`) ; 0 = partout. L'ancienne API ne sait pas filtrer par lieu.
+    /// discover_web: location identifier (`geoname_id`, see `search_places`); 0 = everywhere. The old API cannot filter by location.
     pub geoname_id: u64,
 }
 
 impl Default for DiscoverParams {
     fn default() -> Self {
-        Self { genre: "all".into(), sort: "top".into(), page: 0, tag: String::new(), window_days: 0, geoname_id: 0 }
+        Self { genre: "all".into(), sort: DEFAULT_SORT.into(), page: 0, tag: String::new(), window_days: 0, geoname_id: 0 }
     }
 }
 
@@ -115,7 +114,7 @@ pub struct DiscoverItem {
     pub genre: Option<String>,
 }
 
-/// Une page de résultats discover : les items, le total annoncé par Bandcamp et le numéro de page.
+/// A page of discover results: the items, the total announced by Bandcamp and the page number.
 #[derive(Debug, Clone)]
 pub struct DiscoverPage {
     pub items: Vec<DiscoverItem>,
@@ -123,29 +122,29 @@ pub struct DiscoverPage {
     pub page: u32,
 }
 
-/// URL d'un item via `url_hints { subdomain, custom_domain, slug, item_type }`.
+/// URL of an item via `url_hints { subdomain, custom_domain, slug, item_type }`.
 fn url_from_hints(it: &Value) -> Option<String> {
     let h = it.get("url_hints")?;
-    let slug = text(h, "slug")?;
-    let path = match text(h, "item_type").as_deref() {
+    let slug = json_text(h, "slug")?;
+    let path = match json_text(h, "item_type").as_deref() {
         Some("t") => "track",
         _ => "album",
     };
-    let host = match text(h, "custom_domain").filter(|d| !d.is_empty()) {
+    let host = match json_text(h, "custom_domain").filter(|d| !d.is_empty()) {
         Some(d) => d,
-        None => format!("{}.bandcamp.com", text(h, "subdomain")?),
+        None => format!("{}.bandcamp.com", json_text(h, "subdomain")?),
     };
     Some(format!("https://{host}/{path}/{slug}"))
 }
 
-/// Appel à l'ancienne API discover (public, sans cookie).
+/// Call to the old discover API (public, no cookie).
 pub fn discover(p: &DiscoverParams) -> Result<DiscoverPage> {
     let mut url = format!("https://bandcamp.com/api/discover/2/get?s={}&p={}&f=all", p.sort, p.page);
     if p.genre != "all" && !p.genre.is_empty() {
         url.push_str(&format!("&g={}", p.genre));
     }
-    // Pas de `w` ici : valeurs serveur fiables seulement 0/90/365, sinon total=0.
-    // La période (window_days) est filtrée côté client dans `item_matches`.
+    // No `w` here: the only reliable server values are 0/90/365, otherwise total=0.
+    // The period (window_days) is filtered client-side in `item_matches`.
     if !p.tag.is_empty() {
         url.push_str(&format!("&t={}", urlencode(&p.tag)));
     }
@@ -153,38 +152,38 @@ pub fn discover(p: &DiscoverParams) -> Result<DiscoverPage> {
     parse_discover(&raw, p.page)
 }
 
-/// Analyse la réponse de `discover/2/get` (`items[]`, `total_count`).
+/// Parses the response of `discover/2/get` (`items[]`, `total_count`).
 pub fn parse_discover(raw: &str, page: u32) -> Result<DiscoverPage> {
     let v: Value = bandcamp::json_of(raw, "discover")?;
     if v.get("error").and_then(Value::as_bool).unwrap_or(false) {
-        return Err(anyhow!("API discover en erreur : {}", v.get("error_message").and_then(Value::as_str).unwrap_or("?")));
+        return Err(anyhow!("discover API error: {}", v.get("error_message").and_then(Value::as_str).unwrap_or("?")));
     }
     let total = v.get("total_count").and_then(Value::as_u64).unwrap_or(0);
     let mut items = vec![];
     if let Some(arr) = v.get("items").and_then(Value::as_array) {
         for it in arr {
-            let title = text(it, "primary_text").unwrap_or_default();
+            let title = json_text(it, "primary_text").unwrap_or_default();
             if title.is_empty() {
                 continue;
             }
             let url = url_from_hints(it);
-            let Some(url) = url.filter(|u| u.starts_with("https://")) else { continue };
+            let Some(url) = url.filter(|u| bandcamp::is_https(u)) else { continue };
             items.push(DiscoverItem {
                 title,
-                artist: text(it, "secondary_text").unwrap_or_default(),
+                artist: json_text(it, "secondary_text").unwrap_or_default(),
                 url,
                 art_url: it.get("art_id").and_then(art_url_from_id),
-                location: text(it, "location_text").filter(|s| !s.is_empty()),
-                released: text(it, "publish_date").as_deref().and_then(bandcamp::parse_release),
-                genre: text(it, "genre_text").filter(|s| !s.is_empty()),
+                location: json_text(it, "location_text").filter(|s| !s.is_empty()),
+                released: json_text(it, "publish_date").as_deref().and_then(bandcamp::parse_release),
+                genre: json_text(it, "genre_text").filter(|s| !s.is_empty()),
             });
         }
     }
     Ok(DiscoverPage { items, total, page })
 }
 
-/// Filtre côté client : localisation (dans `location_text`, insensible casse/accents)
-/// et ancienneté maximale en jours (via la date de sortie). `max_age_days = 0` = sans limite.
+/// Client-side filter: location (in `location_text`, case/accent insensitive)
+/// and maximum age in days (via the release date). `max_age_days = 0` = no limit.
 pub fn item_matches(it: &DiscoverItem, location_query: &str, max_age_days: u32, now: i64) -> bool {
     if !location_query.trim().is_empty() {
         let loc = crate::text::fold(it.location.as_deref().unwrap_or(""));
@@ -208,7 +207,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn dates_civiles_connues() {
+    fn known_civil_dates() {
         assert_eq!(days_from_civil(1970, 1, 1), 0);
         assert_eq!(days_from_civil(2000, 1, 1), 10957);
         assert_eq!(days_from_civil(2024, 1, 1), 19723);
@@ -219,17 +218,17 @@ mod tests {
         {"primary_text":"WELTMACHT DIGITAL","secondary_text":"Anthony Rother","art_id":907795590,
          "location_text":"Offenbach, Germany","publish_date":"29 Jan 2021 06:26:34 GMT","genre_text":"electronic",
          "url_hints":{"subdomain":"anthonyrother","custom_domain":null,"slug":"weltmacht-digital","item_type":"a"}},
-        {"primary_text":"Un single","secondary_text":"Quelqu'un","art_id":null,
+        {"primary_text":"A single","secondary_text":"Someone","art_id":null,
          "location_text":"Paris, France","publish_date":"12 Nov 2026 17:41:39 GMT","genre_text":"electronic",
-         "url_hints":{"subdomain":"x","custom_domain":"perso.example.com","slug":"un-single","item_type":"t"}},
+         "url_hints":{"subdomain":"x","custom_domain":"custom.example.com","slug":"a-single","item_type":"t"}},
         {"primary_text":"","secondary_text":"x","url_hints":{"subdomain":"y","slug":"z","item_type":"a"}}
     ]}"#;
 
     #[test]
-    fn analyse_de_discover() {
+    fn parsing_discover() {
         let p = parse_discover(DISCOVER, 0).unwrap();
         assert_eq!(p.total, 2412);
-        assert_eq!(p.items.len(), 2); // l'item sans titre est sauté
+        assert_eq!(p.items.len(), 2); // the item without a title is skipped
         let a = &p.items[0];
         assert_eq!(a.title, "WELTMACHT DIGITAL");
         assert_eq!(a.artist, "Anthony Rother");
@@ -239,32 +238,32 @@ mod tests {
         assert_eq!(a.released, Some(Release { day: 29, month: 1, year: 2021 }));
         // custom_domain prioritaire, item_type t -> /track/
         let b = &p.items[1];
-        assert_eq!(b.url, "https://perso.example.com/track/un-single");
+        assert_eq!(b.url, "https://custom.example.com/track/a-single");
         assert_eq!(b.art_url, None);
     }
 
     #[test]
-    fn filtres_cote_client() {
+    fn client_side_filters() {
         let p = parse_discover(DISCOVER, 0).unwrap();
         let now = release_epoch(&Release { day: 13, month: 11, year: 2026 });
-        // sans filtre : tout passe
+        // no filter: everything passes
         assert!(p.items.iter().all(|i| item_matches(i, "", 0, now)));
-        // localisation, insensible à la casse et aux accents
+        // location, case and accent insensitive
         assert!(item_matches(&p.items[1], "paris", 0, now));
         assert!(!item_matches(&p.items[0], "paris", 0, now));
-        assert!(item_matches(&p.items[0], "offenbach germany", 0, now)); // mots dans le désordre OK
-                                                                         // ancienneté : l'item de 2021 a plus de 365 jours en nov. 2026
+        assert!(item_matches(&p.items[0], "offenbach germany", 0, now)); // words out of order OK
+                                                                         // age: the 2021 item is more than 365 days old in Nov. 2026
         assert!(!item_matches(&p.items[0], "", 365, now));
         assert!(item_matches(&p.items[1], "", 365, now)); // nov. 2026 < 365 jours
         assert!(item_matches(&p.items[0], "", 2000 * 365, now)); // limite large
-                                                                 // les deux filtres combinés
+                                                                 // both filters combined
         assert!(item_matches(&p.items[1], "france", 30, now));
         assert!(!item_matches(&p.items[0], "france", 365, now));
     }
 
     #[test]
-    #[ignore = "réseau : cargo test -- --ignored"]
-    fn reseau_lieux_et_filtre_geographique() {
+    #[ignore = "network: cargo test -- --ignored"]
+    fn network_places_and_geographic_filter() {
         let paris = search_places("Paris", 5).unwrap();
         assert_eq!(paris.first().map(|p| p.id), Some(2988507));
         let p = DiscoverParams { genre: "electronic".into(), geoname_id: 2988507, ..Default::default() };
@@ -274,15 +273,15 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "réseau : cargo test -- --ignored"]
-    fn reseau_discover() {
+    #[ignore = "network: cargo test -- --ignored"]
+    fn network_discover() {
         let p = DiscoverParams { genre: "electronic".into(), sort: "top".into(), ..Default::default() };
         let page = discover(&p).unwrap();
         assert!(!page.items.is_empty());
         assert!(page.total > 0);
-        assert!(page.items.iter().all(|i| i.url.starts_with("https://")));
+        assert!(page.items.iter().all(|i| bandcamp::is_https(&i.url)));
         assert!(page.items.iter().all(|i| i.art_url.is_some()));
-        // page suivante
+        // next page
         let p2 = DiscoverParams { page: 1, ..p };
         let page2 = discover(&p2).unwrap();
         assert!(!page2.items.is_empty());

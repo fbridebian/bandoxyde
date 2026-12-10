@@ -1,11 +1,11 @@
-//! Onglet Flux (lecture seule) : nouvelles sorties des artistes suivis et suggestions (« suggéré dans la catégorie … »), tirées du flux du
-//! compte. Les lignes, leur ▶ et leur menu contextuel sont ceux de l'Explorer (`build_result_factory`) ; les histoires sont gardées en
-//! mémoire (`FeedView::stories`) et le store, filtré comme celui de Collection / Souhaits (`gtk::FilterListModel`, qui garde la position
-//! de défilement quand un tag ou un lieu vient d'être lu), ne montre que celles qui passent le filtre « Tout / Sorties / Suggestions »,
-//! la recherche et les champs Tag et Lieu du bouton de filtres. Tags et lieux sont ceux de Collection et Souhaits (`LocFilter`, mêmes
-//! lecteurs de fond, même cache sur disque).
-//! Le flux est lu à la première ouverture de l'onglet (voir `wire_feed`), pas au démarrage : il ne coûte aucune requête tant qu'on ne le
-//! consulte pas.
+//! Feed tab (read-only): new releases from followed artists and suggestions (“suggested in the category …”), taken from the
+//! account feed. The rows, their ▶ and their context menu are the Explorer's (`build_result_factory`); the stories are kept in
+//! memory (`FeedView::stories`) and the store, filtered like Collection / Wishlist (`gtk::FilterListModel`, which keeps the scroll
+//! position when a tag or a location has just been read), only shows those that pass the “All / Releases / Suggestions” filter,
+//! the search and the Tag and Location fields of the filter button. Tags and locations are those of Collection and Wishlist (`LocFilter`, same
+//! background readers, same disk cache).
+//! The feed is read when the tab is first opened (see `wire_feed`), not at startup: it costs no request as long as it is not
+//! consulted.
 
 mod filter;
 #[cfg(test)]
@@ -15,57 +15,57 @@ use crate::prelude::*;
 pub(crate) use filter::FeedFilter;
 use filter::{build_filter, FeedMeta, FeedQueries, MetaTable};
 
-/// Onglet « Flux ».
+/// “Feed” tab.
 pub(crate) struct FeedView {
-    /// Racine de la page (l'onglet n'est affiché que connecté : voir `set_account_tabs`).
+    /// Root of the page (the tab is only shown when logged in: see `set_account_tabs`).
     pub(crate) root: adw::Clamp,
     pub(crate) refresh_btn: gtk::Button,
     pub(crate) more_btn: gtk::Button,
     pub(crate) status: gtk::Label,
-    /// Boutons du filtre, avec leur valeur.
+    /// Filter buttons, with their value.
     pub(crate) filter_btns: Vec<(FeedFilter, gtk::ToggleButton)>,
-    /// Recherche libre dans les histoires lues (Ctrl+F et Échap : voir `wiring/shortcuts.rs`).
+    /// Free search in the stories read (Ctrl+F and Esc: see `wiring/shortcuts.rs`).
     pub(crate) search: gtk::SearchEntry,
-    /// Champs du popover de filtres : lieu de l'artiste et tag de l'album (lus sur leurs pages, au besoin : voir `wire_feed`).
+    /// Fields of the filter popover: artist location and album tag (read from their pages, as needed: see `wire_feed`).
     pub(crate) loc: gtk::Entry,
     pub(crate) tag: gtk::Entry,
-    /// Toutes les lignes (`ExplorerRow`, celles de l'Explorer), filtre ou non.
+    /// All the rows (`ExplorerRow`, the Explorer's), filtered or not.
     store: gtk::gio::ListStore,
     filter: gtk::CustomFilter,
-    /// Les lignes qui passent le filtre : celles que la liste affiche.
+    /// The rows that pass the filter: those the list displays.
     filtered: gtk::FilterListModel,
     pub(crate) view: gtk::ListView,
-    /// Action du bouton ▶ des lignes et menu contextuel : posés après coup par `wire_feed`.
+    /// Action of the ▶ button of the rows and context menu: set afterwards by `wire_feed`.
     pub(crate) play_row: PlayRow,
     pub(crate) row_menu: RowMenu,
-    /// Requêtes de filtre, lues par `filter`.
+    /// Filter queries, read by `filter`.
     q: Rc<FeedQueries>,
-    /// Table des histoires du store, lue par `filter`.
+    /// Table of the stories of the store, read by `filter`.
     meta: Rc<RefCell<MetaTable>>,
-    /// Lieux et tags lus (la table de Collection et Souhaits).
+    /// Locations and tags read (the Collection and Wishlist table).
     locs: Rc<LocFilter>,
-    /// Toutes les histoires lues, filtre ou non (sans doublon : même page et même nature).
+    /// All the stories read, filtered or not (without duplicates: same page and same kind).
     stories: RefCell<Vec<Story>>,
-    /// `older_than` de la page suivante (`None` : plus rien à charger).
+    /// `older_than` of the next page (`None`: nothing more to load).
     next: Cell<Option<i64>>,
-    /// Entrées du flux que l'analyse n'a pas su lire, depuis le début de la lecture (un nombre élevé signale un format changé).
+    /// Feed entries the parser could not read, since the start of the read (a high number signals a changed format).
     skipped: Cell<usize>,
-    /// Une lecture est en cours (`set_loading`).
+    /// A read is in progress (`set_loading`).
     pub(crate) loading: Cell<bool>,
-    /// Une première page est arrivée : l'ouverture de l'onglet ne relance pas la lecture.
+    /// A first page has arrived: opening the tab does not restart the read.
     pub(crate) loaded: Cell<bool>,
-    /// Numéro de la lecture en vigueur : une réponse qui arrive après une déconnexion (`clear`) est écartée (`Event::Feed`).
+    /// Number of the read in force: a response arriving after a logout (`clear`) is dropped (`Event::Feed`).
     pub(crate) generation: Cell<u32>,
 }
 
-/// Texte qui dit pourquoi une histoire est dans le flux.
+/// Text that says why a story is in the feed.
 fn story_sub(s: &Story) -> String {
     let why = match (s.kind, s.category.as_deref()) {
-        (StoryKind::Release, _) => "Nouvelle sortie".to_string(),
-        (StoryKind::Suggestion, Some(c)) => format!("Suggéré dans « {c} »"),
+        (StoryKind::Release, _) => "New release".to_string(),
+        (StoryKind::Suggestion, Some(c)) => format!("Suggested in “{c}”"),
         (StoryKind::Suggestion, None) => "Suggestion".to_string(),
-        (StoryKind::Other, _) if s.story_type.is_empty() => "Autre activité".to_string(),
-        (StoryKind::Other, _) => format!("Autre activité ({})", s.story_type),
+        (StoryKind::Other, _) if s.story_type.is_empty() => "Other activity".to_string(),
+        (StoryKind::Other, _) => format!("Other activity ({})", s.story_type),
     };
     if s.artist.is_empty() {
         why
@@ -74,7 +74,7 @@ fn story_sub(s: &Story) -> String {
     }
 }
 
-/// Ligne de l'Explorer pour une histoire.
+/// Explorer row for a story.
 fn row_of(s: &Story) -> ExplorerRow {
     ExplorerRow { title: s.title.clone(), sub: story_sub(s), url: s.url.clone(), art: s.art_url.clone(), kind: s.item }
 }
@@ -84,63 +84,63 @@ fn wrap(rows: impl Iterator<Item = ExplorerRow>) -> Vec<glib::BoxedAnyObject> {
 }
 
 impl FeedView {
-    /// Adresse de la ligne affichée `pos` (clic sur une ligne).
+    /// Address of the displayed row `pos` (click on a row).
     pub(crate) fn url_at(&self, pos: u32) -> Option<String> {
         let obj = self.filtered.item(pos).and_downcast::<glib::BoxedAnyObject>()?;
         let url = obj.borrow::<ExplorerRow>().url.clone();
         Some(url)
     }
 
-    /// `older_than` de la page suivante, s'il y en a une.
+    /// `older_than` of the next page, if there is one.
     pub(crate) fn next_token(&self) -> Option<i64> {
         self.next.get()
     }
 
-    /// Ligne du store pour l'histoire `s`, dont la table `meta` apprend ce que les filtres doivent savoir (à faire AVANT d'insérer la
-    /// ligne dans le store : l'insertion évalue le filtre).
+    /// Store row for story `s`, whose `meta` table teaches what the filters need to know (to do BEFORE inserting the
+    /// row in the store: insertion evaluates the filter).
     fn register(&self, s: &Story) -> ExplorerRow {
         let row = row_of(s);
         self.meta.borrow_mut().entry(row.url.clone()).or_default().push((row.sub.clone(), FeedMeta::of(s)));
         row
     }
 
-    /// Le type, la recherche, le lieu ou le tag a changé (de façon quelconque) : réévalue les lignes et remonte la liste.
+    /// The type, search, location or tag changed (in any way): re-evaluates the rows and scrolls the list back up.
     fn refilter(&self) {
         self.filter.changed(gtk::FilterChange::Different);
         if self.filtered.n_items() > 0 {
-            self.view.scroll_to(0, gtk::ListScrollFlags::NONE, None); // résultats depuis le haut
+            self.view.scroll_to(0, gtk::ListScrollFlags::NONE, None); // results from the top
         }
         self.update_status();
     }
 
-    /// Change le filtre (Tout / Sorties / Suggestions).
+    /// Changes the filter (All / Releases / Suggestions).
     pub(crate) fn set_filter(&self, filter: FeedFilter) {
         self.q.kind.set(filter);
         self.refilter();
     }
 
-    /// Un champ « Lieu » rempli ?
+    /// Is a “Location” field filled in?
     pub(crate) fn loc_active(&self) -> bool {
         !self.q.place.borrow().is_empty()
     }
 
-    /// Un champ « Tag » rempli ?
+    /// Is a “Tag” field filled in?
     pub(crate) fn tag_active(&self) -> bool {
         !self.q.tag.borrow().is_empty()
     }
 
-    /// Clés des artistes des histoires lues (les lieux à lire pour le filtre « Lieu »), avec des doublons.
+    /// Keys of the artists of the stories read (the locations to read for the “Location” filter), with duplicates.
     pub(crate) fn artist_keys(&self) -> Vec<String> {
         self.stories.borrow().iter().filter_map(|s| locations::artist_key(&s.url)).collect()
     }
 
-    /// Adresses des histoires lues (les tags à lire pour le filtre « Tag »).
+    /// Addresses of the stories read (the tags to read for the “Tag” filter).
     pub(crate) fn tag_urls(&self) -> Vec<String> {
         self.stories.borrow().iter().map(|s| s.url.clone()).collect()
     }
 
-    /// Un lieu vient d'être lu (ou son échec noté) : il ne peut qu'ajouter des correspondances, seules les lignes écartées sont
-    /// réévaluées (la position de défilement reste).
+    /// A location has just been read (or its failure noted): it can only add matches, so only the dropped rows are
+    /// re-evaluated (the scroll position stays).
     pub(crate) fn loc_read(&self) {
         if self.loc_active() {
             self.filter.changed(gtk::FilterChange::LessStrict);
@@ -148,7 +148,7 @@ impl FeedView {
         self.update_status();
     }
 
-    /// Des tags viennent d'être lus (ou leur échec noté) : même principe que `loc_read`.
+    /// Tags have just been read (or their failure noted): same principle as `loc_read`.
     pub(crate) fn tag_read(&self) {
         if self.tag_active() {
             self.filter.changed(gtk::FilterChange::LessStrict);
@@ -156,7 +156,7 @@ impl FeedView {
         self.update_status();
     }
 
-    /// Une lecture démarre (`true`) ou se termine (`false`) : boutons et texte d'état.
+    /// A read starts (`true`) or ends (`false`): buttons and status text.
     pub(crate) fn set_loading(&self, loading: bool) {
         self.loading.set(loading);
         self.refresh_btn.set_sensitive(!loading);
@@ -164,7 +164,7 @@ impl FeedView {
         self.update_status();
     }
 
-    /// Une page du flux est arrivée : `append` l'ajoute à la suite (« Charger plus »), sinon elle remplace tout.
+    /// A page of the feed has arrived: `append` adds it at the end (“Load more”), otherwise it replaces everything.
     pub(crate) fn show_page(&self, page: FeedPage, append: bool) {
         self.loaded.set(true);
         let next = page.older_than.filter(|_| page.more_available);
@@ -189,7 +189,7 @@ impl FeedView {
         self.update_status();
     }
 
-    /// Vide la page (déconnexion, autre compte) et écarte toute lecture en cours.
+    /// Clears the page (logout, other account) and drops any read in progress.
     pub(crate) fn clear(&self) {
         self.generation.set(self.generation.get().wrapping_add(1));
         self.stories.borrow_mut().clear();
@@ -202,14 +202,14 @@ impl FeedView {
         self.set_loading(false);
     }
 
-    /// (artistes dont le lieu est lu, artistes distincts) parmi les histoires : avancement de la lecture des lieux.
+    /// (artists whose location is read, distinct artists) among the stories: progress of the location reads.
     fn location_progress(&self) -> (usize, usize) {
         let map = self.locs.map.borrow();
         let keys: HashSet<String> = self.artist_keys().into_iter().collect();
         (keys.iter().filter(|k| map.contains_key(k.as_str())).count(), keys.len())
     }
 
-    /// (tags lus, pages illisibles, adresses distinctes) parmi les histoires : avancement de la lecture des tags.
+    /// (tags read, unreadable pages, distinct addresses) among the stories: progress of the tag reads.
     fn tag_progress(&self) -> (usize, usize, usize) {
         let (map, failed) = (self.locs.tags.borrow(), self.locs.tag_read.failed.borrow());
         let urls: HashSet<String> = self.tag_urls().into_iter().collect();
@@ -218,56 +218,56 @@ impl FeedView {
         (known, unreadable, urls.len())
     }
 
-    /// Texte d'état : nombre d'histoires (affichées sur total), lecture en cours, lieux et tags lus, entrées non reconnues.
+    /// Status text: number of stories (displayed out of total), read in progress, locations and tags read, unrecognized entries.
     pub(crate) fn update_status(&self) {
         let total = self.stories.borrow().len();
         let shown = self.filtered.n_items() as usize;
         let mut text = if total == 0 {
             if self.loading.get() {
-                "Chargement du flux…".to_string()
+                "Loading the feed…".to_string()
             } else if self.loaded.get() {
-                "Aucune histoire reconnue dans le flux.".to_string()
+                "No story recognized in the feed.".to_string()
             } else {
                 String::new()
             }
         } else if shown == total {
-            format!("{total} histoire(s)")
+            format!("{total} feed item(s)")
         } else {
-            format!("{shown} sur {total} histoire(s)")
+            format!("{shown} of {total} feed item(s)")
         };
         if self.loading.get() && total > 0 {
-            text.push_str(" · chargement…");
+            text.push_str(" · loading…");
         }
         if total > 0 && self.loc_active() {
             let (known, all) = self.location_progress();
             if known < all {
-                text.push_str(&format!(" · lieux lus : {known}/{all} artistes"));
+                text.push_str(&format!(" · locations read: {known}/{all} artists"));
             }
         }
         if total > 0 && self.tag_active() {
             let (known, unreadable, all) = self.tag_progress();
             if known < all {
                 text.push_str(&if unreadable > 0 {
-                    format!(" · tags lus : {known}/{all} ({unreadable} illisible(s))")
+                    format!(" · tags read: {known}/{all} ({unreadable} unreadable)")
                 } else {
                     format!(" · tags lus : {known}/{all}")
                 });
             }
         }
         if self.skipped.get() > 0 {
-            text.push_str(&format!(" · {} entrée(s) non reconnue(s), voir « bandoxyde feed --raw »", self.skipped.get()));
+            text.push_str(&format!(" · {} unrecognized entries, see “bandoxyde feed --raw”", self.skipped.get()));
         }
         self.status.set_tooltip_text(Some(&text));
         self.status.set_label(&text);
     }
 }
 
-/// Construit la page : recherche, filtres (tag, lieu) et ↻ en haut, type et état, liste des histoires, « Charger plus ».
-/// `locs` : lieux et tags de Collection et Souhaits, partagés.
+/// Builds the page: search, filters (tag, location) and ↻ at the top, type and status, story list, “Load more”.
+/// `locs`: locations and tags of Collection and Wishlist, shared.
 pub(crate) fn build_feed_page(covers: Rc<CoverCache>, locs: Rc<LocFilter>) -> Rc<FeedView> {
     let row_menu: RowMenu = Rc::new(RefCell::new(None));
     let play_row: PlayRow = Rc::new(RefCell::new(None));
-    // Modèle : store (toutes les histoires) → filtre (type, recherche, lieu, tag) → liste.
+    // Model: store (all stories) → filter (type, search, location, tag) → list.
     let q = Rc::new(FeedQueries::new());
     let meta: Rc<RefCell<MetaTable>> = Rc::new(RefCell::new(HashMap::new()));
     let store = gtk::gio::ListStore::new::<glib::BoxedAnyObject>();
@@ -278,8 +278,8 @@ pub(crate) fn build_feed_page(covers: Rc<CoverCache>, locs: Rc<LocFilter>) -> Rc
     view.set_single_click_activate(true);
     view.set_show_separators(true);
 
-    let all_btn = gtk::ToggleButton::builder().label("Tout").active(true).build();
-    let releases_btn = gtk::ToggleButton::with_label("Sorties");
+    let all_btn = gtk::ToggleButton::builder().label("All").active(true).build();
+    let releases_btn = gtk::ToggleButton::with_label("Releases");
     let suggestions_btn = gtk::ToggleButton::with_label("Suggestions");
     releases_btn.set_group(Some(&all_btn));
     suggestions_btn.set_group(Some(&all_btn));
@@ -290,10 +290,10 @@ pub(crate) fn build_feed_page(covers: Rc<CoverCache>, locs: Rc<LocFilter>) -> Rc
     bar.append(&suggestions_btn);
     let filter_btns = vec![(FeedFilter::All, all_btn), (FeedFilter::Releases, releases_btn), (FeedFilter::Suggestions, suggestions_btn)];
 
-    // Recherche, tag et lieu comme dans Collection et Souhaits : la barre garde la recherche + ↻, le bouton de filtres ouvre un popover.
-    let (search, loc, tag) = build_filter_fields("Rechercher dans le flux…");
+    // Search, tag and location as in Collection and Wishlist: the bar keeps the search + ↻, the filter button opens a popover.
+    let (search, loc, tag) = build_filter_fields("Search the feed…");
     let filter_box = build_filter_button(&tag, &loc, None);
-    let refresh_btn = flat_icon_button("view-refresh-symbolic", "Relire le flux depuis Bandcamp");
+    let refresh_btn = flat_icon_button("view-refresh-symbolic", "Reload the feed from Bandcamp");
     let status = gtk::Label::builder().xalign(0.0).hexpand(true).ellipsize(gtk::pango::EllipsizeMode::End).build();
     status.add_css_class("dim-label");
     status.add_css_class("caption");
@@ -304,7 +304,7 @@ pub(crate) fn build_feed_page(covers: Rc<CoverCache>, locs: Rc<LocFilter>) -> Rc
     let kinds = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     kinds.append(&bar);
     kinds.append(&status);
-    let more_btn = flat_label_button("Charger plus");
+    let more_btn = flat_label_button("Load more");
     more_btn.set_halign(gtk::Align::Center);
     more_btn.set_visible(false);
     let scrolled = list_frame(&view);
@@ -343,9 +343,9 @@ pub(crate) fn build_feed_page(covers: Rc<CoverCache>, locs: Rc<LocFilter>) -> Rc
     fv
 }
 
-/// Branche la recherche et les champs Lieu et Tag (même principe que `collection/view.rs`) : la requête est mise à jour tout de suite,
-/// le refiltrage de Lieu et Tag attend la fin de la frappe (la lecture des lieux et tags manquants est lancée, avec le même
-/// anti-rebond, par `wire_feed`).
+/// Hooks up the search and the Location and Tag fields (same principle as `collection/view.rs`): the query is updated right away,
+/// the refiltering of Location and Tag waits for the end of the typing (reading the missing locations and tags is started, with the same
+/// debouncing, by `wire_feed`).
 fn connect_signals(fv: &Rc<FeedView>) {
     let fv = fv.clone();
     fv.search.connect_search_changed(glib::clone!(

@@ -1,9 +1,9 @@
 //! Interface GTK4 / libadwaita + MPRIS.
 //!
-//! Le `Player` (rodio) n'est pas `Send` : il vit dans un thread audio dédié.
-//! L'UI lui envoie des `Cmd` et reçoit des `Event` via des canaux, ce qui
-//! garde la fenêtre fluide pendant les téléchargements.
-//! MPRIS (touches multimédia, applet du bureau) passe par la même boucle d'événements.
+//! The `Player` (rodio) is not `Send`: it lives in a dedicated audio thread.
+//! The UI sends it `Cmd`s and receives `Event`s through channels, which
+//! keeps the window smooth during downloads.
+//! MPRIS (media keys, desktop applet) goes through the same event loop.
 
 mod actions;
 mod audio;
@@ -41,14 +41,14 @@ fn build_ui(app: &adw::Application, cfg: &bandoxyde::config::Config) {
         thread::spawn(move || audio_thread(cmd_rx, ev_tx));
     }
 
-    // Pause imposée par un 429 : message dans l'interface (toast), depuis le thread qui a reçu l'erreur.
+    // Pause imposed by a 429: message in the interface (toast), from the thread that received the error.
     {
         let ev_tx = ev_tx.clone();
         bandcamp::set_rate_limit_hook(move |wait| {
             let msg = if wait.as_secs() <= 60 {
-                "Bandcamp limite les requêtes, nouvelle tentative dans 1 min".to_string()
+                "Bandcamp is limiting requests, retrying in 1 min".to_string()
             } else {
-                format!("Bandcamp limite les requêtes, nouvelle tentative dans {} min", wait.as_secs().div_ceil(60))
+                format!("Bandcamp is limiting requests, retrying in {} min", wait.as_secs().div_ceil(60))
             };
             let _ = ev_tx.try_send(Event::Error(msg));
         });
@@ -58,8 +58,8 @@ fn build_ui(app: &adw::Application, cfg: &bandoxyde::config::Config) {
     let ui = Ui::build(app, &cmd_tx, &ev_tx, covers, cfg);
     let act = Actions::new(&ui);
 
-    // Câblage : chaque fonction relie un groupe de widgets à ses actions.
-    (act.rebuild_playlists)(); // playlists locales de l'onglet Playlists lues depuis le disque dès le départ
+    // Wiring: each function connects a group of widgets to its actions.
+    (act.rebuild_playlists)(); // local playlists of the Playlists tab read from disk right at startup
     (act.rebuild_albums)();
     wiring::wire_lists(&ui, &act);
     wiring::wire_playlists(&ui, &act);
@@ -80,7 +80,7 @@ fn build_ui(app: &adw::Application, cfg: &bandoxyde::config::Config) {
     (act.request_discover)(0, false);
     wiring::wire_downloads(&ui);
 
-    // Boucle d'événements : MPRIS (facultatif) puis tout ce que renvoient le thread audio et les tâches de fond.
+    // Event loop: MPRIS (optional) then everything the audio thread and the background tasks send back.
     glib::spawn_future_local(glib::clone!(
         #[strong]
         ui,
@@ -98,14 +98,17 @@ fn build_ui(app: &adw::Application, cfg: &bandoxyde::config::Config) {
 }
 
 fn main() -> glib::ExitCode {
-    glib::set_application_name(APP_NAME); // nom affiché par le bureau (sélecteur de fenêtres, notifications…)
+    // The interface is English by design: adopt the C locale so that the strings provided by the
+    // libraries (GTK, libadwaita: the About window's “Details”, “Legal”…) are not translated by the system.
+    std::env::set_var("LC_ALL", "C");
+    glib::set_application_name(APP_NAME); // name displayed by the desktop (window switcher, notifications…)
     let app = adw::Application::builder().application_id(APP_ID).build();
     app.connect_startup(|_| {
         gtk::Window::set_default_icon_name(APP_ID); // logo : data/io.github.bandoxyde.svg
         load_css(); // style.css
     });
-    // Seule lecture de `config.json` de l'interface : ici, avant `app.run()` (aucune fenêtre ni boucle GTK n'existe encore). Les pages
-    // reçoivent cette copie en paramètre ; plus aucune lecture de la config sur le fil GTK ensuite (voir `docs/INTERFACE-GTK.md`).
+    // Only read of the interface's `config.json`: here, before `app.run()` (no window or GTK loop exists yet). The pages
+    // receive this copy as a parameter; no more config reads on the GTK thread afterwards (see `docs/INTERFACE-GTK.md`).
     let cfg = bandoxyde::config::load();
     app.connect_activate(move |app| build_ui(app, &cfg));
     app.run()

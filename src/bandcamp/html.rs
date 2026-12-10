@@ -1,8 +1,8 @@
-//! Mini-outils HTML partagés par l'analyse des pages Bandcamp (`parse/`) et des pages d'artiste (`locations.rs`) :
-//! décodage des entités, lecture d'un attribut, contenu d'un élément et texte d'un fragment. Aucun accès réseau ici.
+//! Mini HTML tools shared by the parsing of Bandcamp pages (`parse/`) and artist pages (`locations.rs`):
+//! entity decoding, reading an attribute, an element's content and a fragment's text. No network access here.
 
-/// Décode `&quot;`, `&#39;`, `&#x27;`, `&nbsp;`, `&lt;`, `&gt;` et `&amp;` en une seule passe (une entité décodée n'est jamais
-/// redécodée : `&amp;quot;` donne `&quot;`). `data-tralbum` pèse souvent plusieurs centaines de Ko.
+/// Decodes `&quot;`, `&#39;`, `&#x27;`, `&nbsp;`, `&lt;`, `&gt;` and `&amp;` in a single pass (a decoded entity is never
+/// decoded again: `&amp;quot;` gives `&quot;`). `data-tralbum` is often several hundred KB.
 fn decode_entities(raw: &str) -> String {
     const ENTITIES: [(&str, char); 7] =
         [("&quot;", '"'), ("&#39;", '\''), ("&#x27;", '\''), ("&nbsp;", ' '), ("&lt;", '<'), ("&gt;", '>'), ("&amp;", '&')];
@@ -26,8 +26,8 @@ fn decode_entities(raw: &str) -> String {
     out
 }
 
-/// Extrait la valeur d'un attribut HTML (entre guillemets doubles) et décode
-/// les entités courantes. Suffisant pour `data-tralbum`, dont le JSON est échappé.
+/// Extracts the value of an HTML attribute (between double quotes) and decodes
+/// the common entities. Enough for `data-tralbum`, whose JSON is escaped.
 pub fn extract_attr(html: &str, name: &str) -> Option<String> {
     let needle = format!("{name}=\"");
     let start = html.find(&needle)? + needle.len();
@@ -35,17 +35,17 @@ pub fn extract_attr(html: &str, name: &str) -> Option<String> {
     Some(decode_entities(&html[start..start + len]))
 }
 
-/// Comme `extract_attr`, mais en cherchant après `anchor` (ex. `id="PlaylistPage"`).
+/// Like `extract_attr`, but searching after `anchor` (e.g. `id="PlaylistPage"`).
 pub fn extract_attr_after(html: &str, anchor: &str, name: &str) -> Option<String> {
     let pos = html.find(anchor)?;
     extract_attr(&html[pos..], name)
 }
 
-/// Balises sans contenu ni balise fermante.
+/// Tags with no content and no closing tag.
 const VOID_TAGS: &[&str] = &["br", "hr", "img", "input", "meta", "link", "wbr"];
 
-/// Contenu HTML d'un élément : de `start` (juste après le `>` de sa balise ouvrante) jusqu'à sa balise
-/// fermante, en tenant compte des éléments imbriqués. `None` si elle est introuvable (ou trop loin).
+/// HTML content of an element: from `start` (just after the `>` of its opening tag) up to its
+/// closing tag, accounting for nested elements. `None` if it cannot be found (or is too far).
 pub(crate) fn inner_html(html: &str, start: usize) -> Option<&str> {
     let mut depth = 0_i32;
     let mut i = start;
@@ -77,8 +77,8 @@ pub(crate) fn inner_html(html: &str, start: usize) -> Option<&str> {
     None
 }
 
-/// Texte d'un fragment HTML : balises retirées (chacune compte pour une espace), entités décodées,
-/// espaces normalisées. `<span>Lille</span>, <span>France</span>` donne `Lille, France`.
+/// Text of an HTML fragment: tags removed (each counts as one space), entities decoded, whitespace
+/// normalized. `<span>Lille</span>, <span>France</span>` gives `Lille, France`.
 pub(crate) fn text_content(inner: &str) -> String {
     let mut out = String::new();
     let mut rest = inner;
@@ -105,34 +105,34 @@ mod tests {
     use super::*;
 
     #[test]
-    fn entites_decodees_en_une_passe() {
-        assert_eq!(decode_entities("sans entite"), "sans entite");
+    fn entities_decoded_in_a_single_pass() {
+        assert_eq!(decode_entities("no entity"), "no entity");
         assert_eq!(decode_entities("&quot;a&quot; &lt;b&gt; &#39;c&#39; &amp; d"), "\"a\" <b> 'c' & d");
-        assert_eq!(decode_entities("&amp;quot;"), "&quot;"); // pas de double décodage
-        assert_eq!(decode_entities("a & b &inconnu; &"), "a & b &inconnu; &");
+        assert_eq!(decode_entities("&amp;quot;"), "&quot;"); // no double decoding
+        assert_eq!(decode_entities("a & b &unknown; &"), "a & b &unknown; &");
         assert_eq!(decode_entities("é&amp;ü"), "é&ü");
     }
 
     #[test]
-    fn entites_de_texte_decodees() {
+    fn text_entities_decoded() {
         assert_eq!(decode_entities("l&#x27;an&nbsp;2"), "l'an 2");
-        assert_eq!(decode_entities("&amp;lt;"), "&lt;"); // la passe unique vaut aussi pour le texte des pages d'artiste
+        assert_eq!(decode_entities("&amp;lt;"), "&lt;"); // the single pass also applies to the text of artist pages
     }
 
     #[test]
-    fn attribut_lu_et_decode() {
+    fn attribute_read_and_decoded() {
         assert_eq!(extract_attr(r#"<a href="x?a=1&amp;b=2">"#, "href").as_deref(), Some("x?a=1&b=2"));
         assert_eq!(extract_attr(r#"<a href="x">"#, "src"), None);
         assert_eq!(extract_attr_after(r#"<i src="no"><img src="yes">"#, "<img", "src").as_deref(), Some("yes"));
     }
 
     #[test]
-    fn contenu_et_texte_d_un_element() {
+    fn content_and_text_of_an_element() {
         let html = r#"<p><span>Lille</span>, <span>France</span></p>"#;
         let inner = inner_html(html, 3).unwrap();
         assert_eq!(inner, "<span>Lille</span>, <span>France</span>");
         assert_eq!(text_content(inner), "Lille, France");
-        assert_eq!(inner_html("<b>jamais fermé", 3), None);
+        assert_eq!(inner_html("<b>never closed", 3), None);
         assert_eq!(text_content("a<br>b &amp; c<!-- x -->"), "a b & c");
     }
 }

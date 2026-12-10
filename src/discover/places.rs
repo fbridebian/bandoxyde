@@ -1,38 +1,37 @@
-//! Recherche de lieux (`geoname_search`) : `Place`, pour filtrer discover par localisation.
+//! Place search (`geoname_search`): `Place`, to filter discover by location.
 
-use super::text;
-use crate::bandcamp;
+use crate::bandcamp::{self, json_text};
 use anyhow::{anyhow, Result};
 use serde_json::Value;
 
-/// Un lieu proposé par `geoname_search` : `id` = GeoNames ID, à passer en `geoname_id` à discover_web.
+/// A place offered by `geoname_search`: `id` = GeoNames ID, to pass as `geoname_id` to discover_web.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Place {
     pub id: u64,
     pub name: String,
-    /// Nom affiché, avec la région (« Paris, Île-de-France »).
+    /// Displayed name, with the region (“Paris, Île-de-France”).
     pub fullname: String,
 }
 
-/// Texte envoyé à `geoname_search` : le serveur ne comprend que le nom de la ville (« Lille, France » ou
-/// « Lille fr » ne donnent rien) ; on garde donc ce qui précède la première virgule.
+/// Text sent to `geoname_search`: the server only understands the city name (“Lille, France” or
+/// “Lille fr” give nothing); we therefore keep what precedes the first comma.
 fn place_query(q: &str) -> &str {
     q.split(',').next().unwrap_or("").trim()
 }
 
-/// Cherche des lieux par leur nom (POST /api/location/1/geoname_search, sans cookie).
+/// Searches places by name (POST /api/location/1/geoname_search, without a cookie).
 pub fn search_places(q: &str, n: u32) -> Result<Vec<Place>> {
     let body = serde_json::json!({ "q": place_query(q), "n": n, "geocoder_fallback": false });
     parse_places(&bandcamp::post_json("https://bandcamp.com/api/location/1/geoname_search", &body.to_string())?)
 }
 
-/// Analyse la réponse de `geoname_search` (`results[]` : `id` en texte, `name`, `fullname`).
+/// Parses the response of `geoname_search` (`results[]`: `id` as text, `name`, `fullname`).
 pub fn parse_places(raw: &str) -> Result<Vec<Place>> {
     let v: Value = bandcamp::json_of(raw, "geoname_search")?;
     if v.get("ok").and_then(Value::as_bool) == Some(false) {
-        return Err(anyhow!("recherche de lieux en erreur"));
+        return Err(anyhow!("place search error"));
     }
-    let arr = v.get("results").and_then(Value::as_array).ok_or_else(|| anyhow!("geoname_search : format de réponse inattendu"))?;
+    let arr = v.get("results").and_then(Value::as_array).ok_or_else(|| anyhow!("geoname_search: unexpected response format"))?;
     Ok(arr
         .iter()
         .filter_map(|r| {
@@ -41,8 +40,8 @@ pub fn parse_places(raw: &str) -> Result<Vec<Place>> {
                 Value::Number(n) => n.as_u64()?,
                 _ => return None,
             };
-            let name = text(r, "name")?;
-            let fullname = text(r, "fullname").filter(|f| !f.is_empty()).unwrap_or_else(|| name.clone());
+            let name = json_text(r, "name")?;
+            let fullname = json_text(r, "fullname").filter(|f| !f.is_empty()).unwrap_or_else(|| name.clone());
             Some(Place { id, name, fullname })
         })
         .collect())
@@ -53,13 +52,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn analyse_des_lieux() {
+    fn parsing_places() {
         let raw = r#"{"ok":true,"results":[
             {"id":"2988507","name":"Paris","fullname":"Paris, Île-de-France"},
             {"id":4303602,"name":"Paris","fullname":"Paris, Kentucky"},
-            {"id":"x","name":"Cassé","fullname":"Cassé"}],"count":3}"#;
+            {"id":"x","name":"Broken","fullname":"Broken"}],"count":3}"#;
         let v = parse_places(raw).unwrap();
-        assert_eq!(v.len(), 2); // l'identifiant illisible est sauté
+        assert_eq!(v.len(), 2); // the unreadable identifier is skipped
         assert_eq!(v[0], Place { id: 2988507, name: "Paris".into(), fullname: "Paris, Île-de-France".into() });
         assert_eq!(v[1].id, 4303602);
         assert!(parse_places(r#"{"ok":true,"results":[],"count":0}"#).unwrap().is_empty());

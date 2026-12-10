@@ -1,34 +1,34 @@
-//! Travail de fond des téléchargements : `run_batch` (thread qui télécharge les albums l'un après l'autre), `download_one` (lecture de la page
-//! puis écriture sur disque : le seul endroit où les deux s'enchaînent), le bilan `BatchSummary` (message de fin) et les textes d'avancement.
-//! Les entrées (confirmations, verrou `downloading`, bandeau) sont dans `mod.rs`.
+//! Background work of the downloads: `run_batch` (thread that downloads the albums one after the other), `download_one` (reading the page
+//! then writing to disk: the only place where the two are chained), the `BatchSummary` summary (end message) and the progress texts.
+//! The entry points (confirmations, `downloading` lock, banner) are in `mod.rs`.
 
 use crate::prelude::*;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-/// Échecs de suite (hors page définitivement inaccessible) après lesquels un lot s'arrête.
+/// Consecutive failures (other than a permanently inaccessible page) after which a batch stops.
 const BATCH_MAX_FAILS: u32 = 5;
 
-/// Bilan d'un téléchargement en lot, envoyé à l'interface à la fin (`Event::BatchDone`).
+/// Summary of a batch download, sent to the interface at the end (`Event::BatchDone`).
 pub(crate) struct BatchSummary {
     pub(crate) downloaded: usize,
-    /// Albums déjà présents sur le disque (dossier de téléchargement ou ancien dossier).
+    /// Albums already on disk (download folder or old folder).
     pub(crate) skipped: usize,
-    /// Albums en échec (détails dans le terminal, ligne `[batch]`).
+    /// Failed albums (details in the terminal, `[batch]` line).
     pub(crate) failed: usize,
     pub(crate) cancelled: bool,
-    /// Cause de l'arrêt après des échecs répétés (réseau coupé, limitation de débit…) ou d'une erreur interne (panique).
+    /// Cause of the stop after repeated failures (network down, rate limiting…) or of an internal error (panic).
     pub(crate) aborted: Option<String>,
-    /// Albums téléchargés mais incomplets (certaines pistes en échec ; comptés aussi dans `downloaded`).
+    /// Albums downloaded but incomplete (some tracks failed; also counted in `downloaded`).
     pub(crate) partial: usize,
-    /// Cause du dernier album en échec (affichée quand il n'y en a qu'un).
+    /// Cause of the last failed album (shown when there is only one).
     pub(crate) failure: Option<String>,
-    /// Message de fin du dernier album téléchargé (repris tel quel quand le lot n'en contenait qu'un).
+    /// End message of the last downloaded album (reused as is when the batch contained only one).
     pub(crate) last_ok: Option<String>,
 }
 
 impl BatchSummary {
-    /// Message de fin (toast). Un lot d'un seul album réussi reprend le message d'un album seul (titre, dossier, pistes).
+    /// End message (toast). A batch of a single successful album reuses the message of a single album (title, folder, tracks).
     pub(crate) fn message(&self) -> String {
         let only_one_ok = self.downloaded == 1 && self.skipped == 0 && self.failed == 0 && !self.cancelled && self.aborted.is_none();
         if only_one_ok {
@@ -37,61 +37,61 @@ impl BatchSummary {
             }
         }
         let head = if self.cancelled {
-            "Téléchargement annulé".to_string()
+            "Download cancelled".to_string()
         } else if let Some(cause) = &self.aborted {
-            format!("Téléchargement interrompu ({cause})")
+            format!("Download interrupted ({cause})")
         } else if self.downloaded == 0 && self.failed > 0 {
-            "Téléchargement échoué".to_string()
+            "Download failed".to_string()
         } else if self.failed > 0 || self.partial > 0 {
-            "Téléchargement terminé avec des erreurs".to_string()
+            "Download finished with errors".to_string()
         } else {
-            "Téléchargement terminé".to_string()
+            "Download finished".to_string()
         };
         let mut parts = vec![];
         if self.downloaded > 0 {
-            parts.push(format!("{} album(s) téléchargé(s)", self.downloaded));
+            parts.push(format!("{} album(s) downloaded", self.downloaded));
         }
         if self.skipped > 0 {
-            parts.push(format!("{} déjà présent(s)", self.skipped));
+            parts.push(format!("{} already present", self.skipped));
         }
         if self.partial > 0 {
-            parts.push(format!("{} incomplet(s) (pistes manquantes, détails dans le terminal)", self.partial));
+            parts.push(format!("{} incomplete (missing tracks, details in the terminal)", self.partial));
         }
         match (&self.failure, self.failed) {
             (_, 0) => {}
-            (Some(cause), 1) => parts.push(format!("1 en échec ({cause})")),
-            (_, n) => parts.push(format!("{n} en échec (détails dans le terminal)")),
+            (Some(cause), 1) => parts.push(format!("1 failed ({cause})")),
+            (_, n) => parts.push(format!("{n} failed (details in the terminal)")),
         }
         if parts.is_empty() {
-            parts.push("0 album(s) téléchargé(s)".to_string());
+            parts.push("0 album(s) downloaded".to_string());
         }
-        format!("{head} : {}.", parts.join(", "))
+        format!("{head}: {}.", parts.join(", "))
     }
 }
 
-/// Titre du bandeau pendant un téléchargement : « Téléchargement : <libellé> » pour un album seul, « Téléchargement 3/12 :
-/// <libellé> » pour un lot.
+/// Banner title during a download: “Download: <label>” for a single album, “Download 3/12:
+/// <label>” for a batch.
 pub(crate) fn progress_title(index: usize, total: usize, label: &str) -> String {
     if total <= 1 {
-        format!("Téléchargement : {label}")
+        format!("Download: {label}")
     } else {
-        format!("Téléchargement {index}/{total} : {label}")
+        format!("Download {index}/{total}: {label}")
     }
 }
 
-/// Message de fin d'un album téléchargé : dossier et pistes obtenues, sur les pistes de la page s'il en manque.
+/// End message of a downloaded album: folder and tracks obtained, out of the page's tracks if some are missing.
 pub(super) fn album_message(title: &str, dir: &Path, saved: usize, total: usize) -> String {
     if saved >= total {
-        format!("« {title} » téléchargé : {} ({saved} piste(s) mp3)", dir.display())
+        format!("“{title}” downloaded: {} ({saved} mp3 track(s))", dir.display())
     } else {
-        format!("« {title} » téléchargé en partie : {} ({saved} piste(s) sur {total}, détails dans le terminal)", dir.display())
+        format!("“{title}” partly downloaded: {} ({saved} of {total} track(s), details in the terminal)", dir.display())
     }
 }
 
-/// Télécharge l'album de la page `url` dans `root` : lit la page (avec le cookie `identity` si connecté), puis écrit pistes,
-/// pochette et infos. `report` reçoit le libellé de l'avancement : « Artiste – Album » une fois la page lue, puis
-/// « … (piste n/N) » avant chaque piste. L'arrêt demandé (`stop`) est pris en compte entre deux pistes (`DownloadCancelled`).
-/// Renvoie l'album et le rapport d'écriture (dossier, pistes obtenues et en échec). Appelé depuis un thread de fond.
+/// Downloads the album of page `url` into `root`: reads the page (with the `identity` cookie if logged in), then writes tracks,
+/// cover and info. `report` receives the progress label: “Artist – Album” once the page is read, then
+/// “… (track n/N)” before each track. A requested stop (`stop`) is taken into account between two tracks (`DownloadCancelled`).
+/// Returns the album and the write report (folder, tracks obtained and failed). Called from a background thread.
 fn download_one(
     url: &str,
     identity: Option<&str>,
@@ -103,16 +103,16 @@ fn download_one(
     let name = format!("{} – {}", album.info.artist, album.info.title);
     report(name.clone());
     let downloaded = offline::download_album_with(&album, root, &mut |n, total| {
-        report(format!("{name} (piste {n}/{total})"));
+        report(format!("{name} (track {n}/{total})"));
         !stop.load(Ordering::Relaxed)
     })?;
     Ok((album, downloaded))
 }
 
-/// Thread de fond : télécharge les albums l'un après l'autre (un seul pour un album seul). S'arrête sur demande (`stop`, vérifié
-/// entre deux pistes : l'album interrompu n'est pas écrit) ou après `BATCH_MAX_FAILS` échecs de suite ; une page définitivement
-/// inaccessible (404, album retiré…) ne compte pas comme une panne. `force` : voir `start_download`. Sans `force`, un album présent
-/// dans n'importe quelle racine de lecture (`offline_roots`, lue ici : thread de fond) est ignoré.
+/// Background thread: downloads the albums one after the other (a single one for a single album). Stops on request (`stop`, checked
+/// between two tracks: the interrupted album is not written) or after `BATCH_MAX_FAILS` consecutive failures; a permanently
+/// inaccessible page (404, album removed…) does not count as an outage. `force`: see `start_download`. Without `force`, an album present
+/// in any reading root (`offline_roots`, read here: background thread) is skipped.
 pub(super) fn run_batch(
     urls: Vec<String>,
     identity: Option<String>,
@@ -123,8 +123,8 @@ pub(super) fn run_batch(
 ) {
     let total = urls.len();
     let roots = offline::offline_roots();
-    // Le bilan part à la destruction de la garde, même après une panique (cause « erreur interne » tant que la boucle
-    // n'est pas allée au bout) : le bandeau et le verrou `downloading` sont toujours relâchés par `BatchDone`.
+    // The summary goes out when the guard is dropped, even after a panic (cause “internal error” as long as the loop
+    // has not run to the end): the banner and the `downloading` lock are always released by `BatchDone`.
     let pessimistic = BatchSummary {
         downloaded: 0,
         skipped: 0,
@@ -163,12 +163,12 @@ pub(super) fn run_batch(
                 summary.last_ok = Some(message);
             }
             Err(e) if e.downcast_ref::<offline::DownloadCancelled>().is_some() => {
-                summary.cancelled = true; // album interrompu : ni téléchargé ni en échec
+                summary.cancelled = true; // interrupted album: neither downloaded nor failed
                 break;
             }
             Err(e) => {
                 let msg = err_text(e);
-                eprintln!("[batch] {url} : {msg}");
+                eprintln!("[batch] {url}: {msg}");
                 summary.failed += 1;
                 summary.failure = Some(msg.clone());
                 if !is_permanent_page_error(&msg) {
@@ -182,8 +182,8 @@ pub(super) fn run_batch(
             }
         }
         if i + 1 < total {
-            bandcamp::bulk_pause(); // discret : Bandcamp limite le volume de requêtes (inutile après le dernier album)
+            bandcamp::bulk_pause(); // discreet: Bandcamp limits the volume of requests (pointless after the last album)
         }
     }
-    summary.aborted = aborted; // fin normale : le bilan est envoyé à la destruction de `summary`
+    summary.aborted = aborted; // normal end: the summary is sent when `summary` is dropped
 }

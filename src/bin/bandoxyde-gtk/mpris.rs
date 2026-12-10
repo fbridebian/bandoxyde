@@ -1,9 +1,9 @@
-//! MPRIS : touches multimédia, applet du bureau, `playerctl`. Facultatif : l'application
-//! fonctionne sans (pas de bus de session, etc.).
+//! MPRIS: media keys, desktop applet, `playerctl`. Optional: the application
+//! works without it (no session bus, etc.).
 
 use crate::prelude::*;
 
-/// Déclare le lecteur sur le bus D-Bus de session et relie ses commandes à celles du thread audio.
+/// Declares the player on the session D-Bus bus and connects its commands to those of the audio thread.
 pub(crate) async fn setup(ui: &Ui) -> Option<MprisPlayer> {
     let Ui { tx, playback: PlaybackState { cur_pos, playing, .. }, .. } = ui.clone();
     let volume = ui.bar.volume.clone();
@@ -91,7 +91,7 @@ pub(crate) async fn setup(ui: &Ui) -> Option<MprisPlayer> {
                 volume,
                 move |_, v| volume.set_value(v.clamp(0.0, 1.0))
             ));
-            // L'applet/bureau peut changer shuffle/répétition : on reflète dans le lecteur.
+            // The applet/desktop may change shuffle/repeat: we reflect it in the player.
             p.connect_set_shuffle(glib::clone!(
                 #[strong]
                 tx,
@@ -115,7 +115,7 @@ pub(crate) async fn setup(ui: &Ui) -> Option<MprisPlayer> {
             Some(p)
         }
         Err(e) => {
-            eprintln!("[mpris] indisponible : {e}");
+            eprintln!("[mpris] unavailable: {e}");
             None
         }
     }

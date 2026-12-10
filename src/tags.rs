@@ -1,9 +1,9 @@
-//! Tags des albums, pour filtrer la collection et les souhaits par tag.
+//! Album tags, used to filter the collection and the wishlist by tag.
 //!
-//! Les listes de Bandcamp (`collection_items`, `wishlist_items`) ne donnent pas les tags : ils se lisent
-//! sur la page de chaque album ou morceau (une requête par élément, jamais sans qu'un champ « Tag » soit
-//! utilisé). Résultat gardé sur disque (`~/.cache/bandoxyde/tags.json`, droits 0600) : une liste vide
-//! signifie « page lue, aucun tag » et n'est pas relue.
+//! Bandcamp's lists (`collection_items`, `wishlist_items`) do not include tags: they are read
+//! from the page of each album or track (one request per item, never unless a “Tag” field is
+//! in use). The result is kept on disk (`~/.cache/bandoxyde/tags.json`, mode 0600): an empty list
+//! means “page read, no tags” and is not read again.
 
 use crate::{bandcamp, fsutil};
 use anyhow::{Context, Result};
@@ -14,30 +14,30 @@ fn path() -> Option<PathBuf> {
     Some(fsutil::cache_base()?.join("bandoxyde").join("tags.json"))
 }
 
-/// Cache disque : URL de la page de l'élément → tags. Illisible = vide.
+/// Disk cache: item page URL → tags. Unreadable = empty.
 pub fn load() -> HashMap<String, Vec<String>> {
     path().and_then(|p| fsutil::load_json(&p)).unwrap_or_default()
 }
 
-/// Écrit le cache disque des tags d'albums (écriture atomique, droits 0600).
+/// Writes the album tags disk cache (atomic write, mode 0600).
 pub fn save(map: &HashMap<String, Vec<String>>) -> Result<()> {
-    let p = path().context("dossier de cache introuvable")?;
+    let p = path().context("cache directory not found")?;
     fsutil::save_json(&p, map)
 }
 
-/// Supprime le cache (à la déconnexion : il révèle le contenu de la collection).
+/// Deletes the cache (on logout: it reveals the contents of the collection).
 pub fn clear() {
     if let Some(p) = path() {
         let _ = std::fs::remove_file(p);
     }
 }
 
-/// Lit la page de l'élément (sans cookie : les tags sont publics) et en renvoie les tags.
+/// Reads the item's page (without a cookie: tags are public) and returns its tags.
 pub fn fetch(item_url: &str) -> Result<Vec<String>> {
     Ok(bandcamp::fetch_album_info_auth(item_url, None)?.tags)
 }
 
-/// Vrai si `folded_tags` (tags passés par `fold`, séparés par des espaces) contient tous les mots de la requête.
+/// True if `folded_tags` (tags passed through `fold`, separated by spaces) contains every word of the query.
 pub fn matches(folded_tags: &str, folded_query: &str) -> bool {
     crate::text::words_match(folded_tags, folded_query)
 }
@@ -47,7 +47,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn mots_de_la_requete_tous_presents() {
+    fn all_query_words_present() {
         assert!(matches("ambient drone field recording", "drone"));
         assert!(matches("ambient drone field recording", "field ambient"));
         assert!(!matches("ambient drone", "jazz"));

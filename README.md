@@ -1,50 +1,50 @@
-# Bandoxyde — lecteur Bandcamp léger (CLI + GTK4)
+# Bandoxyde — lightweight Bandcamp player (CLI + GTK4)
 
-Bandoxyde est un lecteur Bandcamp léger et natif pour Linux (GTK4/libadwaita, sans Electron) : lecture, collection, souhaits, playlists,
-exploration, mode hors ligne et MPRIS. Une interface graphique (`bandoxyde-gtk`) et un petit client terminal (`bandoxyde`).
+Bandoxyde is a lightweight, native Bandcamp player for Linux (GTK4/libadwaita, no Electron): playback, collection, wishlist, playlists,
+exploration, offline mode and MPRIS. A graphical interface (`bandoxyde-gtk`) and a small terminal client (`bandoxyde`).
 
 ## Installation
 
-Bandoxyde se compile depuis les sources avec Rust. Il faut : **Rust ≥ 1.89** (`rust-version` de `Cargo.toml` ; le `Cargo.lock` fourni est au format 4),
-les en-têtes de développement de **ALSA**, **GTK ≥ 4.12**, **libadwaita ≥ 1.4** et **libdbus**, ainsi que `pkg-config` et un compilateur C.
-Sans l'interface graphique (client terminal seul) : `cargo build --release --no-default-features`, seuls ALSA et libdbus sont alors nécessaires.
+Bandoxyde is built from source with Rust. You need: **Rust ≥ 1.89** (`rust-version` of `Cargo.toml`; the provided `Cargo.lock` is in format 4),
+the development headers of **ALSA**, **GTK ≥ 4.12**, **libadwaita ≥ 1.5** and **libdbus**, as well as `pkg-config` and a C compiler.
+Without the graphical interface (terminal client only): `cargo build --release --no-default-features`, only ALSA and libdbus are then needed.
 
-Le principe est le même partout : (1) installer les paquets, (2) vérifier `rustc --version` (≥ 1.89), (3) compiler, (4) copier les binaires
-et le fichier `.desktop` (voir « Installer les binaires » plus bas).
+The principle is the same everywhere: (1) install the packages, (2) check `rustc --version` (≥ 1.89), (3) build, (4) copy the binaries
+and the `.desktop` file (see “Installing the binaries” below).
 
 ### Ubuntu 24.04 LTS
-GTK 4.14 et libadwaita 1.5 sont suffisants, mais le Rust des dépôts (1.75) est trop ancien : installe Rust avec **rustup**.
+GTK 4.14 and libadwaita 1.5 are enough, but the repositories' Rust (1.75) is too old: install Rust with **rustup**.
 
     sudo apt update
     sudo apt install build-essential pkg-config curl git libasound2-dev libgtk-4-dev libadwaita-1-dev libdbus-1-dev
-    curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh     # accepter l'installation par défaut
+    curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh     # accept the default installation
     . "$HOME/.cargo/env"
-    rustc --version                                                   # doit afficher 1.89 ou plus
+    rustc --version                                                   # must show 1.89 or newer
     cargo build --release
 
 ### Ubuntu 26.04 LTS
-Le `rustc`/`cargo` des dépôts (1.93) convient, ainsi que GTK 4 et libadwaita 1.9 : pas besoin de rustup.
+The repositories' `rustc`/`cargo` (1.93) are fine, as are GTK 4 and libadwaita 1.9: no need for rustup.
 
     sudo apt update
     sudo apt install build-essential pkg-config git rustc cargo libasound2-dev libgtk-4-dev libadwaita-1-dev libdbus-1-dev
-    rustc --version                                                   # doit afficher 1.89 ou plus
+    rustc --version                                                   # must show 1.89 or newer
     cargo build --release
 
-### Fedora 44
+### Fedora 45
     sudo dnf install gcc pkgconf-pkg-config git rust cargo alsa-lib-devel gtk4-devel libadwaita-devel dbus-devel
-    rustc --version                                                   # doit afficher 1.89 ou plus (sinon : rustup, comme sur Ubuntu 24.04)
+    rustc --version                                                   # must show 1.89 or newer (otherwise: rustup, as on Ubuntu 24.04)
     cargo build --release
 
 ### Arch Linux
     sudo pacman -S --needed base-devel git rust alsa-lib gtk4 libadwaita dbus pkgconf
     cargo build --release
 
-(Sur Arch, les en-têtes sont fournis par les paquets eux-mêmes ; `rust` est toujours récent. Si tu préfères rustup, installe `rustup` à la place de `rust`
-puis `rustup default stable`.)
+(On Arch, the headers come with the packages themselves; `rust` is always recent. If you prefer rustup, install `rustup` instead of `rust`
+then `rustup default stable`.)
 
-### Installer les binaires
-La compilation produit `target/release/bandoxyde-gtk` (interface graphique) et `target/release/bandoxyde` (client terminal).
-Installation **pour ton utilisateur** (sans `sudo`) :
+### Installing the binaries
+The build produces `target/release/bandoxyde-gtk` (graphical interface) and `target/release/bandoxyde` (terminal client).
+Installation **for your user** (without `sudo`):
 
     install -Dm755 target/release/bandoxyde-gtk ~/.local/bin/bandoxyde-gtk
     install -Dm755 target/release/bandoxyde     ~/.local/bin/bandoxyde
@@ -53,7 +53,7 @@ Installation **pour ton utilisateur** (sans `sudo`) :
     update-desktop-database ~/.local/share/applications 2>/dev/null || true
     gtk-update-icon-cache -f -t ~/.local/share/icons/hicolor 2>/dev/null || true
 
-Ou **pour tous les utilisateurs** :
+Or **for all users**:
 
     sudo install -Dm755 target/release/bandoxyde-gtk /usr/local/bin/bandoxyde-gtk
     sudo install -Dm755 target/release/bandoxyde     /usr/local/bin/bandoxyde
@@ -62,194 +62,194 @@ Ou **pour tous les utilisateurs** :
     sudo update-desktop-database /usr/local/share/applications 2>/dev/null || true
     sudo gtk-update-icon-cache -f -t /usr/local/share/icons/hicolor 2>/dev/null || true
 
-Remarques :
-- Le `.desktop` lance `bandoxyde-gtk` **par son nom** : le binaire doit donc être dans le `PATH`. `~/.local/bin` y est ajouté automatiquement
-  à l'ouverture de session sur Ubuntu et Fedora (s'il existe déjà à ce moment : reconnecte-toi après l'avoir créé) ; sur Arch, ajoute
-  `export PATH="$HOME/.local/bin:$PATH"` à `~/.profile` (ou au fichier de ton shell) puis reconnecte-toi.
-- Le fichier `.desktop` et l'icône servent aussi à associer la fenêtre et l'entrée MPRIS à l'appli (voir plus bas).
-- **Pas de son ?** Bandoxyde sort par ALSA ; sur un bureau PipeWire il faut le pont ALSA : `sudo apt install pipewire-audio` (Ubuntu),
-  `sudo dnf install pipewire-alsa` (Fedora), `sudo pacman -S pipewire-alsa` (Arch) — déjà présent dans la plupart des installations de bureau.
-- **Cookie Bandcamp** : il est gardé dans le trousseau du système (GNOME Keyring, KWallet, KeePassXC…) ; sans trousseau actif, il retombe sur un fichier 0600
-  (voir « Compte Bandcamp » ; l'interface comme `bandoxyde login` le signalent au moment de la connexion).
-- **Mise à jour** : `git pull` (ou nouvelle archive), `cargo build --release`, puis refaire les `install`. **Désinstallation** : supprimer ces fichiers ;
-  les données restent dans `~/.config/bandoxyde`, `~/.cache/bandoxyde` et `~/.local/share/bandoxyde` (musique téléchargée comprise).
-- **Venant de `bcplayer`** (ancien nom du projet) : les dossiers de données ont changé de nom. Pour les garder :
+Notes:
+- The `.desktop` launches `bandoxyde-gtk` **by name**: the binary must therefore be in the `PATH`. `~/.local/bin` is added to it automatically
+  at login on Ubuntu and Fedora (if it already exists at that time: log in again after creating it); on Arch, add
+  `export PATH="$HOME/.local/bin:$PATH"` to `~/.profile` (or to your shell's file) then log in again.
+- The `.desktop` file and the icon are also used to associate the window and the MPRIS entry with the app (see below).
+- **No sound?** Bandoxyde outputs through ALSA; on a PipeWire desktop you need the ALSA bridge: `sudo apt install pipewire-audio` (Ubuntu),
+  `sudo dnf install pipewire-alsa` (Fedora), `sudo pacman -S pipewire-alsa` (Arch) — already present in most desktop installations.
+- **Bandcamp cookie**: it is kept in the system keyring (GNOME Keyring, KWallet, KeePassXC…); without an active keyring, it falls back to a 0600 file
+  (see “Bandcamp account”; the interface and `bandoxyde login` both report it at login time).
+- **Updating**: `git pull` (or a new archive), `cargo build --release`, then redo the `install` commands. **Uninstalling**: delete those files;
+  the data stay in `~/.config/bandoxyde`, `~/.cache/bandoxyde` and `~/.local/share/bandoxyde` (downloaded music included).
+- **Coming from `bcplayer`** (the project's former name): the data folders were renamed. To keep them:
   `mv ~/.config/bcplayer ~/.config/bandoxyde; mv ~/.cache/bcplayer ~/.cache/bandoxyde; mv ~/.local/share/bcplayer ~/.local/share/bandoxyde`
-  (dans la musique téléchargée, `index.json` contient des chemins absolus : retélécharge ou corrige-les si tu déplaces le dossier). Le cookie du
-  trousseau était enregistré sous le service « bcplayer » : refais un `bandoxyde login`.
+  (in the downloaded music, `index.json` contains absolute paths: download again or fix them if you move the folder). The keyring
+  cookie was saved under the “bcplayer” service: run `bandoxyde login` again.
 
-## Utilisation
-    bandoxyde-gtk                                        # interface graphique (ou target/release/bandoxyde-gtk avant installation)
-    bandoxyde https://artiste.bandcamp.com/album/nom     # version terminal
+## Usage
+    bandoxyde-gtk                                        # graphical interface (or target/release/bandoxyde-gtk before installing)
+    bandoxyde https://artist.bandcamp.com/album/name     # terminal version
 
-Commandes du client terminal (tape puis Entrée) : `p` pause · `n` suivant · `b` précédent · `s` aléatoire · `r` répéter · `+`/`-` volume · `l` liste · `3` aller à la piste 3 · `q` quitter
+Terminal client commands (type then Enter): `p` pause · `n` next · `b` previous · `s` shuffle · `r` repeat · `+`/`-` volume · `l` list · `3` go to track 3 · `q` quit
 
-## Fonctions de l'interface
-- Barre de progression cliquable/glissable (déplacement dans le morceau), temps écoulé / total
-- Volume : curseur + bouton muet (icône dynamique)
-- **Aléatoire (shuffle)** et **répétition** (off / toute la file / morceau) : boutons bascule dans la barre
-  de lecture, raccourcis **Ctrl+S** / **Ctrl+R**, et propriétés MPRIS `Shuffle` / `LoopStatus`
-  (`playerctl -p io.github.bandoxyde shuffle on`, `loop Playlist|Track|None`). En CLI : touches `s` et `r`.
-- **Raccourcis clavier** (fenêtre principale) :
-  | Touche | Action |
+## Interface features
+- Clickable/draggable progress bar (seeking within the track), elapsed / total time
+- Volume: slider + mute button (dynamic icon)
+- **Shuffle** and **repeat** (off / whole queue / track): toggle buttons in the playback
+  bar, shortcuts **Ctrl+S** / **Ctrl+R**, and MPRIS properties `Shuffle` / `LoopStatus`
+  (`playerctl -p io.github.bandoxyde shuffle on`, `loop Playlist|Track|None`). In the CLI: keys `s` and `r`.
+- **Keyboard shortcuts** (main window):
+  | Key | Action |
   |---|---|
-  | **Espace** | lecture / pause (sans effet dans un champ de texte, où il écrit un espace ; sur un bouton, il l'active) |
-  | **Ctrl+F** | place le curseur dans la recherche de l'onglet affiché (file, Collection, Souhaits, Playlists, Téléchargés ; Explorer : le champ de l'en-tête) |
-  | **Échap** | vide la recherche et les filtres Tag / Lieu de l'onglet affiché ; sans rien à vider, garde son rôle habituel (fermer un popover, une boîte de dialogue) |
-  | **Ctrl+1 … Ctrl+7** | Lecteur, Explorer, Flux, Collection, Souhaits, Playlists, Téléchargés (touches physiques de la rangée des chiffres : fonctionne en AZERTY sans Maj) |
-  | **Ctrl+S** / **Ctrl+R** | aléatoire / répétition |
-- **Onglet de départ** : Collection quand la session Bandcamp est valide, Explorer sinon (le Lecteur est vide au lancement). Le choix se fait
-  au résultat de la vérification de session, et seulement si tu n'as pas déjà changé d'onglet (ou lancé un album) entre-temps.
-- **Onglets réservés au compte** : Flux, Collection et Souhaits n'apparaissent dans le sélecteur que lorsque la session Bandcamp est valide ;
-  sans connexion (et au lancement, avant la fin de la vérification), ils sont masqués et Ctrl+3 à Ctrl+5 sont sans effet. Si tu te déconnectes
-  depuis l'un d'eux, l'appli passe sur Explorer.
-- **Lancer un album** (depuis n'importe quel onglet) ne change pas d'onglet : la barre du bas montre ce qui joue, et un clic sur son titre
-  ouvre le Lecteur.
-- **Chargement** : pendant qu'un album, un artiste ou une playlist se charge (depuis une ligne ou le menu), une fine barre animée
-  parcourt le haut du contenu et le curseur devient « occupé » ; rien d'autre ne bouge.
-- **Onglets** : icône + nom ; quand la fenêtre est étroite (sous `ICONS_ONLY_BELOW`, dans `tabs.rs`), seules les icônes restent et le nom passe en infobulle.
-  La fenêtre ne peut pas être réduite sous `MIN_WINDOW_WIDTH` × `MIN_WINDOW_HEIGHT` (`ui/mod.rs`) : en deçà, l'en-tête et la barre de lecture seraient coupés.
-- **Menu principal** (en haut à gauche) : compte (avec « Connecté en tant que … » une fois connecté), dossier de téléchargement,
-  fenêtre **Raccourcis clavier** et **À propos**.
-- MPRIS : touches multimédia, applet du bureau, `playerctl` (play/pause/next/previous/seek/volume)
+  | **Space** | play / pause (no effect in a text field, where it types a space; on a button, it activates it) |
+  | **Ctrl+F** | puts the cursor in the search of the displayed tab (queue, Collection, Wishlist, Playlists, Downloads; Explorer: the header field) |
+  | **Esc** | clears the search and the Tag / Location filters of the displayed tab; with nothing to clear, keeps its usual role (closing a popover, a dialog) |
+  | **Ctrl+1 … Ctrl+7** | Player, Explorer, Feed, Collection, Wishlist, Playlists, Downloads (physical keys of the digit row: works on AZERTY without Shift) |
+  | **Ctrl+S** / **Ctrl+R** | shuffle / repeat |
+- **Starting tab**: Collection when the Bandcamp session is valid, Explorer otherwise (the Player is empty at launch). The choice is made
+  when the session check returns, and only if you have not already changed tab (or started an album) in the meantime.
+- **Account-only tabs**: Feed, Collection and Wishlist only appear in the switcher when the Bandcamp session is valid;
+  without a login (and at launch, before the check finishes), they are hidden and Ctrl+3 to Ctrl+5 have no effect. If you log out
+  from one of them, the app moves to Explorer.
+- **Starting an album** (from any tab) does not change tab: the bottom bar shows what is playing, and a click on its title
+  opens the Player.
+- **Loading**: while an album, an artist or a playlist is loading (from a row or the menu), a thin animated bar
+  runs across the top of the content and the cursor becomes “busy”; nothing else moves.
+- **Tabs**: icon + name; when the window is narrow (below `ICONS_ONLY_BELOW`, in `tabs.rs`), only the icons remain and the name moves into the tooltip.
+  The window cannot be shrunk below `MIN_WINDOW_WIDTH` × `MIN_WINDOW_HEIGHT` (`ui/mod.rs`): below that, the header and the playback bar would be cut off.
+- **Main menu** (top left): account (with “Logged in as …” once logged in), download folder,
+  **Keyboard shortcuts** window and **About**.
+- MPRIS: media keys, desktop applet, `playerctl` (play/pause/next/previous/seek/volume)
 
-Pour que ton bureau associe l'icône et l'entrée MPRIS à l'appli, installe aussi le fichier `.desktop` et l'icône (voir « Installer les binaires »).
+For your desktop to associate the icon and the MPRIS entry with the app, also install the `.desktop` file and the icon (see “Installing the binaries”).
 
-Test MPRIS : `playerctl -p io.github.bandoxyde status` · `playerctl -p io.github.bandoxyde volume 0.5`
+MPRIS test: `playerctl -p io.github.bandoxyde status` · `playerctl -p io.github.bandoxyde volume 0.5`
 
-## Interface : onglets
-Sept onglets (Ctrl+1 … Ctrl+7). Le détail de chacun (boutons, filtres, menus contextuels) est dans [`docs/ONGLETS.md`](docs/ONGLETS.md).
-- **Lecteur** : infos de l'album et file d'attente de lecture.
-- **Explorer** (sans connexion) : recherche globale Bandcamp et découverte par tag, lieu et période.
-- **Flux** (connexion requise, lecture seule) : l'équivalent de la page « Flux » du site.
-- **Collection** et **Souhaits** (connexion requise) : tes achats et tes souhaits, avec recherche et filtres par tag et par lieu.
-- **Playlists** : playlists locales et playlists de ton compte.
-- **Téléchargés** (sans connexion) : les albums téléchargés par l'appli, rangés par artiste.
+## Interface: tabs
+Seven tabs (Ctrl+1 … Ctrl+7). The detail of each one (buttons, filters, context menus) is in [`docs/TABS.md`](docs/TABS.md).
+- **Player**: album info and playback queue.
+- **Explorer** (no login needed): global Bandcamp search and discovery by tag, location and period.
+- **Feed** (login required, read-only): the equivalent of the site's “Feed” page.
+- **Collection** and **Wishlist** (login required): your purchases and your wishes, with search and filters by tag and by location.
+- **Playlists**: local playlists and your account's playlists.
+- **Downloads** (no login needed): the albums downloaded by the app, arranged by artist.
 
-## Hors ligne
-- **Téléchargement d'un album en mp3** : bouton dans l'en-tête de l'album ou entrée « Télécharger (mp3) » du menu contextuel (toujours dans
-  le dossier de téléchargement, `~/.local/share/bandoxyde/music` tant qu'il n'est pas réglé) ou `bandoxyde download <url> [dossier]`.
-  Si l'album est **déjà téléchargé**, une boîte demande d'abord de confirmer (le retéléchargement remplace ses fichiers) ; l'avancement
-  s'affiche dans le même bandeau que les lots (voir ci-dessous). Une piste en échec n'empêche pas les autres : l'album est enregistré
-  avec les pistes obtenues, le message dit « téléchargé en partie : <dossier> (7 piste(s) sur 9, détails dans le terminal) ».
-  Le **dossier de téléchargement est réglable dans l'appli** (menu en haut à gauche, entrée « Dossier de téléchargement ») et persistant
-  (`~/.config/bandoxyde/config.json`, droits 0600) ; en CLI : `bandoxyde download-dir [dossier]` (un chemin relatif est enregistré en chemin absolu ; le dossier est créé s'il manque et doit être accessible en écriture, sans quoi la commande échoue ; même vérification pour l'argument `[dossier]` de `bandoxyde download`).
-  La lecture hors ligne consulte ce dossier **et** le dossier par défaut d'usine. L'album est enregistré
-  sous `<dossier>/<Artiste>/<Album>/NN - Titre.mp3` + `cover.jpg` + `album.json` (infos complètes : date, tags,
-  « À propos », crédits), et un index `<dossier>/index.json` associe les URL de page (album et chaque
-  morceau) au dossier.
-- **Téléchargement en lot, en tâche de fond** : *Télécharger tous les albums (mp3)* dans le menu d'un artiste (Collection, Souhaits, Explorer),
-  ou le bouton ⤓ de la barre de la Collection (liste affichée, filtres compris), ou le bouton ⤓ de l'Explorer (résultats affichés, hors
-  artistes), ou le bouton ⤓ d'une **playlist** (locale ou du compte : un album par
-  album cité, une seule fois même si plusieurs de ses morceaux y figurent ; pour un morceau, c'est son album d'origine qui est téléchargé, ou la
-  page du morceau quand elle n'indique pas d'album ; une playlist du compte est d'abord lue sur sa page, une requête). **Tout lot demande d'abord une confirmation** (nombre d'albums, dossier, durée possible) ; elle est refusée tout de suite si un
-  téléchargement est déjà en cours. Les albums sont téléchargés **un par un** dans le dossier
-  de téléchargement (menu d'un artiste ou bouton ⤓), sans bloquer l'interface ; un **bandeau en haut de la fenêtre** indique l'avancement
-  (« Téléchargement 12/87 : Artiste – Album (piste 3/9) ») et porte un bouton **Annuler** (effectif à la fin de la piste en cours ; l'album
-  interrompu n'est pas écrit). Le bandeau est **le même pour un album seul** (« Téléchargement : Artiste – Album (piste 3/9) ») : un album et
-  un lot suivent le même chemin. Règles :
-  - un album déjà présent dans le dossier (index des téléchargements) est **ignoré**, donc on peut relancer un lot interrompu pour le
-    reprendre là où il s'était arrêté ; un album n'est jamais laissé tronqué (écriture dans un dossier caché voisin `.<album>.part`, mise en place à la fin ; le point de tête garantit qu'il ne peut jamais être le dossier d'un autre album) ;
-  - un seul téléchargement à la fois (album seul ou lot) : tant qu'un téléchargement tourne, un autre est refusé (message dans l'interface) ;
-  - pause `bulk_pause` entre deux albums (`bandcamp/http.rs` ; en plus de la limitation de débit habituelle, voir « Anti-429 » dans `docs/ROBUSTESSE.md`) ;
-  - une page définitivement inaccessible (album retiré, 404…) est comptée « en échec » mais **n'interrompt pas** le lot ; après
-    `BATCH_MAX_FAILS` **échecs de suite** d'un autre type (réseau coupé, limitation de débit), le lot s'arrête et le message indique la dernière cause ;
-  - à la fin, un message résume : téléchargés, déjà présents, incomplets (pistes manquantes), en échec (le détail de chaque échec est
-    écrit dans le terminal, lignes `[batch] <url> : <erreur>` ; s'il n'y en a qu'un, sa cause est dans le message). Un lot où tout
-    a échoué le dit (« échoué », pas « terminé »), et un lot d'un seul album réussi affiche le même message qu'un album seul
-    (titre, dossier, pistes obtenues) ; l'onglet Téléchargés est mis à jour.
-  Comme pour le téléchargement d'un album, ce sont les flux mp3 de Bandcamp (voir ci-dessus) qui sont enregistrés.
-- **Lecture hors ligne automatique** : quand on sélectionne une URL déjà téléchargée (clic dans la
-  collection, résultat de l'Explorer, `bandoxyde <url>`, entrée d'une playlist locale, onglet Téléchargés), les pistes sont lues depuis le disque
-  (`Track::local_file`), sans réseau ; la pochette vient du `cover.jpg` local. En CLI, `l` marque `[hors ligne]`.
-  Même quand la file vient du réseau (clic en ligne dans Collection/Explorer), **chaque piste est d'abord cherchée sur le disque** au moment de
-  la lire (index des téléchargements, par adresse de page ou par titre d'album puis de piste) : un album téléchargé reste lisible si la connexion tombe
-  ou si l'adresse de flux a expiré.
-- **Cache hors-ligne du compte connecté** : les listes (collection/souhaits/playlists) sont déjà en cache disque
-  et restent consultables sans connexion ; après chaque synchro réussie, l'appli pré-télécharge en arrière-plan
-  les infos d'album et les pochettes (jusqu'à `DEFAULT_PREFETCH_MAX` éléments par liste, une fois par session). En CLI :
+## Offline
+- **Downloading an album as mp3**: button in the album header or “Download (mp3)” entry of the context menu (always into
+  the download folder, `~/.local/share/bandoxyde/music` until it is set) or `bandoxyde download <url> [dir]`.
+  If the album is **already downloaded**, a dialog first asks for confirmation (downloading again replaces its files); progress
+  is shown in the same banner as batches (see below). A failed track does not prevent the others: the album is saved
+  with the tracks obtained, and the message says “partly downloaded: <folder> (7 of 9 track(s), details in the terminal)”.
+  The **download folder can be set in the app** (menu at the top left, “Download folder” entry) and is persistent
+  (`~/.config/bandoxyde/config.json`, 0600 permissions); in the CLI: `bandoxyde download-dir [dir]` (a relative path is saved as an absolute path; the folder is created if missing and must be writable, otherwise the command fails; same check for the `[dir]` argument of `bandoxyde download`).
+  Offline playback looks in this folder **and** in the factory default folder. The album is saved
+  as `<folder>/<Artist>/<Album>/NN - Title.mp3` + `cover.jpg` + `album.json` (full info: date, tags,
+  “About”, credits), and an index `<folder>/index.json` maps page URLs (album and each
+  track) to the folder.
+- **Batch download, as a background task**: *Download all the albums (mp3)* in an artist's menu (Collection, Wishlist, Explorer),
+  or the ⤓ button of the Collection bar (displayed list, filters included), or the ⤓ button of the Explorer (displayed results, artists
+  excluded), or the ⤓ button of a **playlist** (local or account: one download per
+  album cited, only once even if several of its tracks are in it; for a track, its original album is downloaded, or the
+  track's page when it names no album; an account playlist is first read from its page, one request). **Every batch first asks for confirmation** (number of albums, folder, possible duration); it is refused right away if a
+  download is already in progress. The albums are downloaded **one at a time** into the download folder
+  (artist menu or ⤓ button), without blocking the interface; a **banner at the top of the window** shows the progress
+  (“Download 12/87: Artist – Album (track 3/9)”) and carries a **Cancel** button (effective at the end of the current track; the interrupted
+  album is not written). The banner is **the same for a single album** (“Download: Artist – Album (track 3/9)”): an album and
+  a batch follow the same path. Rules:
+  - an album already present in the folder (download index) is **skipped**, so an interrupted batch can be restarted to
+    resume where it stopped; an album is never left truncated (written to a neighboring hidden folder `.<album>.part`, put in place at the end; the leading dot guarantees it can never be another album's folder);
+  - one download at a time (single album or batch): as long as a download is running, another is refused (message in the interface);
+  - `bulk_pause` pause between two albums (`bandcamp/http.rs`; in addition to the usual rate limiting, see “Anti-429” in `docs/ROBUSTNESS.md`);
+  - a permanently inaccessible page (removed album, 404…) is counted as “failed” but **does not interrupt** the batch; after
+    `BATCH_MAX_FAILS` **consecutive failures** of another kind (network down, rate limiting), the batch stops and the message gives the last cause;
+  - at the end, a message summarizes: downloaded, already present, incomplete (missing tracks), failed (the detail of each failure is
+    written to the terminal, `[batch] <url>: <error>` lines; if there is only one, its cause is in the message). A batch where everything
+    failed says so (“failed”, not “finished”), and a batch of a single successful album shows the same message as a single album
+    (title, folder, tracks obtained); the Downloads tab is updated.
+  As for downloading a single album, it is Bandcamp's mp3 streams (see above) that are saved.
+- **Automatic offline playback**: when you select an already downloaded URL (click in the
+  collection, Explorer result, `bandoxyde <url>`, local playlist entry, Downloads tab), the tracks are played from disk
+  (`Track::local_file`), without network; the cover comes from the local `cover.jpg`. In the CLI, `l` marks `[offline]`.
+  Even when the queue comes from the network (online click in Collection/Explorer), **each track is first looked up on disk** at the time it is
+  played (download index, by page address or by album then track title): a downloaded album stays playable if the connection drops
+  or if the stream address has expired.
+- **Offline cache of the logged-in account**: the lists (collection/wishlist/playlists) are already in the disk cache
+  and stay browsable without a connection; after each successful sync, the app pre-downloads in the background
+  the album infos and covers (up to `DEFAULT_PREFETCH_MAX` items per list, once per session). In the CLI:
   `bandoxyde offline [--max N]`.
 
-## Compte Bandcamp en ligne de commande
-    bandoxyde login            # colle le cookie « identity » (saisie masquée) ; vérifié puis enregistré
-    bandoxyde login --force    # enregistre le cookie même si la vérification échoue
-    bandoxyde account          # nom du compte + derniers éléments de la collection et des souhaits (`DEFAULT_ACCOUNT_COUNT` dans `main.rs`)
-    bandoxyde account --count N   # idem avec N éléments par liste
-    bandoxyde account --debug  # idem, avec un extrait des réponses brutes (pour diagnostic)
-    bandoxyde logout           # supprime le cookie et les caches du compte (listes, tags, lieux, infos d'album, pochettes)
-    bandoxyde --help           # rappel de toutes les commandes
-    bandoxyde info <url>       # infos détectées sur une page (diagnostic : affiche les noms de champs, jamais les valeurs privées)
-    bandoxyde playlists [--count N]   # playlists du compte connecté (privées + publiques), `DEFAULT_PLAYLISTS_COUNT` par défaut (`main.rs`)
-    bandoxyde feed [--pages N] [--raw]   # flux du compte : nouvelles sorties et suggestions, `DEFAULT_FEED_PAGES` page par défaut (`main.rs`) ; --raw : réponse brute (diagnostic)
-    bandoxyde playlist <url>   # lire une playlist (cookie requis si privée ; publique = jouable sans connexion)
-    bandoxyde local            # lister les playlists locales
-    bandoxyde local new <nom>  # créer une playlist locale
-    bandoxyde local add <nom> <url>   # ajouter un morceau (/track/…) ou un album (/album/…) — playlist créée si absente
-    bandoxyde local rm <nom> <url|n°>  # retirer une entrée
-    bandoxyde local del <nom>  # supprimer une playlist locale
-    bandoxyde local play <nom> # lire une playlist locale
-    bandoxyde local rename <old> <new>   # renommer une playlist locale
-    bandoxyde local move <nom> <url|n°> <haut|bas>   # déplacer une entrée dans la playlist
-    bandoxyde local move-pl <nom> <haut|bas>         # déplacer une playlist dans la liste
-    bandoxyde download <url> [dossier]   # télécharger un album en mp3 (hors ligne)
-    bandoxyde download-dir [dossier]     # voir / définir le dossier de téléchargement mp3 par défaut
-    bandoxyde offline [--max N]          # pré-télécharger pochettes + infos de la collection (hors ligne), `DEFAULT_PREFETCH_MAX` par défaut (`library.rs`)
-    bandoxyde search <texte> [a|t|b]     # recherche globale Bandcamp (a=albums, t=morceaux, b=artistes)
-    bandoxyde location <url>             # lieu lu sur la page de l'artiste + extraits du balisage (diagnostic du filtre « Lieu »)
-    bandoxyde artist <url-artiste> [nom] # albums et morceaux d'un artiste (grille de sa page Bandcamp)
-    bandoxyde discover [genre] [--sort new|top] [--tag x] [--loc texte] [--days N] [--page N]
-                                        # discover Bandcamp (discover_web, repli sur l'ancienne API) ; --loc et --days filtrent côté client
-    bandoxyde discover <genre> --raw     # réponse JSON brute de discover_web (vérifier le format de l'API)
-    bandoxyde discover <genre> --legacy  # force l'ancienne API discover/2/get
+## Bandcamp account on the command line
+    bandoxyde login            # paste the “identity” cookie (hidden input); checked then saved
+    bandoxyde login --force    # saves the cookie even if the check fails
+    bandoxyde account          # account name + latest items of the collection and wishlist (`DEFAULT_ACCOUNT_COUNT` in `main.rs`)
+    bandoxyde account --count N   # same with N items per list
+    bandoxyde account --debug  # same, with an excerpt of the raw responses (for diagnostics)
+    bandoxyde logout           # deletes the cookie and the account caches (lists, tags, locations, album infos, covers)
+    bandoxyde --help           # reminder of all the commands
+    bandoxyde info <url>       # info detected on a page (diagnostics: shows field names, never private values)
+    bandoxyde playlists [--count N]   # playlists of the connected account (private + public), `DEFAULT_PLAYLISTS_COUNT` by default (`main.rs`)
+    bandoxyde feed [--pages N] [--raw]   # account feed: new releases and suggestions, `DEFAULT_FEED_PAGES` page by default (`main.rs`); --raw: raw response (diagnostics)
+    bandoxyde playlist <url>   # play a playlist (cookie required if private; public = playable without a login)
+    bandoxyde local            # list the local playlists
+    bandoxyde local new <name>  # create a local playlist
+    bandoxyde local add <name> <url>   # add a track (/track/…) or an album (/album/…) — playlist created if missing
+    bandoxyde local rm <name> <url|n>  # remove an entry
+    bandoxyde local del <name>  # delete a local playlist
+    bandoxyde local play <name> # play a local playlist
+    bandoxyde local rename <old> <new>   # rename a local playlist
+    bandoxyde local move <name> <url|n> <up|down>   # move an entry within the playlist
+    bandoxyde local move-pl <name> <up|down>         # move a playlist within the list
+    bandoxyde download <url> [dir]   # download an album as mp3 (offline)
+    bandoxyde download-dir [dir]     # show / set the default mp3 download folder
+    bandoxyde offline [--max N]          # pre-download covers + info of the collection (offline), `DEFAULT_PREFETCH_MAX` by default (`library.rs`)
+    bandoxyde search <text> [a|t|b]      # global Bandcamp search (a=albums, t=tracks, b=artists)
+    bandoxyde location <url>             # location read from the artist's page + markup excerpts (diagnostics of the “Location” filter)
+    bandoxyde artist <artist-url> [name] # albums and tracks of an artist (grid of their Bandcamp page)
+    bandoxyde discover [genre] [--sort new|top] [--tag x] [--loc text] [--days N] [--page N]
+                                        # Bandcamp discover (discover_web, fallback to the old API); --loc and --days filter client-side
+    bandoxyde discover <genre> --raw     # raw JSON response of discover_web (to check the API format); --page N applies
+    bandoxyde discover <genre> --legacy  # forces the old discover/2/get API
 
-Le cookie est stocké dans le trousseau du système (Secret Service : GNOME Keyring, KWallet, KeePassXC…).
-Sans trousseau actif, repli sur `~/.config/bandoxyde/identity` (droits 0600) ; s'il existe, ce fichier est lu avant le trousseau, car une écriture réussie dans
-le trousseau le supprime : il est donc toujours le plus récent. Le cookie n'est jamais affiché ni journalisé.
-Dépendance supplémentaire : libdbus (paquet `dbus` sur Arch, déjà présent).
+The cookie is stored in the system keyring (Secret Service: GNOME Keyring, KWallet, KeePassXC…).
+Without an active keyring, it falls back to `~/.config/bandoxyde/identity` (0600 permissions); if it exists, this file is read before the keyring, because a successful write to
+the keyring deletes it: it is therefore always the most recent. The cookie is never displayed or logged.
+Additional dependency: libdbus (package `dbus` on Arch, already present).
 
-**Identification par cookie uniquement** (en CLI `bandoxyde login`, ou « Se connecter » dans la boîte de
-dialogue GTK) : copie le cookie « identity » de ta session navigateur (seulement sa valeur : une valeur qui contient une espace, un `;`, une virgule ou un caractère hors ASCII est refusée avant tout envoi, avec un message qui n'en cite rien). Bandcamp bloque le login par
-formulaire hors navigateur (reCAPTCHA Enterprise sur `/login_cb` : le jeton exigé ne peut être produit
-que par un vrai navigateur), donc l'appli ne le propose pas. La boîte de connexion GTK guide en trois étapes (bouton
-« Ouvrir bandcamp.com », où trouver le cookie, champ masqué) et vérifie le cookie **sans se fermer** : indicateur d'attente pendant
-la vérification, et en cas de refus l'erreur s'affiche dans la boîte, saisie conservée. L'option
-« Session éphémère » ouvre une **session éphémère** : le cookie reste en mémoire, rien n'est écrit
-sur disque, et la déconnexion est implicite à la fermeture.
+**Cookie identification only** (in the CLI `bandoxyde login`, or “Log in” in the GTK dialog
+box): copy the “identity” cookie from your browser session (only its value: a value that contains a space, a `;`, a comma or a non-ASCII character is refused before anything is sent, with a message that quotes none of it). Bandcamp blocks form
+login outside a browser (reCAPTCHA Enterprise on `/login_cb`: the required token can only be produced
+by a real browser), so the app does not offer it. The GTK login dialog guides you in three steps (button
+“Open bandcamp.com”, where to find the cookie, hidden field) and checks the cookie **without closing**: waiting indicator during
+the check, and on refusal the error is shown in the dialog, input kept. The
+“Ephemeral session” option opens an **ephemeral session**: the cookie stays in memory, nothing is written
+to disk, and logout is implicit when the app closes.
 
-## Ordre de lecture (`src/sequence.rs`)
-- **Aléatoire « en sac »** : chaque piste est jouée une fois par cycle, dans un ordre tiré au hasard (pas de répétition tant que le cycle
-  n'est pas fini). Sans répétition, la lecture s'arrête à la fin du cycle ; avec « répéter toute la file », un nouveau cycle commence, sans
-  rejouer tout de suite la piste qui vient de finir. « Précédent » revient à la piste jouée juste avant (historique).
-- **Répéter le morceau** rejoue la piste en cours, y compris avec la lecture sans blanc (gapless) activée.
-- Cette logique est pure (aucun audio) et testée à fond : `cargo test sequence`.
+## Playback order (`src/sequence.rs`)
+- **“Bag” shuffle**: each track is played once per cycle, in a randomly drawn order (no repetition until the cycle
+  is over). Without repeat, playback stops at the end of the cycle; with “repeat the whole queue”, a new cycle starts, without
+  immediately replaying the track that just ended. “Previous” goes back to the track played just before (history).
+- **Repeat the track** replays the current track, including with gapless playback enabled.
+- This logic is pure (no audio) and thoroughly tested: `cargo test sequence`.
 
-## Diagnostic audio
-`BANDOXYDE_DEBUG=1 ./target/release/bandoxyde-gtk` affiche sur stderr la fréquence de chaque piste et celle de la sortie.
-Pendant la lecture, `pw-top` (PipeWire) montre la fréquence réellement utilisée par le flux.
+## Audio diagnostics
+`BANDOXYDE_DEBUG=1 ./target/release/bandoxyde-gtk` prints on stderr the frequency of each track and that of the output.
+During playback, `pw-top` (PipeWire) shows the frequency actually used by the stream.
 
-## Performances et robustesse
-Cadence des requêtes vers Bandcamp (anti-429), lecture sans réseau ni disque dans le thread audio, caches plafonnés, écritures atomiques en 0600
-et adresses distantes en https seulement : le détail est dans [`docs/ROBUSTESSE.md`](docs/ROBUSTESSE.md).
+## Performance and robustness
+Pacing of requests to Bandcamp (anti-429), playback with no network or disk access in the audio thread, capped caches, atomic writes in 0600
+and remote addresses over https only: the detail is in [`docs/ROBUSTNESS.md`](docs/ROBUSTNESS.md).
 
 ## Architecture
-La carte des modules (noyau, client terminal, interface GTK) est dans [`ARCHITECTURE.md`](ARCHITECTURE.md).
+The map of the modules (core, terminal client, GTK interface) is in [`ARCHITECTURE.md`](ARCHITECTURE.md).
 
-## Développement
+## Development
     cargo fmt --check                            # style (rustfmt.toml)
-    cargo clippy --all-targets -- -D warnings    # aucun avertissement toléré
-    cargo test                                   # tests sans réseau
-    cargo test -- --ignored                      # tests `reseau_*` : ils interrogent vraiment Bandcamp
-    xvfb-run -a dbus-run-session -- bash scripts/smoke-gui.sh   # test de fumée de l'interface (écran virtuel)
+    cargo clippy --all-targets -- -D warnings    # no warning tolerated
+    cargo test                                   # tests without network
+    cargo test -- --ignored                      # `network_*` tests: they really query Bandcamp
+    xvfb-run -a dbus-run-session -- bash scripts/smoke-gui.sh   # interface smoke test (virtual screen)
 
-`CLAUDE.md` : consignes pour les agents de code (commandes de vérification, conventions) ; détail dans `docs/` : `INTERFACE-GTK.md` (pièges de l'interface),
-`RECETTES.md` (ajouts fréquents pas à pas), `ENVIRONNEMENT.md` (compiler sans `rustup`, test de fumée), `ONGLETS.md` (détail des onglets),
-`ROBUSTESSE.md` (performances et garde-fous). `make check` lance toutes les vérifications
-(`make help`) et `bash scripts/check-docs.sh` contrôle, sans compiler, que la doc et le code sont d'accord.
-`ARCHITECTURE.md` : carte des modules. `THREADS.md` : threads et verrous (qui possède quoi, quels verrous ne jamais imbriquer).
+`CLAUDE.md`: instructions for code agents (verification commands, conventions); detail in `docs/`: `INTERFACE-GTK.md` (interface pitfalls),
+`RECIPES.md` (frequent additions step by step), `ENVIRONMENT.md` (building without `rustup`, smoke test), `TABS.md` (tab details),
+`ROBUSTNESS.md` (performance and safeguards). `make check` runs all the verifications
+(`make help`) and `bash scripts/check-docs.sh` checks, without compiling, that the docs and the code agree.
+`ARCHITECTURE.md`: module map. `THREADS.md`: threads and locks (who owns what, which locks must never be nested).
 
-Ne modifie pas `Cargo.lock` à la main : il est au format 4 et fixe les versions de dépendances avec lesquelles le projet est testé.
+Do not edit `Cargo.lock` by hand: it is in format 4 and pins the dependency versions with which the project is tested.
 
-## Licence
+## License
 
-Bandoxyde est publié sous licence [0BSD](LICENSE) (BSD Zero Clause) : utilisation, copie, modification et redistribution libres, à toutes fins,
-sans aucune condition (pas même la mention du copyright). Les dépendances gardent leurs propres licences.
+Bandoxyde is released under the [0BSD](LICENSE) license (BSD Zero Clause): free use, copying, modification and redistribution, for any purpose,
+without any condition (not even the copyright notice). The dependencies keep their own licenses.

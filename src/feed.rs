@@ -1,70 +1,70 @@
-//! Flux du compte (onglet « Flux », sous-commande `bandoxyde feed`) : nouvelles sorties des artistes suivis et suggestions, en lecture seule.
+//! Account feed (“Feed” tab, `bandoxyde feed` subcommand): new releases from followed artists and suggestions, read-only.
 //!
-//! Point d'accès non documenté, celui du site (`fan_dash_feed_updates` : POST de formulaire avec `fan_id` et `older_than`, un horodatage Unix, et le
-//! cookie `identity`). L'analyse ne lit que les champs vus dans une réponse réelle (`tests/fixtures/feed_suggestions.json`, extrait de
-//! `bandoxyde feed --raw`) : une histoire qui n'a pas ces champs est comptée dans `FeedPage::skipped` au lieu de faire échouer toute la page, et
-//! `bandoxyde feed --raw` montre la réponse brute pour faire évoluer l'analyse si le site change. Seul le type `nr` (nouvelle sortie) n'a jamais
-//! été vu dans une réponse réelle : il vient des tests écrits à la main.
+//! Undocumented endpoint, the site's own (`fan_dash_feed_updates`: form POST with `fan_id` and `older_than`, a Unix timestamp, and the
+//! `identity` cookie). Parsing only reads the fields seen in a real response (`tests/fixtures/feed_suggestions.json`, excerpt of
+//! `bandoxyde feed --raw`): a story that lacks these fields is counted in `FeedPage::skipped` instead of making the whole page fail, and
+//! `bandoxyde feed --raw` shows the raw response so parsing can evolve if the site changes. Only the `nr` type (new release) has never
+//! been seen in a real response: it comes from hand-written tests.
 
 use crate::account::Account;
-use crate::bandcamp::{json_of, page_kind, ItemKind};
+use crate::bandcamp::{is_https, json_of, page_kind, ItemKind};
 use crate::fsutil::now_secs;
 use anyhow::{bail, Result};
 use serde_json::Value;
 
 const FEED_URL: &str = "https://bandcamp.com/fan_dash_feed_updates";
 
-/// Type brut (`story_type`) d'une suggestion du flux du site : seul type vu dans les réponses réelles.
+/// Raw type (`story_type`) of a suggestion in the site's feed: the only type seen in real responses.
 const SUGGESTION_TYPE: &str = "df";
-/// Type brut d'une nouvelle sortie d'un artiste suivi. NON VÉRIFIÉ : aucune réponse réelle n'en contenait.
+/// Raw type of a new release from a followed artist. UNVERIFIED: no real response contained one.
 const RELEASE_TYPE: &str = "nr";
 
-/// Nature d'une histoire du flux.
+/// Kind of a feed story.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum StoryKind {
-    /// Nouvelle sortie d'un artiste ou d'un label suivi.
+    /// New release from a followed artist or label.
     Release,
-    /// Suggestion (« suggéré dans la catégorie … »).
+    /// Suggestion (“suggested in the category …”).
     Suggestion,
-    /// Autre activité du flux, affichée telle quelle (type : `Story::story_type`).
+    /// Other feed activity, displayed as is (type: `Story::story_type`).
     Other,
 }
 
-/// Une histoire du flux : un album ou un morceau, avec ce qui explique sa présence.
+/// A feed story: an album or a track, with what explains its presence.
 #[derive(Debug, Clone)]
 pub struct Story {
     pub kind: StoryKind,
     pub title: String,
     pub artist: String,
-    /// Page Bandcamp de l'album ou du morceau (https, à donner à `bandcamp::fetch_album_auth`).
+    /// Bandcamp page of the album or track (https, to give to `bandcamp::fetch_album_auth`).
     pub url: String,
-    /// Album ou morceau.
+    /// Album or track.
     pub item: ItemKind,
     pub art_url: Option<String>,
-    /// Pour une suggestion : la catégorie dans laquelle elle est suggérée (le tag, sinon le genre de `discover_spec`), si Bandcamp la donne.
+    /// For a suggestion: the category it is suggested in (the tag, otherwise the genre of `discover_spec`), if Bandcamp gives it.
     pub category: Option<String>,
-    /// Type brut donné par Bandcamp (vide s'il manque) : sert à reconnaître les histoires `Other`.
+    /// Raw type given by Bandcamp (empty if missing): used to recognize `Other` stories.
     pub story_type: String,
 }
 
-/// Une page du flux.
+/// A page of the feed.
 #[derive(Debug, Default)]
 pub struct FeedPage {
     pub stories: Vec<Story>,
-    /// Valeur de `older_than` pour demander la page suivante (`oldest_story_date` de la réponse), si on la connaît.
+    /// Value of `older_than` to request the next page (`oldest_story_date` of the response), if known.
     pub older_than: Option<i64>,
-    /// Y a-t-il probablement des histoires plus anciennes ? La réponse ne le dit pas : on le déduit d'une page non vide avec `older_than`.
+    /// Are there probably older stories? The response does not say: it is deduced from a non-empty page with `older_than`.
     pub more_available: bool,
-    /// Entrées de la réponse qu'on n'a pas su lire (sans titre ni adresse) : un nombre élevé signale un format changé.
+    /// Entries of the response that could not be read (no title or address): a high number signals a changed format.
     pub skipped: usize,
 }
 
 impl Account {
-    /// Une page du flux. `older_than` = `FeedPage::older_than` de la page précédente (`None` : les plus récentes).
-    /// Renvoie aussi le texte brut de la réponse (diagnostic).
+    /// A page of the feed. `older_than` = `FeedPage::older_than` of the previous page (`None`: the most recent ones).
+    /// Also returns the raw text of the response (diagnostics).
     pub fn feed(&self, fan_id: i64, older_than: Option<i64>) -> Result<(FeedPage, String)> {
         let older = older_than.unwrap_or_else(|| i64::try_from(now_secs()).unwrap_or(i64::MAX));
-        // Point d'accès à l'ancienne (hors `/api/`) : formulaire, pas JSON (un corps JSON y donne « HTTP 400 : oops »).
+        // Old-style endpoint (outside `/api/`): form, not JSON (a JSON body gets “HTTP 400: oops” there).
         let body = format!("fan_id={fan_id}&older_than={older}");
         let raw = self.request_as("POST", FEED_URL, Some(body), "application/x-www-form-urlencoded")?;
         let page = parse_feed(&raw)?;
@@ -72,17 +72,17 @@ impl Account {
     }
 }
 
-/// Texte non vide (sans espaces autour) sous la clé `key`.
+/// Non-empty text (without surrounding spaces) under key `key`.
 fn str_at(v: &Value, key: &str) -> Option<String> {
     v.get(key).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).map(str::to_string)
 }
 
-/// Histoires de la réponse : `stories.entries`.
+/// Stories of the response: `stories.entries`.
 fn entries_of(root: &Value) -> &[Value] {
     root.get("stories").and_then(|s| s.get("entries")).and_then(Value::as_array).map(Vec::as_slice).unwrap_or(&[])
 }
 
-/// Nature d'une histoire d'après son type brut.
+/// Kind of a story from its raw type.
 fn kind_of(story_type: &str) -> StoryKind {
     match story_type {
         SUGGESTION_TYPE => StoryKind::Suggestion,
@@ -91,15 +91,15 @@ fn kind_of(story_type: &str) -> StoryKind {
     }
 }
 
-/// Catégorie d'une suggestion : le tag de la rubrique de découverte (« drone ») ou, sans tag, son genre (« punk »), d'après `discover_spec`.
+/// Category of a suggestion: the tag of the discover section (“drone”) or, without a tag, its genre (“punk”), from `discover_spec`.
 fn category_of(it: &Value) -> Option<String> {
     let spec = it.get("discover_spec")?;
     str_at(spec, "tag_pretty_name").or_else(|| str_at(spec, "genre_norm_name"))
 }
 
-/// L'histoire que décrit `it`, ou `None` s'il lui manque le titre ou une adresse https.
+/// The story that `it` describes, or `None` if it lacks the title or an https address.
 fn story_of(it: &Value) -> Option<Story> {
-    let url = str_at(it, "item_url").filter(|u| u.starts_with("https://"))?;
+    let url = str_at(it, "item_url").filter(|u| is_https(u))?;
     let title = str_at(it, "item_title")?;
     let story_type = str_at(it, "story_type").unwrap_or_default();
     let kind = kind_of(&story_type);
@@ -114,49 +114,49 @@ fn story_of(it: &Value) -> Option<Story> {
         artist: str_at(it, "band_name").unwrap_or_default(),
         url,
         item,
-        art_url: str_at(it, "item_art_url").filter(|u| u.starts_with("https://")),
+        art_url: str_at(it, "item_art_url").filter(|u| is_https(u)),
         category: if kind == StoryKind::Suggestion { category_of(it) } else { None },
         story_type,
     })
 }
 
-/// Analyse la réponse de `fan_dash_feed_updates`. Une réponse sans histoire lisible donne une page vide, pas une erreur ;
-/// une réponse d'erreur du site (`"error"` renseigné) échoue avec un extrait de la réponse.
+/// Parses the response of `fan_dash_feed_updates`. A response without a readable story gives an empty page, not an error;
+/// an error response from the site (`"error"` filled in) fails with an excerpt of the response.
 pub fn parse_feed(raw: &str) -> Result<FeedPage> {
-    let root: Value = json_of(raw, "du flux")?;
+    let root: Value = json_of(raw, "feed")?;
     let entries = entries_of(&root);
     let failed = root.get("error").is_some_and(|e| !matches!(e, Value::Null | Value::Bool(false)));
     if failed && entries.is_empty() {
         let excerpt: String = raw.chars().take(200).collect();
-        bail!("Bandcamp a refusé la demande du flux : {excerpt}");
+        bail!("Bandcamp refused the feed request: {excerpt}");
     }
     let stories: Vec<Story> = entries.iter().filter_map(story_of).collect();
     let skipped = entries.len() - stories.len();
-    // Prochaine page : la date de la plus ancienne histoire, annoncée par le site.
+    // Next page: the date of the oldest story, announced by the site.
     let older_than = root.get("stories").and_then(|s| s.get("oldest_story_date")).and_then(Value::as_i64);
     let more_available = older_than.is_some() && !entries.is_empty();
     Ok(FeedPage { stories, older_than, more_available, skipped })
 }
 
-/// Noms des clés de la réponse (racine, puis première histoire) : pour dire quoi ajuster sans publier le contenu du compte.
+/// Names of the response's keys (root, then first story): to say what to adjust without publishing the account's content.
 pub fn describe_feed(raw: &str) -> String {
-    let Ok(root) = serde_json::from_str::<Value>(raw) else { return "réponse non JSON".to_string() };
+    let Ok(root) = serde_json::from_str::<Value>(raw) else { return "non-JSON response".to_string() };
     let keys = |v: &Value| v.as_object().map(|o| o.keys().cloned().collect::<Vec<_>>().join(", ")).unwrap_or_default();
     let first = entries_of(&root).first().map(keys).unwrap_or_default();
-    format!("racine : {} · première histoire : {}", keys(&root), if first.is_empty() { "(aucune)".into() } else { first })
+    format!("root: {} · first story: {}", keys(&root), if first.is_empty() { "(none)".into() } else { first })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    // Extrait d'une réponse RÉELLE (`bandoxyde feed --raw`, 6 décembre 2026) : trois histoires gardées telles quelles ; `story_collectors`,
-    // `band_info`, `track_list` (adresses de flux à jeton), `query_times` et `item_lookup` sont retirés (pseudos d'autres fans, artistes suivis).
-    // Toutes les histoires de ce relevé sont de type `df` : les cas `nr`, morceau et erreur ci-dessous sont écrits à la main.
+    // Excerpt of a REAL response (`bandoxyde feed --raw`, December 6, 2026): three stories kept as is; `story_collectors`,
+    // `band_info`, `track_list` (token stream addresses), `query_times` and `item_lookup` are removed (other fans' nicknames, followed artists).
+    // All the stories of this capture are of type `df`: the `nr`, track and error cases below are hand-written.
     const REEL: &str = include_str!("../tests/fixtures/feed_suggestions.json");
 
     #[test]
-    fn reponse_reelle_lue_en_suggestions_avec_leur_categorie() {
+    fn real_response_read_as_suggestions_with_their_category() {
         let p = parse_feed(REEL).unwrap();
         assert_eq!(p.skipped, 0);
         assert!(p.stories.iter().all(|s| s.kind == StoryKind::Suggestion && s.story_type == "df" && s.item == ItemKind::Album));
@@ -165,50 +165,50 @@ mod tests {
         assert_eq!(s.url, "https://disfear.bandcamp.com/album/the-last-nail");
         assert_eq!(s.art_url.as_deref(), Some("https://f4.bcbits.com/img/a0463397397_9.jpg"));
         let categories: Vec<_> = p.stories.iter().map(|s| s.category.as_deref()).collect();
-        assert_eq!(categories, [Some("punk"), Some("drone"), Some("indie")], "le tag l'emporte sur le genre");
+        assert_eq!(categories, [Some("punk"), Some("drone"), Some("indie")], "the tag wins over the genre");
     }
 
     #[test]
-    fn page_suivante_vient_de_la_plus_ancienne_date_annoncee() {
+    fn next_page_comes_from_the_oldest_announced_date() {
         let p = parse_feed(REEL).unwrap();
         assert_eq!(p.older_than, Some(1_796_589_541));
         assert!(p.more_available);
-        let sans_date = REEL.replace("\"oldest_story_date\"", "\"autre_cle\"");
-        let p = parse_feed(&sans_date).unwrap();
-        assert_eq!((p.older_than, p.more_available), (None, false), "sans date annoncée, pas de page suivante");
+        let no_date = REEL.replace("\"oldest_story_date\"", "\"autre_cle\"");
+        let p = parse_feed(&no_date).unwrap();
+        assert_eq!((p.older_than, p.more_available), (None, false), "without an announced date, no next page");
     }
 
     #[test]
-    fn description_ne_liste_que_les_noms_de_cles() {
+    fn description_lists_key_names_only() {
         let d = describe_feed(REEL);
         assert!(d.contains("stories") && d.contains("item_title") && d.contains("discover_spec"));
         assert!(!d.contains("The Last Nail") && !d.contains("Disfear"));
-        assert_eq!(describe_feed("x"), "réponse non JSON");
+        assert_eq!(describe_feed("x"), "non-JSON response");
     }
 
-    // Écrite à la main : le relevé réel ne contient aucune nouvelle sortie (`nr`) ni morceau.
+    // Hand-written: the real capture contains no new release (`nr`) or track.
     #[test]
-    fn nouvelle_sortie_morceau_et_autre_activite_classes() {
+    fn new_release_track_and_other_activity_classified() {
         let raw = r#"{"stories":{"oldest_story_date":1700000000,"entries":[
             {"story_type":"nr","item_title":"Lacunae","band_name":"Noah","item_url":"https://noah390.bandcamp.com/album/lacunae","tralbum_type":"a"},
             {"story_type":"df","item_title":"Drift","band_name":"Ana","item_url":"https://ana.bandcamp.com/track/drift","tralbum_type":"t"},
-            {"story_type":"np","item_title":"Autre","band_name":"Bob","item_url":"https://bob.bandcamp.com/album/autre"}]}}"#;
+            {"story_type":"np","item_title":"Other","band_name":"Bob","item_url":"https://bob.bandcamp.com/album/other"}]}}"#;
         let p = parse_feed(raw).unwrap();
         let kinds: Vec<_> = p.stories.iter().map(|s| s.kind).collect();
         assert_eq!(kinds, [StoryKind::Release, StoryKind::Suggestion, StoryKind::Other]);
         assert_eq!(p.stories[1].item, ItemKind::Track);
-        assert_eq!(p.stories[2].item, ItemKind::Album, "sans `tralbum_type`, le genre vient de l'adresse");
+        assert_eq!(p.stories[2].item, ItemKind::Album, "without `tralbum_type`, the kind comes from the address");
         assert_eq!(p.stories[2].story_type, "np");
-        assert_eq!(p.stories[0].category, None, "seule une suggestion porte une catégorie");
-        assert_eq!(p.stories[1].category, None, "sans `discover_spec`, pas de catégorie");
+        assert_eq!(p.stories[0].category, None, "only a suggestion carries a category");
+        assert_eq!(p.stories[1].category, None, "without `discover_spec`, no category");
     }
 
     #[test]
-    fn adresses_etrangeres_titres_absents_et_sections_comptes_comme_ignores() {
+    fn foreign_addresses_missing_titles_and_sections_counted_as_skipped() {
         let raw = r#"{"stories":{"entries":[
             {"item_title":"A","item_url":"http://x.bandcamp.com/album/a"},
             {"item_title":"B"},
-            {"story_type":"nr","band_name":"Sans titre","item_url":"https://x.bandcamp.com/album/c"},
+            {"story_type":"nr","band_name":"Untitled","item_url":"https://x.bandcamp.com/album/c"},
             {"title":"jazz","entries":[{"item_title":"D","item_url":"https://x.bandcamp.com/album/d"}]}]}}"#;
         let p = parse_feed(raw).unwrap();
         assert!(p.stories.is_empty());
@@ -216,10 +216,10 @@ mod tests {
     }
 
     #[test]
-    fn erreurs_et_reponses_vides() {
-        assert!(parse_feed("pas du json").is_err());
+    fn errors_and_empty_responses() {
+        assert!(parse_feed("not json").is_err());
         assert!(parse_feed(r#"{"error":"nope"}"#).is_err());
-        let vide = parse_feed(r#"{"stories":{"entries":[]}}"#).unwrap();
-        assert!(vide.stories.is_empty() && !vide.more_available);
+        let empty = parse_feed(r#"{"stories":{"entries":[]}}"#).unwrap();
+        assert!(empty.stories.is_empty() && !empty.more_available);
     }
 }

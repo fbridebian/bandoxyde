@@ -1,13 +1,13 @@
-//! Raccourcis clavier de la fenêtre et champs de chaque onglet (`show_tab`, `tab_fields`).
+//! Window keyboard shortcuts and the fields of each tab (`show_tab`, `tab_fields`).
 
 use crate::prelude::*;
 
-/// Nombre maximal d'onglets joignables par Ctrl+chiffre : une touche par chiffre de 1 à 9.
+/// Maximum number of tabs reachable by Ctrl+digit: one key per digit from 1 to 9.
 const MAX_TAB_SHORTCUTS: usize = 9;
 
-/// Affiche l'onglet n° `i` (0 = le premier), dans l'ordre de la pile (`Ui::build` : Lecteur, Explorer, Flux, Collection, Souhaits,
-/// Playlists, Téléchargés). Sans effet si sa page est masquée (Flux, Collection et Souhaits hors connexion : `set_account_tabs`) : la
-/// numérotation ne change pas, Ctrl+6 reste Playlists.
+/// Shows tab no. `i` (0 = the first), in stack order (`Ui::build`: Player, Explorer, Feed, Collection, Wishlist,
+/// Playlists, Downloads). No effect if its page is hidden (Feed, Collection and Wishlist when logged out: `set_account_tabs`): the
+/// numbering does not change, Ctrl+6 stays Playlists.
 fn show_tab(view_stack: &adw::ViewStack, i: usize) {
     let Some(page) = view_stack.pages().item(i as u32).and_downcast::<adw::ViewStackPage>() else { return };
     if page.is_visible() {
@@ -15,7 +15,7 @@ fn show_tab(view_stack: &adw::ViewStack, i: usize) {
     }
 }
 
-/// Champs de l'onglet affiché : (champ de recherche, autres champs de filtre).
+/// Fields of the displayed tab: (search field, other filter fields).
 fn tab_fields(ui: &Ui, tab: &str) -> Option<(gtk::SearchEntry, Vec<gtk::Entry>)> {
     match tab {
         TAB_PLAYER => Some((ui.queue.search.clone(), vec![])),
@@ -31,7 +31,7 @@ fn tab_fields(ui: &Ui, tab: &str) -> Option<(gtk::SearchEntry, Vec<gtk::Entry>)>
     }
 }
 
-/// Vide un champ ; vrai s'il contenait quelque chose.
+/// Clears a field; true if it contained something.
 fn clear_text(e: &impl IsA<gtk::Editable>) -> bool {
     if e.text().is_empty() {
         return false;
@@ -40,16 +40,16 @@ fn clear_text(e: &impl IsA<gtk::Editable>) -> bool {
     true
 }
 
-/// Raccourcis de navigation (Ctrl+S / Ctrl+R sont dans `wire_playback`) :
-/// Espace = lecture/pause (hors champ de texte), Ctrl+F = recherche de l'onglet, Échap = vider les filtres de l'onglet,
-/// Ctrl+1…7 = onglets.
+/// Navigation shortcuts (Ctrl+S / Ctrl+R are in `wire_playback`):
+/// Space = play/pause (outside a text field), Ctrl+F = search in the tab, Esc = clear the tab's filters,
+/// Ctrl+1…7 = tabs.
 pub(crate) fn wire_shortcuts(ui: &Ui) {
     use gtk::gdk::{Key, ModifierType as M};
 
-    let ui = ui.clone(); // valeur possédée : `glib::clone!` ne s'applique pas à une référence
+    let ui = ui.clone(); // owned value: `glib::clone!` does not apply to a reference
 
-    // Phase de capture (avant le widget qui a le focus) : Ctrl+chiffre, Ctrl+F et Échap. Échap ne passe en priorité que
-    // s'il y a quelque chose à vider ; sinon l'événement continue (popovers, boîtes de dialogue…).
+    // Capture phase (before the focused widget): Ctrl+digit, Ctrl+F and Esc. Esc only takes priority
+    // if there is something to clear; otherwise the event continues (popovers, dialogs…).
     let capture = gtk::EventControllerKey::new();
     capture.set_propagation_phase(gtk::PropagationPhase::Capture);
     capture.connect_key_pressed(glib::clone!(
@@ -59,8 +59,8 @@ pub(crate) fn wire_shortcuts(ui: &Ui) {
             let ctrl_only = state.contains(M::CONTROL_MASK) && !state.intersects(M::ALT_MASK | M::SUPER_MASK | M::SHIFT_MASK);
             let no_mod = !state.intersects(M::CONTROL_MASK | M::ALT_MASK | M::SUPER_MASK | M::SHIFT_MASK);
             if ctrl_only {
-                // Touche physique « 1 » … « 9 » (codes 10 à 18) : marche aussi en AZERTY, où Ctrl+& n'est pas Ctrl+1 ;
-                // repli sur le caractère (pavé numérique). Seuls les onglets qui existent comptent (un de moins, un raccourci de moins).
+                // Physical key “1” … “9” (codes 10 to 18): also works on AZERTY, where Ctrl+& is not Ctrl+1;
+                // falls back to the character (numeric keypad). Only the tabs that exist count (one fewer, one shortcut fewer).
                 let tabs = (ui.pages.view_stack.pages().n_items() as usize).min(MAX_TAB_SHORTCUTS);
                 let by_code = (keycode as usize).checked_sub(10).filter(|&i| i < tabs);
                 let by_char =
@@ -95,8 +95,8 @@ pub(crate) fn wire_shortcuts(ui: &Ui) {
     ));
     ui.window.add_controller(capture);
 
-    // Phase normale (après le widget qui a le focus) : un champ de texte garde ses espaces, un bouton garde son activation ;
-    // seul un Espace que personne n'a pris arrive ici.
+    // Normal phase (after the focused widget): a text field keeps its spaces, a button keeps its activation;
+    // only a Space that nobody took gets here.
     let bubble = gtk::EventControllerKey::new();
     let tx = ui.tx.clone();
     bubble.connect_key_pressed(move |_, keyval, _, state| {

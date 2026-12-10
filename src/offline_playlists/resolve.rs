@@ -1,5 +1,5 @@
-//! Résolution des entrées en pistes jouables : `entry_from_url` (une page → une entrée) et `load_as_album` (une playlist → un album, ses
-//! pages rechargées en parallèle borné, ou relues depuis le disque si l'album est téléchargé).
+//! Resolution of entries into playable tracks: `entry_from_url` (a page → an entry) and `load_as_album` (a playlist → an album, its
+//! pages reloaded in bounded parallel, or re-read from disk if the album is downloaded).
 
 use super::ops::get_in;
 use super::{config_base, LocalEntry, LocalPlaylist};
@@ -7,38 +7,38 @@ use crate::bandcamp::{self, Album, AlbumInfo, ItemKind, Track};
 use anyhow::{anyhow, bail, Context, Result};
 use std::path::Path;
 
-/// Threads qui rechargent en parallèle les pages d'une playlist locale.
+/// Threads that reload the pages of a local playlist in parallel.
 const LOAD_THREADS: usize = 4;
 
-/// Construit l'entrée correspondant à une URL de page Bandcamp (morceau ou album) :
-/// récupère titre/artiste/pochette sur la page (avec le cookie si fourni).
+/// Builds the entry corresponding to a Bandcamp page URL (track or album):
+/// fetches title/artist/cover from the page (with the cookie if provided).
 pub fn entry_from_url(url: &str, identity: Option<&str>) -> Result<LocalEntry> {
     let url = url.trim();
-    // `page_kind` vérifie aussi https et l'hôte bandcamp.com.
-    let kind = bandcamp::page_kind(url).context("l'URL doit être une page Bandcamp /album/… ou /track/…")?;
+    // `page_kind` also checks https and the bandcamp.com host.
+    let kind = bandcamp::page_kind(url).context("the URL must be a Bandcamp /album/… or /track/… page")?;
     let html = bandcamp::fetch_page(url, identity)?;
     let info = bandcamp::parse_album_info(&html, url)?;
-    // Sur une page de morceau, la racine de data-tralbum donne l'album d'origine (déjà lu, rendu absolu et filtré par `parse_album_info`).
+    // On a track page, the root of data-tralbum gives the original album (already read, made absolute and filtered by `parse_album_info`).
     let album_url = if kind == ItemKind::Track { info.page_album_url } else { None };
     Ok(LocalEntry {
         kind,
         url: url.to_string(),
-        title: if info.title.is_empty() { "(sans titre)".into() } else { info.title },
+        title: if info.title.is_empty() { "(untitled)".into() } else { info.title },
         artist: info.artist,
         art_url: info.art_url,
         album_url,
     })
 }
 
-/// Assemble une playlist locale en « album » jouable à partir des pages résolues.
+/// Assembles a local playlist into a playable “album” from the resolved pages.
 pub(super) fn assemble(pl: &LocalPlaylist, resolved: &[(&LocalEntry, Result<Album>)]) -> Result<Album> {
     let mut tracks: Vec<Track> = vec![];
     let mut errors: Vec<String> = vec![];
     for (e, r) in resolved {
         match r {
             Ok(a) => {
-                // Chaque piste garde la page de son entrée comme album : l'en-tête
-                // affichera les infos complètes de l'album, comme en lecture de playlist.
+                // Each track keeps its entry's page as its album: the header
+                // will show the full album info, as when playing a playlist.
                 let au = e.album_url.clone().unwrap_or_else(|| e.url.clone());
                 for mut t in a.tracks.clone() {
                     if t.album_url.is_none() {
@@ -52,18 +52,18 @@ pub(super) fn assemble(pl: &LocalPlaylist, resolved: &[(&LocalEntry, Result<Albu
     }
     if tracks.is_empty() {
         let detail = if errors.is_empty() { String::new() } else { format!(": {}", errors.join(" ; ")) };
-        bail!("aucune piste écoutable dans « {} »{detail}", pl.name);
+        bail!("no playable track in “{}”{detail}", pl.name);
     }
     for (i, t) in tracks.iter_mut().enumerate() {
-        t.number = (i + 1) as u32; // numérotation dans l'ordre de la playlist
+        t.number = (i + 1) as u32; // numbering in the playlist's order
     }
     let duration_secs: f64 = tracks.iter().map(|t| t.duration_secs).sum();
     let art_url = tracks.iter().find_map(|t| t.art_url.clone());
-    let about = if errors.is_empty() { None } else { Some(format!("{} entrée(s) en échec : {}", errors.len(), errors.join(" ; "))) };
+    let about = if errors.is_empty() { None } else { Some(format!("{} entries failed: {}", errors.len(), errors.join("; "))) };
     let info = AlbumInfo {
-        url: String::new(), // pas de page Bandcamp : l'en-tête passe par l'album_url de chaque piste
+        url: String::new(), // no Bandcamp page: the header goes through each track's album_url
         title: pl.name.clone(),
-        artist: "Playlist locale".to_string(),
+        artist: "Local playlist".to_string(),
         release: None,
         tags: vec![],
         about,
@@ -76,33 +76,23 @@ pub(super) fn assemble(pl: &LocalPlaylist, resolved: &[(&LocalEntry, Result<Albu
     Ok(Album { info, tracks })
 }
 
-/// Recharge la page d'une entrée et estampille ses pistes de l'album d'origine.
-/// Si l'album a été téléchargé hors ligne, il est relu depuis le disque (pas de réseau).
+/// Reloads an entry's page. If the album was downloaded for offline use, it is re-read from disk (no network).
+/// The original album stamp on the tracks (`album_url`) is set afterwards, for all entries, by `assemble`.
 fn fetch_entry(e: &LocalEntry, identity: Option<&str>) -> Result<Album> {
-    for root in crate::offline::offline_roots() {
-        if let Some(a) = crate::offline::try_load_album(&e.url, &root) {
-            return Ok(a);
-        }
+    if let Some((a, _)) = crate::offline::try_load_album_in_roots(&e.url, &crate::offline::offline_roots()) {
+        return Ok(a);
     }
-    bandcamp::fetch_album_auth(&e.url, identity).map(|mut a| {
-        let au = e.album_url.clone().unwrap_or_else(|| e.url.clone());
-        for t in &mut a.tracks {
-            if t.album_url.is_none() {
-                t.album_url = Some(au.clone());
-            }
-        }
-        a
-    })
+    bandcamp::fetch_album_auth(&e.url, identity)
 }
 
 pub(super) fn load_as_album_in(base: &Path, name: &str, identity: Option<&str>) -> Result<Album> {
     let pl = get_in(base, name)?;
     let entries = pl.entries.clone();
     let id = identity.map(str::to_string);
-    // Pages rechargées en parallèle borné (`LOAD_THREADS` ; l'agent HTTP partagé est thread-safe).
+    // Pages reloaded in bounded parallel (`LOAD_THREADS`; the shared HTTP agent is thread-safe).
     let n_threads = LOAD_THREADS.min(entries.len().max(1));
     let chunk = entries.len().div_ceil(n_threads).max(1);
-    let mut results: Vec<Result<Album>> = entries.iter().map(|_| Err(anyhow!("entrée non traitée"))).collect();
+    let mut results: Vec<Result<Album>> = entries.iter().map(|_| Err(anyhow!("entry not processed"))).collect();
     std::thread::scope(|s| {
         let mut handles = Vec::new();
         for (ci, part) in entries.chunks(chunk).enumerate() {
@@ -124,8 +114,8 @@ pub(super) fn load_as_album_in(base: &Path, name: &str, identity: Option<&str>) 
     assemble(&pl, &resolved)
 }
 
-/// Résout une playlist locale en pistes jouables : chaque entrée recharge sa page
-/// (les URL de flux signées expireraient sinon), avec le cookie si fourni.
+/// Resolves a local playlist into playable tracks: each entry reloads its page
+/// (signed stream URLs would expire otherwise), with the cookie if provided.
 pub fn load_as_album(name: &str, identity: Option<&str>) -> Result<Album> {
     load_as_album_in(&config_base()?, name, identity)
 }

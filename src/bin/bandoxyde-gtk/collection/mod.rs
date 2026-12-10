@@ -1,17 +1,17 @@
-//! Onglets Collection et Souhaits : liste virtualisée avec filtre, synchronisation et pochettes,
-//! rangée par artiste (ligne dépliable par artiste, ses albums dessous).
+//! Collection and Wishlist tabs: virtualized list with filter, synchronization and covers,
+//! arranged by artist (one expandable row per artist, their albums below).
 //!
-//! - `view.rs` : `ListView` (état et modèle de la liste), statut, construction de la page (`update_status`, `build_list_page`) ;
-//! - `filters.rs` : entrées du store, filtre texte / lieu / tag, bouton entonnoir (`ListEntry`, `list_entries`, `fold_tags`, `Debounce`,
-//!   `FILTER_DEBOUNCE`) ; les champs (`build_filter_fields`), le bouton (`build_filter_button`) et les tests de lieu et de tag
-//!   (`artist_location_matches`, `url_tags_match`) sont aussi ceux de l'onglet Flux (`feed_page/`) ;
-//! - `tree.rs` : regroupement par artiste et arbre artistes → éléments (`Group`, `Node`, `PlayArtist`) ;
-//! - `rows.rs` : lignes de la liste (fabrique de widgets, cible du menu contextuel) ;
-//! - `workers.rs` : lecteurs de fond des lieux et des tags (threads, cache disque ; `BgRead`, `LocFilter`, `sync_locations`, `sync_tags`,
-//!   `is_permanent_page_error`) ; ils lisent les clés de Collection, Souhaits et Flux, dans une même table.
+//! - `view.rs`: `ListView` (list state and model), status, page construction (`update_status`, `build_list_page`);
+//! - `filters.rs`: store entries, text / location / tag filter, funnel button (`ListEntry`, `list_entries`, `fold_tags`, `Debounce`,
+//!   `FILTER_DEBOUNCE`); the fields (`build_filter_fields`), the button (`build_filter_button`) and the location and tag tests
+//!   (`artist_location_matches`, `url_tags_match`) are also those of the Feed tab (`feed_page/`);
+//! - `tree.rs`: grouping by artist and artists → items tree (`Group`, `Node`, `PlayArtist`);
+//! - `rows.rs`: list rows (widget factory, context menu target);
+//! - `workers.rs`: background readers of locations and tags (threads, disk cache; `BgRead`, `LocFilter`, `sync_locations`, `sync_tags`,
+//!   `is_permanent_page_error`); they read the keys of Collection, Wishlist and Feed, into a single table.
 //!
-//! `filters`, `tree`, `view` et `workers` sont ré-exportés par glob (`pub(crate) use x::*;`), puis ce module par `prelude.rs` : la liste
-//! ci-dessus dit où chaque nom est défini. `rows` n'est pas ré-exporté (usage interne à `collection/`).
+//! `filters`, `tree`, `view` and `workers` are re-exported by glob (`pub(crate) use x::*;`), then this module by `prelude.rs`: the list
+//! above says where each name is defined. `rows` is not re-exported (internal use within `collection/`).
 
 mod filters;
 mod rows;
