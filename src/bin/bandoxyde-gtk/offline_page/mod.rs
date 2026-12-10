@@ -119,7 +119,7 @@ pub(crate) fn build_offline_page(
         .subtitle(glib::markup_escape_text(&dir.borrow().display().to_string()))
         .subtitle_selectable(true)
         .build();
-    let change_btn = flat_label_button("Changer…");
+    let change_btn = flat_label_button("Change…");
     change_btn.set_valign(gtk::Align::Center);
     change_btn.set_tooltip_text(Some("Choose another folder for the next downloads"));
     let open_btn = flat_icon_button("folder-open-symbolic", "Open the download folder in the file manager");

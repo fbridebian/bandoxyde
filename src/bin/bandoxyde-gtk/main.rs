@@ -98,6 +98,9 @@ fn build_ui(app: &adw::Application, cfg: &bandoxyde::config::Config) {
 }
 
 fn main() -> glib::ExitCode {
+    // The interface is English by design: adopt the C locale so that the strings provided by the
+    // libraries (GTK, libadwaita: the About window's “Details”, “Legal”…) are not translated by the system.
+    std::env::set_var("LC_ALL", "C");
     glib::set_application_name(APP_NAME); // name displayed by the desktop (window switcher, notifications…)
     let app = adw::Application::builder().application_id(APP_ID).build();
     app.connect_startup(|_| {
