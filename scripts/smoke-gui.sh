@@ -14,7 +14,7 @@ BIN="${1:-target/debug/bandoxyde-gtk}"
 TMP="$(mktemp -d)"
 trap 'kill "${PID:-0}" 2>/dev/null; rm -rf "$TMP"' EXIT
 export XDG_CONFIG_HOME="$TMP/config" XDG_CACHE_HOME="$TMP/cache" XDG_DATA_HOME="$TMP/data"
-export GSK_RENDERER=cairo LIBGL_ALWAYS_SOFTWARE=1 GDK_BACKEND=x11 NO_AT_BRIDGE=1
+export GSK_RENDERER=cairo LIBGL_ALWAYS_SOFTWARE=1 GDK_BACKEND=x11 GTK_A11Y=none
 
 LOG="$TMP/app.log"
 "$BIN" >"$LOG" 2>&1 &
