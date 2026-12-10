@@ -278,8 +278,8 @@ pub(crate) fn build_feed_page(covers: Rc<CoverCache>, locs: Rc<LocFilter>) -> Rc
     view.set_single_click_activate(true);
     view.set_show_separators(true);
 
-    let all_btn = gtk::ToggleButton::builder().label("Tout").active(true).build();
-    let releases_btn = gtk::ToggleButton::with_label("Sorties");
+    let all_btn = gtk::ToggleButton::builder().label("All").active(true).build();
+    let releases_btn = gtk::ToggleButton::with_label("Releases");
     let suggestions_btn = gtk::ToggleButton::with_label("Suggestions");
     releases_btn.set_group(Some(&all_btn));
     suggestions_btn.set_group(Some(&all_btn));
