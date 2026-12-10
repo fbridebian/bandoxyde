@@ -180,6 +180,7 @@ Seven tabs (Ctrl+1 … Ctrl+7). The detail of each one (buttons, filters, contex
     bandoxyde account --debug  # same, with an excerpt of the raw responses (for diagnostics)
     bandoxyde logout           # deletes the cookie and the account caches (lists, tags, locations, album infos, covers)
     bandoxyde --help           # reminder of all the commands
+    bandoxyde --version        # show the version
     bandoxyde info <url>       # info detected on a page (diagnostics: shows field names, never private values)
     bandoxyde playlists [--count N]   # playlists of the connected account (private + public), `DEFAULT_PLAYLISTS_COUNT` by default (`main.rs`)
     bandoxyde feed [--pages N] [--raw]   # account feed: new releases and suggestions, `DEFAULT_FEED_PAGES` page by default (`main.rs`); --raw: raw response (diagnostics)

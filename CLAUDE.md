@@ -6,17 +6,17 @@ keep it up to date if you add, rename or remove a module (`scripts/check-docs.sh
 
 ## Delivery (takes priority over the rest of the file)
 - **Do not compile on your side**: no `cargo build`, `cargo clippy`, `cargo test`, nor `make check` / `make smoke`. The person compiles and tests
-  at their end. The only checks to run are the ones that do not compile: `cargo fmt --check` (if `cargo` is present) and
-  `bash scripts/check-docs.sh`.
+  at their end. The only checks to run are the ones that do not compile: `cargo fmt --check` (if `cargo` is present), `bash scripts/check-docs.sh` and
+  `bash scripts/check-version.sh`.
 - **Deliver changes as a `.patch` file** (unified diff, `a/…` and `b/…` paths, applicable from the project root with
   `git apply` or `patch -p1`), not as whole files. Name it after the change, include the documentation updates in it
   (`README.md`, `ARCHITECTURE.md`…) and check that it applies with `patch -p1 --dry-run`.
 - Say in your reply that the code has not been compiled: do not present it as verified.
 
 ## Verify before handing in
-`make check` chains the first four lines below and `scripts/check-docs.sh` (see the `Makefile`; `make help`). This is the list
+`make check` chains the first four lines below, `scripts/check-docs.sh` and `scripts/check-version.sh` (see the `Makefile`; `make help`). This is the list
 that **the person** runs after applying your patch: you do not compile (see “Delivery”).
-Only run `cargo fmt --check` and `bash scripts/check-docs.sh`: neither of them compiles.
+Only run `cargo fmt --check`, `bash scripts/check-docs.sh` and `bash scripts/check-version.sh`: none of them compiles.
 
     cargo fmt --check                            # style (rustfmt.toml: 140 columns); `cargo fmt` to fix
     cargo clippy --all-targets -- -D warnings    # no warning tolerated: remove dead code, do not hide it (see exceptions)
@@ -24,6 +24,7 @@ Only run `cargo fmt --check` and `bash scripts/check-docs.sh`: neither of them c
     cargo test sequence                          # a single module: the filter applies to the test path (`sequence::tests::…`)
     cargo test --lib offline                     # core only (crate `bandoxyde`); interface: `cargo test --bin bandoxyde-gtk filters`
     bash scripts/check-docs.sh                   # doc ↔ code, without compiling: quoted constants, modules, CLI subcommands, language (English only), file size (warning)
+    bash scripts/check-version.sh                # tag ↔ version consistency, without compiling: Cargo.toml is never behind the latest v* tag
     xvfb-run -a dbus-run-session -- bash scripts/smoke-gui.sh   # interface smoke test (`make smoke`)
 
 - Prerequisites: Rust ≥ 1.89, ALSA headers, GTK ≥ 4.12, libadwaita ≥ 1.5, libdbus, `pkg-config`. Without the interface:

@@ -5,4 +5,5 @@ Comment=Lightweight, native Bandcamp player
 Exec=bandoxyde-gtk
 Icon=io.github.bandoxyde
 Categories=AudioVideo;Audio;Player;GTK;
+Keywords=bandcamp;music;player;audio;
 StartupWMClass=io.github.bandoxyde
