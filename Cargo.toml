@@ -1,9 +1,14 @@
 [package]
 name = "bandoxyde"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 description = "Bandoxyde: lightweight, native Bandcamp player (GTK4/libadwaita, MPRIS, offline mode)"
 license = "0BSD"
+repository = "https://github.com/fbridebian/bandoxyde"
+homepage = "https://github.com/fbridebian/bandoxyde"
+readme = "README.md"
+keywords = ["bandcamp", "music", "player", "audio", "gtk"]
+categories = ["multimedia::audio", "gui"]
 # Minimum version: `File::lock` (inter-process lock of `fsutil.rs`, without `unsafe`) is stable since Rust 1.89.
 # The provided Cargo.lock (format 4) requires no more: the most demanding dependency declares 1.88.
 rust-version = "1.89"

@@ -50,6 +50,7 @@ Installation **for your user** (without `sudo`):
     install -Dm755 target/release/bandoxyde     ~/.local/bin/bandoxyde
     install -Dm644 data/io.github.bandoxyde.desktop ~/.local/share/applications/io.github.bandoxyde.desktop
     install -Dm644 data/io.github.bandoxyde.svg     ~/.local/share/icons/hicolor/scalable/apps/io.github.bandoxyde.svg
+    install -Dm644 data/io.github.bandoxyde.metainfo.xml ~/.local/share/metainfo/io.github.bandoxyde.metainfo.xml
     update-desktop-database ~/.local/share/applications 2>/dev/null || true
     gtk-update-icon-cache -f -t ~/.local/share/icons/hicolor 2>/dev/null || true
 
@@ -59,6 +60,7 @@ Or **for all users**:
     sudo install -Dm755 target/release/bandoxyde     /usr/local/bin/bandoxyde
     sudo install -Dm644 data/io.github.bandoxyde.desktop /usr/local/share/applications/io.github.bandoxyde.desktop
     sudo install -Dm644 data/io.github.bandoxyde.svg     /usr/local/share/icons/hicolor/scalable/apps/io.github.bandoxyde.svg
+    sudo install -Dm644 data/io.github.bandoxyde.metainfo.xml /usr/local/share/metainfo/io.github.bandoxyde.metainfo.xml
     sudo update-desktop-database /usr/local/share/applications 2>/dev/null || true
     sudo gtk-update-icon-cache -f -t /usr/local/share/icons/hicolor 2>/dev/null || true
 
