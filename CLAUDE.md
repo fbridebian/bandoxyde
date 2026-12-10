@@ -96,6 +96,14 @@ Only run `cargo fmt --check` and `bash scripts/check-docs.sh`: neither of them c
   lists them. The `mod.rs` explicitly re-exports the public names
   (the paths used elsewhere do not change); `ARCHITECTURE.md`, the map below and the other pages that cite the old file are
   updated in the same patch.
+- **Compatibility floor: Ubuntu 24.04 LTS (GTK 4.14, libadwaita 1.5).** Some APIs are deprecated in newer libraries but are **kept on
+  purpose** so that the app still builds and runs there: `adw::MessageDialog` (`common.rs`: `confirm_dialog`, `action_dialog`),
+  `adw::AboutWindow` and `adw::PreferencesWindow` (`dialogs.rs`), all deprecated since libadwaita 1.6. Do not migrate them (to
+  `AlertDialog`, `AboutDialog`, `PreferencesDialog`…), do not report them as findings, and do not add `#[allow(deprecated)]`: the
+  `gtk`/`adw` crate features in `Cargo.toml` (`v4_12`, `v1_4`) are what keep the build warning-free, so do not raise them without
+  deciding to drop Ubuntu 24.04. The same reasoning applies to Rust: stay within `rust-version` (see the comment on `fetch_update` in
+  `infocache.rs`). A newer API is only adopted if it exists on 24.04 or if its use is guarded; the decision is the person's, and
+  `docs/AUDIT.md` (“Deprecated API kept on purpose”) tracks the exceptions.
 
 ## Quick map: need → file
 | Need | Where |

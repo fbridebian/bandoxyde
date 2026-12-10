@@ -83,6 +83,11 @@ Checks made on December 6, 2026 over all of `src/`, so as not to redo them at th
   address, which are not the “https only” rule). `is_bandcamp_host` reads the scheme through `strip_prefix` to extract the host, which is not a test.
 - Tabs: the stack order (Player, Explorer, Feed, Collection, Wishlist, Playlists, Downloads) is only read by `show_tab` (Ctrl+digit); everything else designates a tab by its name (`TAB_*`).
 
+## Deprecated API kept on purpose
+Not findings: these APIs are deprecated in recent libraries but stay, to keep Ubuntu 24.04 LTS (GTK 4.14, libadwaita 1.5) supported (see `CLAUDE.md`, “Conventions”). A future pass must not list them as points to fix.
+- `adw::MessageDialog` (`common.rs`: `confirm_dialog`, `action_dialog`), `adw::AboutWindow` (`dialogs.rs`: `show_about`) and `adw::PreferencesWindow` (`dialogs.rs`): deprecated since libadwaita 1.6.
+- Revisit only if Ubuntu 24.04 is dropped: raise the `v4_12` / `v1_4` features of `Cargo.toml`, then migrate to the dialog classes that replace them, in a single dedicated patch.
+
 ## Links between the points
 - **R2**: to do last, with tests, because it touches all of the authenticated network.
 - **R1**: to decide separately. **R3**: what remains depends on a real capture (`nr` story) and blocks no other point.
