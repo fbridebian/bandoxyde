@@ -32,7 +32,7 @@ fn artist_play_button(item: &gtk::ListItem, play_artist: &PlayArtist) -> gtk::Bu
             Node::Group(g) => (g.artist.clone(), g.items.iter().filter_map(|i| i.url.clone()).collect::<Vec<_>>()),
             Node::Item(_) => return,
         };
-        let action = play_artist.borrow().clone();
+        let action = play_artist.hook();
         if let (Some(f), false) = (action, urls.is_empty()) {
             f(name, urls);
         }
@@ -49,7 +49,7 @@ fn more_button(item: &gtk::ListItem, row_menu: &RowMenu) -> gtk::Button {
     btn.connect_clicked(move |b| {
         let Some(item) = weak.upgrade() else { return };
         let Some(target) = target_of(&item) else { return };
-        let menu = row_menu.borrow().clone();
+        let menu = row_menu.hook();
         if let Some(f) = menu {
             f(b.upcast_ref::<gtk::Widget>(), None, b, target);
         }
@@ -67,7 +67,7 @@ fn add_right_click_menu(expander: &gtk::TreeExpander, item: &gtk::ListItem, row_
         let Some(item) = weak.upgrade() else { return };
         let Some(target) = target_of(&item) else { return };
         let Some(widget) = g.widget() else { return };
-        let menu = row_menu.borrow().clone();
+        let menu = row_menu.hook();
         if let Some(f) = menu {
             g.set_state(gtk::EventSequenceState::Claimed);
             f(&widget, Some((x as i32, y as i32)), &more_btn, target);

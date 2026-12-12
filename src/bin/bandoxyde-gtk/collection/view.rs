@@ -132,7 +132,7 @@ pub(crate) fn update_status(lv: &ListView) {
             base = if unreadable > 0 {
                 format!("{base} · tags read: {known}/{all} ({unreadable} unreadable)")
             } else {
-                format!("{base} · tags lus : {known}/{all}")
+                format!("{base} · tags read: {known}/{all}")
             };
         }
     }

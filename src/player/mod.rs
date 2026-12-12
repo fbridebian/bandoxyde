@@ -1,5 +1,5 @@
 //! Audio player with a queue. Independent of the interface:
-//! the future GTK UI (and MPRIS) will be able to use it as is.
+//! the GTK interface (in its audio thread) and the terminal client both use it as is.
 //!
 //! This file holds `Player`: the state, opening the audio output, loading tracks and seeking. The rest is in
 //! two submodules:
@@ -275,7 +275,7 @@ impl Player {
     }
 
     /// Previous track: in shuffle, the one played just before (history). Synchronous API (terminal client);
-    /// voir `request_previous`.
+    /// see `request_previous`.
     pub fn previous(&mut self) -> Result<()> {
         let step = self.request_previous();
         match self.settle(step) {

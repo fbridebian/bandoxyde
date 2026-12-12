@@ -5,7 +5,7 @@
 //! This file holds the model: `PlaylistView` (the page state and its operations), the store items (`PlaylistRow`, `LocalRow`,
 //! `PlNode`) and the state update. The rest is in two submodules:
 //! - `page.rs`: building the page (`build_playlist_page`, re-exported here), filter, expandable tree, top bar, source selector and
-//!   sources ;
+//!   sources;
 //! - `rows.rs`: widgets of a row (`RowParts`), row factory and GIO actions of a row's buttons.
 
 use crate::prelude::*;
@@ -16,10 +16,10 @@ mod rows;
 pub(crate) use page::build_playlist_page;
 
 /// Action that reads the tracks of an expanded playlist (playlist address). Set afterwards by `wire_playlists`.
-pub(crate) type TrackLoader = Rc<RefCell<Option<Rc<dyn Fn(String)>>>>;
+pub(crate) type TrackLoader = LateHook<Rc<dyn Fn(String)>>;
 
 /// Action that downloads the albums of an account playlist (playlist address). Set afterwards by `wire_playlists`.
-pub(crate) type PlaylistDownloader = Rc<RefCell<Option<Rc<dyn Fn(String)>>>>;
+pub(crate) type PlaylistDownloader = LateHook<Rc<dyn Fn(String)>>;
 
 /// “Playlists” page: local playlists, then those of the connected account (private + public). A playlist expands to
 /// list its tracks (account: read from its Bandcamp page on first expansion) or its entries (local: already known).

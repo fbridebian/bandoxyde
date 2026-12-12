@@ -210,6 +210,7 @@ pub(crate) fn agent_noredir() -> &'static ureq::Agent {
 fn agent_stream() -> &'static ureq::Agent {
     AGENT_STREAM.get_or_init(|| {
         ureq::AgentBuilder::new()
+            .redirects(0) // followed by hand in `get_stream`, which tests every address
             .timeout_connect(STREAM_CONNECT_TIMEOUT)
             .timeout_read(STREAM_IO_TIMEOUT)
             .timeout_write(STREAM_IO_TIMEOUT)
@@ -298,9 +299,8 @@ pub fn fetch_page(url: &str, identity: Option<&str>) -> Result<String> {
     for _ in 0..=MAX_REDIRECTS {
         // The request is rebuilt on each attempt (429 retry): `call()` consumes it.
         let resp = call_with_retry(|| with_session(agent.get(&current), identity.filter(|_| is_cookie_target(&current))).call(), true)?;
-        if (300..400).contains(&resp.status()) {
-            let loc = resp.header("Location").context("redirect without a destination")?.to_string();
-            current = join_location(&current, &loc);
+        if let Some(next) = redirect_target(&current, resp.status(), resp.header("Location"))? {
+            current = next;
             continue;
         }
         return Ok(resp.into_string()?);
@@ -352,13 +352,39 @@ pub fn download(url: &str) -> Result<Vec<u8>> {
     download_capped(url, MAX_DOWNLOAD_BYTES)
 }
 
+/// Where a request for `current` leads after the answer `status`: `None` if it is not a redirect, otherwise the address of its
+/// `Location` (resolved against `current`). The caller decides what to accept: it tests the address before following it.
+pub(crate) fn redirect_target(current: &str, status: u16, location: Option<&str>) -> Result<Option<String>> {
+    if !(300..400).contains(&status) {
+        return Ok(None);
+    }
+    let loc = location.context("redirect without a destination")?;
+    Ok(Some(join_location(current, loc)))
+}
+
+/// GET of an audio stream or a cover, without cookie. Redirects are followed by hand (`MAX_REDIRECTS` at most, the agent follows
+/// none) and every address, the first one included, must be https: an answer that sends us to `http://` is refused.
+fn get_stream(url: &str) -> Result<ureq::Response> {
+    let mut current = url.to_string();
+    for _ in 0..=MAX_REDIRECTS {
+        if !is_https(&current) {
+            bail!("insecure address refused (https expected)");
+        }
+        let resp =
+            call_with_retry(|| with_session(agent_stream().get(&current), None).call(), false).with_context(|| "stream download failed")?;
+        if let Some(next) = redirect_target(&current, resp.status(), resp.header("Location"))? {
+            current = next;
+            continue;
+        }
+        return Ok(resp);
+    }
+    bail!("too many redirects")
+}
+
 /// Like `download`, with a cap `max` (in bytes) chosen by the caller: an inherently small resource (a cover) must not
 /// be able to take memory up to the size allowed for an audio stream.
 pub(crate) fn download_capped(url: &str, max: u64) -> Result<Vec<u8>> {
-    if !is_https(url) {
-        bail!("insecure address refused (https expected)");
-    }
-    let resp = call_with_retry(|| with_session(agent_stream().get(url), None).call(), false).with_context(|| "stream download failed")?;
+    let resp = get_stream(url)?;
     // Announced size: used to reserve the buffer (bounded by `PREALLOC_MAX_BYTES`).
     let declared = resp.header("Content-Length").and_then(|v| v.trim().parse::<u64>().ok());
     if declared.is_some_and(|n| n > max) {
@@ -472,6 +498,19 @@ mod tests {
         assert!(!is_cookie_target("http://x.bandcamp.com/album/a")); // in clear: never
         assert!(!is_cookie_target("https://x.bandcamp.com:a@evil.com/"));
         assert!(!is_cookie_target("https://evil.com/"));
+    }
+
+    #[test]
+    fn redirect_target_only_follows_redirects() {
+        let page = "https://a.bandcamp.com/album/x";
+        assert_eq!(redirect_target(page, 200, None).unwrap(), None);
+        assert_eq!(redirect_target(page, 200, Some("/ignored")).unwrap(), None); // not a redirect: no address looked at
+        assert_eq!(redirect_target(page, 302, Some("/y")).unwrap().as_deref(), Some("https://a.bandcamp.com/y"));
+        assert_eq!(redirect_target(page, 307, Some("https://f4.bcbits.com/z")).unwrap().as_deref(), Some("https://f4.bcbits.com/z"));
+        assert!(redirect_target(page, 302, None).is_err());
+        // An address that is not https is given back as it is: it is `get_stream` that refuses it, at the top of its loop.
+        let next = redirect_target(page, 301, Some("http://evil.example/z")).unwrap().unwrap();
+        assert!(!is_https(&next));
     }
 
     #[test]

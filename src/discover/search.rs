@@ -1,8 +1,7 @@
 //! Global search (`search`, `parse_search`) and an artist's albums (`artist_albums`, `parse_artist_albums`): `SearchHit` and its
 //! genre (`ItemKind`).
 
-use crate::bandcamp::{self, json_text, ItemKind};
-use crate::playlists::art_url_from_id;
+use crate::bandcamp::{self, art_url_from_id, json_text, ItemKind};
 use anyhow::Result;
 use serde_json::Value;
 
@@ -28,6 +27,15 @@ pub fn search(query: &str, filter: &str) -> Result<Vec<SearchHit>> {
     parse_search(&raw)
 }
 
+/// `item_url_root` and `item_url_path` as one address: exactly one `/` between them, and none added if the path is empty.
+fn join_root_path(root: &str, path: &str) -> String {
+    let root = root.trim_end_matches('/');
+    match path.trim_start_matches('/') {
+        "" => root.to_string(),
+        rest => format!("{root}/{rest}"),
+    }
+}
+
 /// Parses the response of `autocomplete_elastic` (`auto.results[]`).
 pub fn parse_search(raw: &str) -> Result<Vec<SearchHit>> {
     let v: Value = bandcamp::json_of(raw, "search")?;
@@ -39,13 +47,13 @@ pub fn parse_search(raw: &str) -> Result<Vec<SearchHit>> {
             if name.is_empty() {
                 continue;
             }
-            // Absolute URL, or root + relative path, or root alone (artists: no item_url_path).
+            // Absolute URL, or root + relative path (https only, like the two other branches), or root alone (artists: no item_url_path).
             let url = json_text(r, "item_url_path")
                 .filter(|u| bandcamp::is_https(u))
                 .or_else(|| {
                     let root = json_text(r, "item_url_root")?;
                     let path = json_text(r, "item_url_path")?;
-                    Some(format!("{}{}", root.trim_end_matches('/'), path))
+                    Some(join_root_path(&root, &path)).filter(|u| bandcamp::is_https(u))
                 })
                 .or_else(|| json_text(r, "item_url_root").filter(|u| bandcamp::is_https(u)));
             let Some(url) = url else { continue };
@@ -196,6 +204,20 @@ mod tests {
         assert_eq!(hits[2].url, "https://noah390.bandcamp.com");
         assert_eq!(hits[2].art_url.as_deref(), Some("https://f4.bcbits.com/img/0035768574_23.jpg"));
         assert_eq!(hits[0].kind.label(), "album");
+    }
+
+    #[test]
+    fn search_address_built_from_a_root_is_https_only() {
+        let raw = r#"{"auto":{"results":[
+            {"type":"a","name":"Plain http","item_url_root":"http://x.bandcamp.com","item_url_path":"/album/a"},
+            {"type":"a","name":"Not a web address","item_url_root":"javascript:alert(1)//","item_url_path":"/album/a"},
+            {"type":"a","name":"No slash","item_url_root":"https://x.bandcamp.com/","item_url_path":"album/b"},
+            {"type":"a","name":"Both slashes","item_url_root":"https://x.bandcamp.com/","item_url_path":"/album/c"}
+        ]}}"#;
+        let hits = parse_search(raw).unwrap();
+        let urls: Vec<&str> = hits.iter().map(|h| h.url.as_str()).collect();
+        assert_eq!(urls, ["https://x.bandcamp.com/album/b", "https://x.bandcamp.com/album/c"]);
+        assert_eq!(join_root_path("https://x.bandcamp.com/", ""), "https://x.bandcamp.com");
     }
 
     #[test]

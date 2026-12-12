@@ -25,24 +25,57 @@ pub(crate) fn audio_thread(cmd_rx: mpsc::Receiver<Cmd>, ev_tx: async_channel::Se
     let send = |e: Event| {
         let _ = ev_tx.send_blocking(e);
     };
-    let mut player = match Player::new(vec![]) {
-        Ok(p) => p,
-        Err(e) => return send(Event::Error(err_text(e))),
+    // The sound output may be missing at launch (sound server not started yet). The person is told, and the player is opened
+    // again at the next command (the `Identity` commands that come first are kept and replayed): the application does not have
+    // to be restarted once the sound server is there.
+    let mut identity: Option<Option<String>> = None;
+    let mut first = None;
+    let mut player = loop {
+        match Player::new(vec![]) {
+            Ok(p) => break p,
+            Err(e) => {
+                send(Event::Error(err_text(e)));
+                match next_playback_cmd(&cmd_rx, &mut identity) {
+                    Some(cmd) => first = Some(cmd),
+                    None => return,
+                }
+            }
+        }
     };
+    if let Some(id) = identity {
+        run_cmd(&mut player, Cmd::Identity(id), &send);
+    }
+    if let Some(cmd) = first {
+        run_cmd(&mut player, cmd, &send);
+    }
 
     loop {
         // Has a track download just finished? (the player returns it without ever waiting for it)
         on_load_progress(&mut player, &send);
         let wait = if player.is_loading() { LOAD_POLL } else { TICK };
         match cmd_rx.recv_timeout(wait) {
-            Ok(cmd) => {
-                if let Err(e) = handle_cmd(&mut player, cmd, &send) {
-                    send(Event::Error(err_text(e)));
-                }
-            }
+            Ok(cmd) => run_cmd(&mut player, cmd, &send),
             Err(mpsc::RecvTimeoutError::Timeout) => on_tick(&mut player, &send),
             Err(mpsc::RecvTimeoutError::Disconnected) => break,
         }
+    }
+}
+
+/// Waits for the next command that needs a player. The `Identity` commands received meanwhile are only remembered (the last
+/// one wins) in `identity`, to be replayed on the player once it exists. `None`: the interface is gone.
+fn next_playback_cmd(cmd_rx: &mpsc::Receiver<Cmd>, identity: &mut Option<Option<String>>) -> Option<Cmd> {
+    loop {
+        match cmd_rx.recv().ok()? {
+            Cmd::Identity(id) => *identity = Some(id),
+            cmd => return Some(cmd),
+        }
+    }
+}
+
+/// Runs a command; the failure of a request of the person is reported with `Event::Error`.
+fn run_cmd(player: &mut impl Playback, cmd: Cmd, send: &impl Fn(Event)) {
+    if let Err(e) = handle_cmd(player, cmd, send) {
+        send(Event::Error(err_text(e)));
     }
 }
 
@@ -180,6 +213,23 @@ fn on_track_ended(player: &mut impl Playback, send: &impl Fn(Event)) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn commands_before_the_player_exists_only_keep_the_last_identity() {
+        let (tx, rx) = mpsc::channel();
+        tx.send(Cmd::Identity(Some("a".into()))).unwrap();
+        tx.send(Cmd::Identity(None)).unwrap();
+        tx.send(Cmd::Identity(Some("b".into()))).unwrap();
+        tx.send(Cmd::Play(3)).unwrap();
+        tx.send(Cmd::Identity(Some("c".into()))).unwrap();
+        let mut identity = None;
+        assert!(matches!(next_playback_cmd(&rx, &mut identity), Some(Cmd::Play(3))));
+        assert_eq!(identity, Some(Some("b".to_string())), "the identity sent after the command is for the next wait");
+        // Interface gone: nothing more to wait for, the identity received meanwhile is kept.
+        drop(tx);
+        assert!(next_playback_cmd(&rx, &mut identity).is_none());
+        assert_eq!(identity, Some(Some("c".to_string())));
+    }
 
     /// Scripted reply of the fake player to a playback request.
     #[derive(Clone, Copy)]

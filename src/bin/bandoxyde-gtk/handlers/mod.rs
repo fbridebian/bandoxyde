@@ -26,7 +26,9 @@ pub(crate) async fn handle_event(ui: &Ui, act: &Actions, mpris: &Option<MprisPla
         | Event::Playlists { .. }
         | Event::PlaylistTracks { .. }
         | Event::PlaylistAlbums(_) => on_lists(ui, ev),
-        Event::Location(..) | Event::LocationsDone { .. } | Event::Tags(..) | Event::TagsDone { .. } => on_bg_reads(ui, ev),
+        Event::CachesLoaded(..) | Event::Location(..) | Event::LocationsDone { .. } | Event::Tags(..) | Event::TagsDone { .. } => {
+            on_bg_reads(ui, ev)
+        }
         Event::Error(_)
         | Event::Info(_)
         | Event::DownloadDirChanged(_)

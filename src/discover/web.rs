@@ -2,10 +2,9 @@
 //! first then falls back to the old API (`discover`).
 
 use super::{discover, DiscoverItem, DiscoverPage, DiscoverParams};
-use crate::bandcamp::{self, json_text};
+use crate::bandcamp::{self, art_url_from_id, json_text};
 use crate::diag;
 use crate::lock::lock_or_recover;
-use crate::playlists::art_url_from_id;
 use anyhow::{anyhow, Result};
 use serde_json::Value;
 use std::collections::HashMap;

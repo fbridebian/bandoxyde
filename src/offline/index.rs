@@ -61,17 +61,22 @@ fn index_path(root: &Path) -> PathBuf {
     root.join("index.json")
 }
 
-/// Reads `<root>/index.json` to CONSULT it; missing or unreadable: empty index. To modify it and then rewrite it, use
-/// `load_index_for_update`: an unreadable index must never be overwritten without a trace.
+/// Read cap of `index.json` (one entry per album page and per track page, a few hundred bytes each). The file lives in the download folder,
+/// which may be a shared folder (NAS): like `album.json`, it must be an ordinary file and is read in memory only below this size.
+const MAX_INDEX_BYTES: u64 = 64 << 20;
+
+/// Reads `<root>/index.json` to CONSULT it; missing, unreadable, over `MAX_INDEX_BYTES` or not an ordinary file: empty index. To
+/// modify it and then rewrite it, use `load_index_for_update`: an unreadable index must never be overwritten without a trace.
 pub fn load_index(root: &Path) -> Index {
-    crate::fsutil::load_json(&index_path(root)).unwrap_or_default()
+    crate::fsutil::load_json_capped(&index_path(root), MAX_INDEX_BYTES, "index.json").unwrap_or_default()
 }
 
 /// Reads `<root>/index.json` to modify it (read → modify → rewrite cycle, under `store_lock`). Missing: empty index. Unreadable:
 /// set aside as `index.json.corrupt-<date>` then empty index (the albums stay on disk; the Downloads tab's list
-/// re-reads them). See `fsutil::load_json_for_update`.
+/// re-reads them). Over `MAX_INDEX_BYTES` or not an ordinary file: an error, and the file is left alone (refused, not damaged: it is
+/// never overwritten). See `fsutil::load_json_for_update_capped`.
 pub(super) fn load_index_for_update(root: &Path) -> Result<Index> {
-    crate::fsutil::load_json_for_update(&index_path(root))
+    crate::fsutil::load_json_for_update_capped(&index_path(root), MAX_INDEX_BYTES, "index.json")
 }
 
 pub(super) fn save_index(root: &Path, idx: &Index) -> Result<()> {

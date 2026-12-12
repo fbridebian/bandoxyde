@@ -26,7 +26,7 @@ pub fn offline_roots() -> Vec<PathBuf> {
 pub fn prepare_download_dir(raw: &Path) -> Result<PathBuf> {
     let dir = std::path::absolute(raw).with_context(|| format!("invalid path: {}", raw.display()))?;
     fs::create_dir_all(&dir).with_context(|| format!("cannot create the folder {}", dir.display()))?;
-    let probe = dir.join(format!(".bandoxyde-ecriture-{}", std::process::id()));
+    let probe = dir.join(format!(".bandoxyde-write-test-{}", std::process::id()));
     fs::OpenOptions::new()
         .write(true)
         .create_new(true)

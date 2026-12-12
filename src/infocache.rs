@@ -146,8 +146,9 @@ pub fn album_info(url: &str, identity: Option<&str>) -> Result<AlbumInfo> {
         }
         return Ok(e.info);
     }
+    let generation = crate::library::generation(); // logout during the load: the write is abandoned (like `refresh` and `fill`)
     let info = bandcamp::fetch_album_info_auth(url, identity)?;
-    let _ = write(url, &info);
+    let _ = crate::library::write_if_current(generation, || write(url, &info));
     Ok(info)
 }
 

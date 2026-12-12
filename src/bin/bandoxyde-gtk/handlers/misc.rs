@@ -44,16 +44,13 @@ pub(super) fn on_misc(ui: &Ui, act: &Actions, ev: Event) {
             if result.is_ok() {
                 rebuild_albums(); // the folder changed: Downloads tab up to date
             }
-            let msg = match result {
-                Ok(m) => m,
-                Err(m) => format!("Error: {m}"),
-            };
+            let (Ok(msg) | Err(msg)) = result; // a toast is a sentence of its own: no “Error: ” prefix (CLAUDE.md, “Conventions”)
             toasts.add_toast(toast(&msg));
         }
         Event::ArtistUrls { name, result } => match result {
             Ok(urls) if !urls.is_empty() => load_artist(name, urls),
             Ok(_) => toasts.add_toast(toast(&format!("No album found for “{name}”."))),
-            Err(msg) => toasts.add_toast(toast(&format!("Error: {msg}"))),
+            Err(msg) => toasts.add_toast(toast(&msg)),
         },
         Event::Feed { generation, page, append } => {
             // Response of a read launched before a logout: dropped.
@@ -81,10 +78,7 @@ pub(super) fn on_misc(ui: &Ui, act: &Actions, ev: Event) {
             if result.is_ok() {
                 rebuild_playlists(); // an error changed nothing: nothing to re-read
             }
-            let msg = match result {
-                Ok(m) => m,
-                Err(m) => format!("Error: {m}"),
-            };
+            let (Ok(msg) | Err(msg)) = result; // a toast is a sentence of its own: no “Error: ” prefix (CLAUDE.md, “Conventions”)
             toasts.add_toast(toast(&msg));
         }
         Event::LocalPlaylists { generation, result } => {
@@ -99,10 +93,7 @@ pub(super) fn on_misc(ui: &Ui, act: &Actions, ev: Event) {
         }
         Event::OfflineAlbumsChanged(result) => {
             rebuild_albums(); // even after an error: a batch deletion may have partly succeeded
-            let msg = match result {
-                Ok(m) => m,
-                Err(m) => format!("Error: {m}"),
-            };
+            let (Ok(msg) | Err(msg)) = result; // a toast is a sentence of its own: no “Error: ” prefix (CLAUDE.md, “Conventions”)
             toasts.add_toast(toast(&msg));
         }
         Event::OfflineAlbums { albums, dir, downloaded } => {

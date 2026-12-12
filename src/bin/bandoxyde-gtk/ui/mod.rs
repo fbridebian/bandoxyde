@@ -135,7 +135,8 @@ fn build_pages(
     covers: &Rc<CoverCache>,
     cfg: &bandoxyde::config::Config,
 ) -> Pages {
-    let locs = LocFilter::load(); // artist locations and tags (disk cache), shared by Collection, Wishlist and Feed
+    // Artist locations and tags, shared by Collection, Wishlist and Feed; the disk cache arrives with `Event::CachesLoaded`.
+    let locs = LocFilter::empty();
     let col_view = build_list_page(ListKind::Collection, covers.clone(), locs.clone(), cfg);
     let wish_view = build_list_page(ListKind::Wishlist, covers.clone(), locs.clone(), cfg);
     let pl_view = build_playlist_page(covers.clone(), login_requester(ev_tx), cfg);

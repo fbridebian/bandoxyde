@@ -78,7 +78,7 @@ fn build_result_row(item: &gtk::ListItem, row_menu: &RowMenu, play_row: &PlayRow
                 let r = obj.borrow::<ExplorerRow>();
                 (r.kind, r.url.clone(), r.title.clone())
             };
-            let action = play_row.borrow().clone();
+            let action = play_row.hook();
             if let (Some(f), true) = (action, bandcamp::is_https(&url)) {
                 f(kind, url, title);
             }
@@ -96,7 +96,7 @@ fn build_result_row(item: &gtk::ListItem, row_menu: &RowMenu, play_row: &PlayRow
         move |b| {
             let Some(item) = weak.upgrade() else { return };
             let Some(target) = xtarget_of(&item) else { return };
-            let menu = row_menu.borrow().clone();
+            let menu = row_menu.hook();
             if let Some(f) = menu {
                 f(b.upcast_ref::<gtk::Widget>(), None, b, target);
             }
@@ -115,7 +115,7 @@ fn build_result_row(item: &gtk::ListItem, row_menu: &RowMenu, play_row: &PlayRow
             let Some(item) = weak.upgrade() else { return };
             let Some(target) = xtarget_of(&item) else { return };
             let Some(widget) = g.widget() else { return };
-            let menu = row_menu.borrow().clone();
+            let menu = row_menu.hook();
             if let Some(f) = menu {
                 g.set_state(gtk::EventSequenceState::Claimed);
                 f(&widget, Some((x as i32, y as i32)), &more_btn, target);

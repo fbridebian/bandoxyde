@@ -43,6 +43,9 @@ Only run `cargo fmt --check`, `bash scripts/check-docs.sh` and `bash scripts/che
 
 ## Conventions
 - Everything is in English: comments, doc comments, interface messages, README. English typography (“ ”, …).
+- Error messages of the interface: a toast (`Event::Error`, the `Err` of a result event) is a sentence of its own, shown as it is, **without** an
+  “Error: ” prefix. Only a persistent label that replaces normal content starts with it (the status line of the Explorer, a failed playlist
+  row), because there nothing else says that it is an error.
 - **Target language: English**, for the whole project (test names included). No new comment, message or test name in French. Test names: in English,
   in `snake_case`, saying the expected behavior (`failed_address_blocked_until_the_delay_ends`). Code identifiers stay as they are
   in a test name (`find_local_track_with_several_index_keys_per_album`, `https`, `cookie`). A test that really queries Bandcamp starts with `network_` and carries

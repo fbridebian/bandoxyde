@@ -6,6 +6,18 @@ use crate::prelude::*;
 pub(super) fn on_bg_reads(ui: &Ui, ev: Event) {
     let Ui { toasts, ev_tx, pages: PageViews { col_view, wish_view, feed_view, .. }, .. } = ui;
     match ev {
+        Event::CachesLoaded(tables) => {
+            col_view.locs.merge_cached(tables);
+            for lv in [col_view, wish_view] {
+                if !lv.loc_query.borrow().is_empty() || !lv.tag_query.borrow().is_empty() {
+                    // Unknown values were filtered out: the ones that just arrived can only add matches.
+                    lv.filter.changed(gtk::FilterChange::LessStrict);
+                }
+                update_status(lv);
+            }
+            feed_view.loc_read();
+            feed_view.tag_read();
+        }
         Event::Location(origin, result) => {
             let locs = &col_view.locs; // same table for Collection and Wishlist
             match result {

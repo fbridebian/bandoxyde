@@ -102,7 +102,7 @@ pub(crate) enum Event {
         albums: Vec<offline::OfflineAlbum>,
         dir: std::path::PathBuf,
         /// Page URL → album root and folder, for all the reading roots, not only `dir`
-        /// (voir `offline::downloaded_pages`).
+        /// (see `offline::downloaded_pages`).
         downloaded: HashMap<String, offline::DownloadedPage>,
     },
     /// Result of saving the download folder (`choose_download_dir`): shown as a toast; a success re-reads the Downloads tab.
@@ -135,6 +135,8 @@ pub(crate) enum Event {
         result: Result<Vec<String>, String>,
     },
     ShowLogin,
+    /// Artist locations and item tags of the disk cache, read in a thread at startup (`wire_lists`).
+    CachesLoaded(CachedTables),
     /// Location of an artist (key = origin of their page) read in the background for the location filter
     /// of Collection / Wishlist: `Ok(None)` = page read with no displayed location, `Err` = network failure.
     Location(String, Result<Option<String>, String>),

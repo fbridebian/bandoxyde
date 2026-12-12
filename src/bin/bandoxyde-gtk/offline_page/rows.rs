@@ -9,7 +9,7 @@ fn more_button(menu: &OfflineMenu, target: OfflineTarget) -> gtk::Button {
     let btn = flat_icon_button("view-more-symbolic", "Actions (or right click on the row)");
     btn.set_valign(gtk::Align::Center);
     btn.connect_clicked(move |b| {
-        let open = menu.borrow().clone();
+        let open = menu.hook();
         if let Some(open) = open {
             open(b.upcast_ref::<gtk::Widget>(), None, b, target.clone());
         }
@@ -31,7 +31,7 @@ fn add_right_click(row: &impl IsA<gtk::Widget>, menu: OfflineMenu, more: gtk::Bu
                     return;
                 }
             }
-            let open = menu.borrow().clone();
+            let open = menu.hook();
             if let Some(open) = open {
                 g.set_state(gtk::EventSequenceState::Claimed);
                 open(&widget, Some((x as i32, y as i32)), &more, target.clone());

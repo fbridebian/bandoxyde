@@ -4,7 +4,7 @@ use anyhow::{bail, Result};
 use bandoxyde::discover;
 
 /// Splits the query from the optional genre filter (`a`, `t` or `b`) placed last:
-/// `["rock", "band", "a"]` donne (`"rock band"`, `"a"`).
+/// `["rock", "band", "a"]` gives (`"rock band"`, `"a"`).
 fn split_search_args(args: &[String]) -> (String, &str) {
     let mut parts: Vec<&str> = args.iter().map(String::as_str).collect();
     let mut filter = "";

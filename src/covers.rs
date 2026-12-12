@@ -92,6 +92,20 @@ fn read_local_in(path: impl AsRef<Path>, roots: &[PathBuf], max: u64) -> Result<
     Ok(bytes)
 }
 
+/// The bytes of a cover if they look like an image, an error otherwise (an HTML error page is not a cover).
+fn image_or_err(bytes: Vec<u8>) -> Result<Vec<u8>> {
+    if !looks_like_image(&bytes) {
+        bail!("not an image");
+    }
+    Ok(bytes)
+}
+
+/// Downloads the cover `url` (https only) without using or filling the cache: capped by `MAX_COVER_BYTES` and refused if it is not an
+/// image. For the `cover.jpg` saved with a downloaded album (`offline/download.rs`), which has the same guards as the cache.
+pub(crate) fn download_image(url: &str) -> Result<Vec<u8>> {
+    image_or_err(bandcamp::download_capped(url, MAX_COVER_BYTES)?)
+}
+
 /// Bytes of the cover `url`: local file (`file://`, in the download folders only, see `read_local_in`) or
 /// https address (any other address is refused), with a disk cache; a cover missing or corrupt in the cache is downloaded again.
 pub fn fetch(url: &str) -> Result<Vec<u8>> {
@@ -138,6 +152,13 @@ mod tests {
     }
 
     const JPEG: &[u8] = b"\xFF\xD8\xFF\xE0xxxxxxxxxxxx";
+
+    #[test]
+    fn only_an_image_is_kept_as_a_cover() {
+        assert_eq!(image_or_err(b"\xFF\xD8\xFF\xE0xxxxxxx".to_vec()).unwrap().len(), 11);
+        assert!(image_or_err(b"<html>error page</html>".to_vec()).is_err());
+        assert!(image_or_err(vec![]).is_err());
+    }
 
     #[test]
     fn local_cover_in_a_root_is_read() {

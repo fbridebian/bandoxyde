@@ -1,6 +1,17 @@
 use super::*;
 
 #[test]
+fn cover_address_built_from_an_identifier() {
+    use serde_json::json;
+    assert_eq!(art_url_from_id(&json!(123)).as_deref(), Some("https://f4.bcbits.com/img/a123_9.jpg"));
+    assert_eq!(art_url_from_id(&json!("456")).as_deref(), Some("https://f4.bcbits.com/img/a456_9.jpg"));
+    assert_eq!(art_url(&json!(7), ART_SIZE_FULL).as_deref(), Some("https://f4.bcbits.com/img/a7_16.jpg"));
+    for bad in [json!(""), json!("x/../y"), json!("12a"), json!(null), json!(true)] {
+        assert_eq!(art_url_from_id(&bad), None, "{bad}");
+    }
+}
+
+#[test]
 fn unique_page_addresses_without_duplicates_or_noise() {
     let urls = [
         "https://a.bandcamp.com/album/x",

@@ -27,10 +27,12 @@ fn decode_entities(raw: &str) -> String {
 }
 
 /// Extracts the value of an HTML attribute (between double quotes) and decodes
-/// the common entities. Enough for `data-tralbum`, whose JSON is escaped.
+/// the common entities. Enough for `data-tralbum`, whose JSON is escaped. The name must start the text or follow a
+/// whitespace: `src` does not match `data-src`.
 pub fn extract_attr(html: &str, name: &str) -> Option<String> {
     let needle = format!("{name}=\"");
-    let start = html.find(&needle)? + needle.len();
+    let at = html.match_indices(&needle).map(|(i, _)| i).find(|&i| i == 0 || html.as_bytes()[i - 1].is_ascii_whitespace())?;
+    let start = at + needle.len();
     let len = html[start..].find('"')?;
     Some(decode_entities(&html[start..start + len]))
 }
@@ -124,6 +126,16 @@ mod tests {
         assert_eq!(extract_attr(r#"<a href="x?a=1&amp;b=2">"#, "href").as_deref(), Some("x?a=1&b=2"));
         assert_eq!(extract_attr(r#"<a href="x">"#, "src"), None);
         assert_eq!(extract_attr_after(r#"<i src="no"><img src="yes">"#, "<img", "src").as_deref(), Some("yes"));
+    }
+
+    #[test]
+    fn attribute_name_must_start_a_word() {
+        // `data-src` and `srcset` do not answer for `src`; the real one is found after them.
+        assert_eq!(extract_attr(r#"<img data-src="lazy" src="real">"#, "src").as_deref(), Some("real"));
+        assert_eq!(extract_attr(r#"<img data-src="lazy">"#, "src"), None);
+        assert_eq!(extract_attr("<a\n\thref=\"x\">", "href").as_deref(), Some("x")); // newline or tab before the name
+        assert_eq!(extract_attr(r#"src="first""#, "src").as_deref(), Some("first")); // at the very start
+        assert_eq!(extract_attr(r#"<a data-href="no">"#, "href"), None);
     }
 
     #[test]

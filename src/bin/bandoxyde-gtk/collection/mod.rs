@@ -8,7 +8,8 @@
 //! - `tree.rs`: grouping by artist and artists → items tree (`Group`, `Node`, `PlayArtist`);
 //! - `rows.rs`: list rows (widget factory, context menu target);
 //! - `workers.rs`: background readers of locations and tags (threads, disk cache; `BgRead`, `LocFilter`, `sync_locations`,
-//!   `sync_tags`); they read the keys of Collection, Wishlist and Feed, into a single table. Their “permanent failure” test,
+//!   `sync_tags`); they read the keys of Collection, Wishlist and Feed, into a single table. The disk cache of that table is read in a
+//!   thread at startup (`read_cached_tables`, then `LocFilter::merge_cached` on `Event::CachesLoaded`): the interface is built with empty tables. Their “permanent failure” test,
 //!   `is_permanent_page_error`, is in `common.rs`.
 //!
 //! `filters`, `tree`, `view` and `workers` are re-exported by glob (`pub(crate) use x::*;`), then this module by `prelude.rs`: the list

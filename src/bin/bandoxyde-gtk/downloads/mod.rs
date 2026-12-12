@@ -18,7 +18,7 @@
 //! chained in one place only: `download_one`.
 //!
 //! Two files: `mod.rs` (here: entry points, confirmations, lock, banner) and `batch.rs` (background thread `run_batch`, `download_one`,
-//! bilan `BatchSummary`).
+//! the `BatchSummary` summary).
 
 mod batch;
 #[cfg(test)]

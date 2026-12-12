@@ -597,11 +597,21 @@ fn corrupt_index_set_aside_before_rewriting() {
     assert_eq!(aside.len(), 1);
     assert!(aside[0].file_name().unwrap().to_string_lossy().starts_with("index.json.corrupt-"));
     assert_eq!(fs::read(&aside[0]).unwrap(), b"{ not json");
-    // Valide : relu tel quel.
+    // Valid: re-read as is.
     let mut idx = Index::default();
     idx.albums.insert("u".into(), IndexEntry { dir: root.join("d"), title: "T".into(), artist: "A".into(), at: 1, tracks: 1, expected: 0 });
     save_index(&root, &idx).unwrap();
     assert_eq!(load_index_for_update(&root).unwrap().albums.len(), 1);
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn index_that_is_not_an_ordinary_file_is_neither_read_nor_replaced() {
+    let root = own_temp_dir("index-not-a-file");
+    fs::create_dir_all(root.join("index.json")).unwrap(); // a folder where the file should be
+    assert!(load_index(&root).albums.is_empty());
+    assert!(load_index_for_update(&root).is_err());
+    assert!(root.join("index.json").is_dir(), "refused, not set aside");
     let _ = fs::remove_dir_all(&root);
 }
 

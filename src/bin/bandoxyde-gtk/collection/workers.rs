@@ -39,18 +39,40 @@ pub(crate) struct LocFilter {
     pub(crate) tag_read: BgRead,
 }
 
+/// Locations (origin → (displayed, normalized)) and tags (item address → normalized tags) of the disk cache, ready for `merge_cached`.
+pub(crate) type CachedTables = (HashMap<String, (String, String)>, HashMap<String, String>);
+
+/// Reads the disk cache (`locations.json`, `tags.json`) and normalizes it for the search. It reads the disk: never in the GTK thread
+/// (`wire_lists` runs it in a thread and the result comes back as `Event::CachesLoaded`).
+pub(crate) fn read_cached_tables() -> CachedTables {
+    let map = locations::load()
+        .into_iter()
+        .map(|(k, v)| {
+            let folded = text::fold(&v);
+            (k, (v, folded))
+        })
+        .collect();
+    let tags = tags::load().into_iter().map(|(k, v)| (k, fold_tags(&v))).collect();
+    (map, tags)
+}
+
 impl LocFilter {
-    /// Table initiale = cache disque (`~/.cache/bandoxyde/locations.json`).
-    pub(crate) fn load() -> Rc<LocFilter> {
-        let map = locations::load()
-            .into_iter()
-            .map(|(k, v)| {
-                let folded = text::fold(&v);
-                (k, (v, folded))
-            })
-            .collect();
-        let tags = tags::load().into_iter().map(|(k, v)| (k, fold_tags(&v))).collect();
-        Rc::new(LocFilter::new(map, tags))
+    /// Empty tables: the interface is built without reading the disk, the cache arrives with `merge_cached` (an unknown value is
+    /// “not read yet”: the filters let nothing through until then).
+    pub(crate) fn empty() -> Rc<LocFilter> {
+        Rc::new(LocFilter::new(HashMap::new(), HashMap::new()))
+    }
+
+    /// Adds the tables read from the disk cache without replacing what a background read has already put in.
+    pub(crate) fn merge_cached(&self, (locations, tags): CachedTables) {
+        let mut map = self.map.borrow_mut();
+        for (key, value) in locations {
+            map.entry(key).or_insert(value);
+        }
+        let mut table = self.tags.borrow_mut();
+        for (key, value) in tags {
+            table.entry(key).or_insert(value);
+        }
     }
 
     /// Given table (locations: artist origin → (location, normalized location); tags: item address → normalized tags),

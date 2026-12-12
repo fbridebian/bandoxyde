@@ -1,6 +1,6 @@
 //! Menus of the Collection, Wishlist and Explorer rows: albums, artists whose albums are known, Explorer artists.
 
-use super::{show_add_popover, with_artist_urls, Menu, MenuCtx};
+use super::{show_add_popover, Menu, MenuCtx};
 use crate::prelude::*;
 
 /// Entries of an album or track menu.
@@ -116,62 +116,34 @@ pub(super) fn fill_remote_artist_menu(ctx: &MenuCtx, menu: &Menu<'_>, name: Stri
     let MenuCtx { ui, load_artist, enqueue, .. } = ctx.clone();
     let Ui { state, ev_tx, .. } = ui.clone();
     let more = menu.more.clone();
-    menu.item(
+    menu.remote_artist_item(
         "Play all the albums",
+        &name,
+        &url,
         glib::clone!(
             #[strong]
             load_artist,
             #[strong]
-            ev_tx,
-            #[strong]
             name,
-            #[strong]
-            url,
-            move || {
-                with_artist_urls(
-                    name.clone(),
-                    url.clone(),
-                    ev_tx.clone(),
-                    glib::clone!(
-                        #[strong]
-                        load_artist,
-                        #[strong]
-                        name,
-                        move |urls| load_artist(name, urls)
-                    ),
-                );
-            }
+            move |urls| load_artist(name.clone(), urls)
         ),
     );
-    menu.item(
+    menu.remote_artist_item(
         "Add to the queue",
+        &name,
+        &url,
         glib::clone!(
             #[strong]
             enqueue,
             #[strong]
-            ev_tx,
-            #[strong]
             name,
-            #[strong]
-            url,
-            move || {
-                with_artist_urls(
-                    name.clone(),
-                    url.clone(),
-                    ev_tx.clone(),
-                    glib::clone!(
-                        #[strong]
-                        enqueue,
-                        #[strong]
-                        name,
-                        move |urls| enqueue(name, urls)
-                    ),
-                );
-            }
+            move |urls| enqueue(name.clone(), urls)
         ),
     );
-    menu.item(
+    menu.remote_artist_item(
         "Add to a local playlist…",
+        &name,
+        &url,
         glib::clone!(
             #[strong]
             more,
@@ -181,48 +153,22 @@ pub(super) fn fill_remote_artist_menu(ctx: &MenuCtx, menu: &Menu<'_>, name: Stri
             state,
             #[strong]
             name,
-            #[strong]
-            url,
-            move || {
-                let show = glib::clone!(
-                    #[strong]
-                    more,
-                    #[strong]
-                    ev_tx,
-                    #[strong]
-                    state,
-                    #[strong]
-                    name,
-                    move |urls: Vec<String>| {
-                        let label = format!("{} album(s) by {name}", urls.len());
-                        show_add_popover(&more, urls, &label, &ev_tx, &state);
-                    }
-                );
-                with_artist_urls(name.clone(), url.clone(), ev_tx.clone(), show);
+            move |urls: Vec<String>| {
+                let label = format!("{} album(s) by {name}", urls.len());
+                show_add_popover(&more, urls, &label, &ev_tx, &state);
             }
         ),
     );
-    menu.item(
+    menu.remote_artist_item(
         "Download all the albums (mp3)",
+        &name,
+        &url,
         glib::clone!(
             #[strong]
             ui,
             #[strong]
-            ev_tx,
-            #[strong]
             name,
-            #[strong]
-            url,
-            move || {
-                let confirm = glib::clone!(
-                    #[strong]
-                    ui,
-                    #[strong]
-                    name,
-                    move |urls: Vec<String>| confirm_artist_download(&ui, &name, urls)
-                );
-                with_artist_urls(name.clone(), url.clone(), ev_tx.clone(), confirm);
-            }
+            move |urls: Vec<String>| confirm_artist_download(&ui, &name, urls)
         ),
     );
     let page = bandcamp::origin_of(&url);

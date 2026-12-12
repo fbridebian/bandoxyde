@@ -2,7 +2,7 @@
 //!
 //! First the system keyring (Secret Service: GNOME Keyring, KWallet, KeePassXC…).
 //! If it is not available, fall back to a file readable only by the user
-//! (`~/.config/bandoxyde/identity`, droits 0600).
+//! (`~/.config/bandoxyde/identity`, mode 0600).
 //!
 //! On read, the file takes precedence over the keyring: `save` deletes it each time the write to the keyring succeeds, so a
 //! file that is present is always more recent than what the keyring holds (a login made while the keyring was

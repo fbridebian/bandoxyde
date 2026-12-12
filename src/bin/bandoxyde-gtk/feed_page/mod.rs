@@ -250,7 +250,7 @@ impl FeedView {
                 text.push_str(&if unreadable > 0 {
                     format!(" · tags read: {known}/{all} ({unreadable} unreadable)")
                 } else {
-                    format!(" · tags lus : {known}/{all}")
+                    format!(" · tags read: {known}/{all}")
                 });
             }
         }

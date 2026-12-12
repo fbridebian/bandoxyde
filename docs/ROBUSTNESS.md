@@ -10,6 +10,8 @@ Safeguards of the core and the interface, to reread before touching the network,
   until the new track is ready; a new request, a stop or a new queue abandons the pending request (its
   result, when it arrives, is ignored). Local tracks (even on a NAS) go through the same loading: a local track that was not
   pre-downloaded therefore starts with a very short delay.
+- **No sound output at launch** (sound server not started yet): the person is told, the audio thread stays alive and opens the player again at
+  each next command (`audio_thread`), so that the application does not have to be restarted.
 - If a track's download fails (expired signed URL…), the current playback is not interrupted. If the album is downloaded, the track is played from disk; otherwise the app rereads the track's
   original page (once) to get a fresh address, with your cookie if you are logged in. If that fails too, the
   track is **skipped** (reported) and the next one is tried: skipping works in every mode (normal, shuffle, repeat).
@@ -29,9 +31,10 @@ Safeguards of the core and the interface, to reread before touching the network,
   “Open on Bandcamp” entry of the menus only accept https. **Local covers** (`file://`, downloaded albums): only read from the
   known download folders (symbolic links resolved), ordinary files of less than `MAX_COVER_BYTES` (`covers.rs`) that
   look like an image: a modified `album.json` (shared folder, NAS) cannot make another file be read. Remote covers are
-  read with the same cap (`bandcamp::download_capped`), not with that of an audio stream. **Local tracks**: same guards (`fsutil::read_file_in`: known download
+  read with the same cap (`bandcamp::download_capped`), not with that of an audio stream, and so is the `cover.jpg` saved with a downloaded
+  album (`covers::download_image`: capped, refused if it is not an image). **Local tracks**: same guards (`fsutil::read_file_in`: known download
   folders, symbolic links resolved, ordinary file, never a pipe or `/dev/zero`), with `MAX_DOWNLOAD_BYTES` as the cap
-  (a downloaded mp3 must stay playable); the `album.json` itself is read with a cap (`MAX_ALBUM_JSON_BYTES`, `offline/paths.rs`).
-- HTTP redirects followed by hand (the cookie is never sent outside bandcamp.com); a relative redirect address (`/x`, `x`, `//host/x`) is resolved against the original page.
+  (a downloaded mp3 must stay playable); the `album.json` itself is read with a cap (`MAX_ALBUM_JSON_BYTES`, `offline/paths.rs`), and so is the download index `index.json` (`MAX_INDEX_BYTES`, `offline/index.rs`): too large or not an ordinary file, it reads as an empty index, and a modification is refused instead of overwriting it.
+- HTTP redirects followed by hand (the cookie is never sent outside bandcamp.com); a relative redirect address (`/x`, `x`, `//host/x`) is resolved against the original page. The audio and cover streams follow them by hand too (`get_stream`, no cookie): every address, not only the first, must be https, so an answer that leads to `http://` is refused.
 - An unreadable or hand-edited disk cache never crashes the app (clean fallback).
 - Release: `lto`, `strip`, `opt-level = 3`, `codegen-units = 1`.

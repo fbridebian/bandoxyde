@@ -22,7 +22,7 @@ pub(crate) fn spawn_events(ev_tx: &async_channel::Sender<Event>, work: impl FnOn
 /// Like `spawn_event`, for a thread that releases a logical lock of the interface (`syncing`, `loading`…) on receiving the end
 /// event: it always goes out, even if `work` panics (`DoneGuard`, with `INTERNAL_ERROR` as the cause). `end` turns the result
 /// of `work` (or this error) into the end event. Intermediate events (progress) go through a clone of `ev_tx` captured
-/// par `work`.
+/// by `work`.
 pub(crate) fn spawn_guarded<T: Send + 'static>(
     ev_tx: &async_channel::Sender<Event>,
     end: impl FnOnce(Result<T, String>) -> Event + Send + 'static,

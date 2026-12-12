@@ -57,9 +57,14 @@ for c in $readme; do
 done
 
 # 4. Language: no French left ---------------------------------------------------------------------------------------------------------
-if hits=$(grep -rnwE '(les|des|une|est|pour|dans|avec|sont|nous|vous|cette|aussi|mais|donc|chaque|tapez|cliquez|utilisez|votre|vos)' \
-  src "${DOCS[@]}" scripts 2>/dev/null | grep -v 'scripts/check-docs.sh'); then
+if hits=$(grep -rnwE '(les|des|une|est|pour|dans|avec|sont|nous|vous|cette|aussi|mais|donc|chaque|tapez|cliquez|utilisez|votre|vos|donne|donnent|voir|droits|reste|bilan|lus|ecriture|fichier|fichiers|dossier|dossiers|erreur|erreurs|beaucoup|relu|sortie|contenu|initiale)' \
+  src "${DOCS[@]}" scripts data 2>/dev/null | grep -v 'scripts/check-docs.sh'); then
   echo "$hits" | while IFS= read -r l; do echo "✗ French text: $l"; done
+  status=1
+fi
+# French typography in a comment (a space before a colon or a semicolon): English writes “word: word”.
+if hits=$(grep -rnE '^[[:space:]]*//[!/]?.*[[:alnum:]`)] [:;]([[:space:]]|$)' src); then
+  echo "$hits" | while IFS= read -r l; do echo "✗ French spacing before a colon or semicolon: $l"; done
   status=1
 fi
 

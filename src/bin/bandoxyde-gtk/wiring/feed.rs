@@ -9,14 +9,14 @@ use crate::prelude::*;
 pub(crate) fn wire_feed(ui: &Ui, act: &Actions) {
     let Ui { pages: PageViews { feed_view, view_stack, .. }, .. } = ui.clone();
     let Actions { load_url, request_feed, .. } = act.clone();
-    *feed_view.row_menu.borrow_mut() = Some(make_row_menu(ui, act));
+    feed_view.row_menu.set_hook(make_row_menu(ui, act));
     // ▶: stories are albums or tracks, never artists.
     let play_row: Rc<dyn Fn(ItemKind, String, String)> = Rc::new(glib::clone!(
         #[strong]
         load_url,
         move |_: ItemKind, url: String, _: String| load_url(url)
     ));
-    *feed_view.play_row.borrow_mut() = Some(play_row);
+    feed_view.play_row.set_hook(play_row);
     // Click on a row: playback.
     feed_view.view.connect_activate(glib::clone!(
         #[strong]

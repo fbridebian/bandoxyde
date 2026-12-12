@@ -24,7 +24,7 @@ pub(crate) enum LocalAction {
 }
 
 /// Executor of `LocalAction`s, set afterwards by `wire_playlists` (it needs the `Actions`, built after the page).
-pub(crate) type LocalActionHook = Rc<RefCell<Option<Rc<dyn Fn(LocalAction)>>>>;
+pub(crate) type LocalActionHook = LateHook<Rc<dyn Fn(LocalAction)>>;
 
 /// Runs `action`. `download_local`: download of the albums of a local playlist (`Actions::download_local`). Operations on
 /// the JSON file go through `run_local` (background thread); only a success re-reads the playlists (see `Event::Local`).

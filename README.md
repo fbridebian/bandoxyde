@@ -84,7 +84,7 @@ Notes:
     bandoxyde-gtk                                        # graphical interface (or target/release/bandoxyde-gtk before installing)
     bandoxyde https://artist.bandcamp.com/album/name     # terminal version
 
-Terminal client commands (type then Enter): `p` pause · `n` next · `b` previous · `s` shuffle · `r` repeat · `+`/`-` volume · `l` list · `3` go to track 3 · `q` quit
+Terminal client commands (type then Enter; Enter alone also toggles pause): `p` pause · `n` next · `b` previous · `s` shuffle · `r` repeat · `+`/`-` volume · `l` list · `l <text>` search the list · `3` go to track 3 · `q` quit
 
 ## Interface features
 - Clickable/draggable progress bar (seeking within the track), elapsed / total time
@@ -96,7 +96,7 @@ Terminal client commands (type then Enter): `p` pause · `n` next · `b` previou
   | Key | Action |
   |---|---|
   | **Space** | play / pause (no effect in a text field, where it types a space; on a button, it activates it) |
-  | **Ctrl+F** | puts the cursor in the search of the displayed tab (queue, Collection, Wishlist, Playlists, Downloads; Explorer: the header field) |
+  | **Ctrl+F** | puts the cursor in the search of the displayed tab (queue, Feed, Collection, Wishlist, Playlists, Downloads; Explorer: the header field) |
   | **Esc** | clears the search and the Tag / Location filters of the displayed tab; with nothing to clear, keeps its usual role (closing a popover, a dialog) |
   | **Ctrl+1 … Ctrl+7** | Player, Explorer, Feed, Collection, Wishlist, Playlists, Downloads (physical keys of the digit row: works on AZERTY without Shift) |
   | **Ctrl+S** / **Ctrl+R** | shuffle / repeat |
@@ -170,8 +170,10 @@ Seven tabs (Ctrl+1 … Ctrl+7). The detail of each one (buttons, filters, contex
   Even when the queue comes from the network (online click in Collection/Explorer), **each track is first looked up on disk** at the time it is
   played (download index, by page address or by album then track title): a downloaded album stays playable if the connection drops
   or if the stream address has expired.
-- **Offline cache of the logged-in account**: the lists (collection/wishlist/playlists) are already in the disk cache
-  and stay browsable without a connection; after each successful sync, the app pre-downloads in the background
+- **Offline cache of the logged-in account**: the Collection and Wishlist lists are in the disk cache (the account's playlists are not) and
+  stay browsable if the connection drops **after the session has been checked in the same run**. At a launch without a connection the
+  session cannot be checked: the Feed, Collection and Wishlist tabs then stay hidden (Explorer, Playlists and Downloads remain usable).
+  After each successful sync, the app pre-downloads in the background
   the album infos and covers (up to `DEFAULT_PREFETCH_MAX` items per list, once per session). In the CLI:
   `bandoxyde offline [--max N]`.
 
@@ -188,7 +190,7 @@ Seven tabs (Ctrl+1 … Ctrl+7). The detail of each one (buttons, filters, contex
     bandoxyde playlists [--count N]   # playlists of the connected account (private + public), `DEFAULT_PLAYLISTS_COUNT` by default (`main.rs`)
     bandoxyde feed [--pages N] [--raw]   # account feed: new releases and suggestions, `DEFAULT_FEED_PAGES` page by default (`main.rs`); --raw: raw response (diagnostics)
     bandoxyde playlist <url>   # play a playlist (cookie required if private; public = playable without a login)
-    bandoxyde local            # list the local playlists
+    bandoxyde local            # list the local playlists (`local list` and `local ls` do the same)
     bandoxyde local new <name>  # create a local playlist
     bandoxyde local add <name> <url>   # add a track (/track/…) or an album (/album/…) — playlist created if missing
     bandoxyde local rm <name> <url|n>  # remove an entry

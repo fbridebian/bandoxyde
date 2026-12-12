@@ -44,14 +44,15 @@ pub(super) fn connect_debounced_sync(
 /// Collection and Wishlist: refresh and click on a row.
 pub(crate) fn wire_lists(ui: &Ui, act: &Actions) {
     let ui = ui.clone(); // owned value: `glib::clone!` does not apply to a reference
+    spawn_event(&ui.ev_tx, || Event::CachesLoaded(read_cached_tables())); // locations and tags of the disk cache, off the GTK thread
     let Ui { pages: PageViews { col_view, wish_view, .. }, .. } = ui.clone();
     let Actions { load_url, load_artist, request, .. } = act.clone();
     let row_menu = make_row_menu(&ui, act); // context menu (right click / ⋮) of the rows
     for lv in [col_view, wish_view] {
         let kind = lv.kind;
-        *lv.row_menu.borrow_mut() = Some(row_menu.clone());
+        lv.row_menu.set_hook(row_menu.clone());
         // ▶ button of the artist rows.
-        *lv.play_artist.borrow_mut() = Some(load_artist.clone());
+        lv.play_artist.set_hook(load_artist.clone());
         // “Location” and “Tag” fields: missing values are read in the background (see `sync_locations` and `sync_tags`).
         // These handlers are connected after those of `build_list_page`, which have already updated the query.
         connect_debounced_sync(&lv.loc, &ui, sync_locations);
@@ -98,7 +99,7 @@ pub(crate) fn wire_lists(ui: &Ui, act: &Actions) {
 pub(crate) fn wire_offline(ui: &Ui) {
     let ui = ui.clone(); // owned value: `glib::clone!` does not apply to a reference
     let offline_view = ui.pages.offline_view.clone();
-    *offline_view.menu.borrow_mut() = Some(make_offline_menu(&ui));
+    offline_view.menu.set_hook(make_offline_menu(&ui));
     offline_view.change_btn.connect_clicked(glib::clone!(
         #[strong]
         ui,
@@ -112,9 +113,9 @@ pub(crate) fn wire_playlists(ui: &Ui, act: &Actions) {
     let ui = ui.clone(); // owned value: `glib::clone!` does not apply to a reference
     let Ui { ev_tx, pages: PageViews { pl_view, .. }, .. } = ui.clone();
     let Actions { load_playlist, load_playlist_tracks, request_playlists, download_playlist, play_local, download_local, .. } = act.clone();
-    *pl_view.load_tracks.borrow_mut() = Some(load_playlist_tracks);
-    *pl_view.download_playlist.borrow_mut() = Some(download_playlist);
-    *pl_view.local_hook.borrow_mut() = Some(Rc::new(glib::clone!(
+    pl_view.load_tracks.set_hook(load_playlist_tracks);
+    pl_view.download_playlist.set_hook(download_playlist);
+    pl_view.local_hook.set_hook(Rc::new(glib::clone!(
         #[strong]
         ui,
         move |action: LocalAction| handle_local_action(&ui, &download_local, action)

@@ -14,7 +14,7 @@
 //! With the old API, location and period are not reliable server parameters (tested):
 //! they are filtered client-side on each item's `location_text` and `publish_date`.
 //!
-//! Contenu :
+//! Contents:
 //! - here: sorts and time windows, dates, `DiscoverParams` / `DiscoverItem` / `DiscoverPage`, the old API (`discover`,
 //!   `parse_discover`) and client-side filtering (`item_matches`);
 //! - `search.rs`: global search and an artist's albums (`SearchHit`);
@@ -24,8 +24,7 @@
 //! The public names of the submodules are re-exported explicitly below: a new public name must be added to the matching
 //! `pub use` list, otherwise it stays invisible outside the module.
 
-use crate::bandcamp::{self, json_text, Release};
-use crate::playlists::art_url_from_id;
+use crate::bandcamp::{self, art_url_from_id, json_text, Release};
 use anyhow::{anyhow, Result};
 use serde_json::Value;
 
@@ -67,7 +66,7 @@ pub fn release_epoch(r: &Release) -> i64 {
     days_from_civil(r.year as i64, r.month, r.day) * 86_400
 }
 
-/// Minimal percent-encoding (the discover tag is a slug, but let's be safe).
+/// Minimal percent-encoding (genre, sort and tag are slugs, but they are typed by the person: let's be safe).
 fn urlencode(s: &str) -> String {
     let mut out = String::new();
     for b in s.bytes() {
@@ -102,7 +101,7 @@ impl Default for DiscoverParams {
     }
 }
 
-/// Un item discover.
+/// A discover item.
 #[derive(Debug, Clone)]
 pub struct DiscoverItem {
     pub title: String,
@@ -139,17 +138,23 @@ fn url_from_hints(it: &Value) -> Option<String> {
 
 /// Call to the old discover API (public, no cookie).
 pub fn discover(p: &DiscoverParams) -> Result<DiscoverPage> {
-    let mut url = format!("https://bandcamp.com/api/discover/2/get?s={}&p={}&f=all", p.sort, p.page);
+    let raw = bandcamp::get_json(&discover_url(p))?;
+    parse_discover(&raw, p.page)
+}
+
+/// Address of the old discover API for `p`. `sort`, `genre` and `tag` are passed through `urlencode`: they come from the
+/// terminal (`bandoxyde discover <genre>`) or from the interface, and must not be able to add parameters.
+fn discover_url(p: &DiscoverParams) -> String {
+    let mut url = format!("https://bandcamp.com/api/discover/2/get?s={}&p={}&f=all", urlencode(&p.sort), p.page);
     if p.genre != "all" && !p.genre.is_empty() {
-        url.push_str(&format!("&g={}", p.genre));
+        url.push_str(&format!("&g={}", urlencode(&p.genre)));
     }
     // No `w` here: the only reliable server values are 0/90/365, otherwise total=0.
     // The period (window_days) is filtered client-side in `item_matches`.
     if !p.tag.is_empty() {
         url.push_str(&format!("&t={}", urlencode(&p.tag)));
     }
-    let raw = bandcamp::get_json(&url)?;
-    parse_discover(&raw, p.page)
+    url
 }
 
 /// Parses the response of `discover/2/get` (`items[]`, `total_count`).
@@ -205,6 +210,18 @@ pub fn item_matches(it: &DiscoverItem, location_query: &str, max_age_days: u32, 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn discover_address_encodes_what_the_person_types() {
+        let plain = DiscoverParams { genre: "hip-hop-rap".into(), tag: "lo fi".into(), page: 2, ..DiscoverParams::default() };
+        assert_eq!(discover_url(&plain), "https://bandcamp.com/api/discover/2/get?s=top&p=2&f=all&g=hip-hop-rap&t=lo%20fi");
+        let hostile = DiscoverParams { genre: "rock&p=99".into(), sort: "top#x".into(), ..DiscoverParams::default() };
+        let url = discover_url(&hostile);
+        assert!(url.contains("&g=rock%26p%3D99"), "{url}");
+        assert!(url.contains("?s=top%23x&"), "{url}");
+        assert_eq!(url.matches("&p=").count(), 1, "{url}"); // no parameter added by the genre
+        assert!(!discover_url(&DiscoverParams::default()).contains("&g=")); // "all": no genre parameter
+    }
 
     #[test]
     fn known_civil_dates() {

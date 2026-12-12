@@ -18,7 +18,7 @@ pub(crate) struct ExplorerRow {
 }
 
 /// Action of a row's ▶ button: (kind, address, title). Set afterwards by `wire_explorer`.
-pub(crate) type PlayRow = Rc<RefCell<Option<Rc<dyn Fn(ItemKind, String, String)>>>>;
+pub(crate) type PlayRow = LateHook<Rc<dyn Fn(ItemKind, String, String)>>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ExplorerMode {

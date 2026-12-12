@@ -1,6 +1,6 @@
 //! Context menu of the Collection and Wishlist rows (right click or ⋮ button): play, add to the queue,
 //! add to a local playlist, add to / remove from the wishlist, download (one album, or all those of an artist:
-//! voir `downloads`),
+//! see `downloads`),
 //! open on Bandcamp — without going through the player. In the Explorer, an artist row's menu does the same,
 //! but their albums are first looked up on Bandcamp (in the background) when the chosen action runs.
 //! The menu of the Downloads tab's rows (`make_offline_menu`) is here too: same actions on albums already on disk
@@ -10,7 +10,7 @@
 //! `item`, `separator` and the common entries `add_to_local_playlist` / `open_on_bandcamp`) and the common helpers, then
 //! `make_row_menu` and `make_offline_menu`. The contents of the menus are in two submodules:
 //! - `remote.rs`: albums and artists of Collection, Wishlist and Explorer (`fill_album_menu`, `fill_artist_menu`,
-//!   `fill_remote_artist_menu`) ;
+//!   `fill_remote_artist_menu`);
 //! - `downloaded.rs`: albums and artists of the Downloads tab (`fill_offline_album_menu`, `fill_offline_artist_menu`).
 
 use crate::prelude::*;
@@ -45,7 +45,7 @@ pub(crate) enum RowTarget {
 pub(crate) type MenuFn = Rc<dyn Fn(&gtk::Widget, Option<(i32, i32)>, &gtk::Button, RowTarget)>;
 
 /// Row menu action. Set afterwards by `wire_lists` (like `PlayArtist`).
-pub(crate) type RowMenu = Rc<RefCell<Option<MenuFn>>>;
+pub(crate) type RowMenu = LateHook<MenuFn>;
 
 /// What the menu of a Downloads tab row is about: an album, or all the downloaded albums of an artist.
 #[derive(Clone)]
@@ -58,7 +58,7 @@ pub(crate) enum OfflineTarget {
 pub(crate) type OfflineMenuFn = Rc<dyn Fn(&gtk::Widget, Option<(i32, i32)>, &gtk::Button, OfflineTarget)>;
 
 /// Action of the Downloads tab rows' menu. Set afterwards by `wire_offline` (like `RowMenu`).
-pub(crate) type OfflineMenu = Rc<RefCell<Option<OfflineMenuFn>>>;
+pub(crate) type OfflineMenu = LateHook<OfflineMenuFn>;
 
 /// Detaches a popover from its parent once closed (otherwise each opening would leave one attached to the row).
 pub(crate) fn unparent_when_closed(pop: &gtk::Popover) {
@@ -105,6 +105,17 @@ impl Menu<'_> {
         let Ui { ev_tx, state, .. } = self.ui.clone();
         let (more, label) = (self.more.clone(), label.to_string());
         self.item("Add to a local playlist…", move || show_add_popover(&more, urls.clone(), &label, &ev_tx, &state));
+    }
+
+    /// An entry of the menu of an Explorer artist (`name`, whose page is `url`): the click looks up their albums (`with_artist_urls`:
+    /// network, in the background, with a message) then runs `f` with their addresses, on the interface thread.
+    fn remote_artist_item(&self, label: &str, name: &str, url: &str, f: impl Fn(Vec<String>) + 'static) {
+        let ev_tx = self.ui.ev_tx.clone();
+        let (name, url, f) = (name.to_string(), url.to_string(), Rc::new(f));
+        self.item(label, move || {
+            let f = f.clone();
+            with_artist_urls(name.clone(), url.clone(), ev_tx.clone(), move |urls| f(urls));
+        });
     }
 
     /// “Open on Bandcamp”: opens `uri` in the default browser.
@@ -187,7 +198,7 @@ fn with_artist_urls(name: String, url: String, ev_tx: async_channel::Sender<Even
                 let _ = ev_tx.try_send(Event::Info(format!("No album found for “{name}”.")));
             }
             Some(Err(msg)) => {
-                let _ = ev_tx.try_send(Event::Error(format!("Error: {msg}")));
+                let _ = ev_tx.try_send(Event::Error(msg));
             }
             None => {}
         },

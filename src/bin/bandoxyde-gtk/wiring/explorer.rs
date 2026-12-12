@@ -46,7 +46,7 @@ fn wire_explorer_rows(ui: &Ui, act: &Actions) {
         ..
     } = ui.clone();
     let Actions { load_url, request_artist, .. } = act.clone();
-    *explorer_view.row_menu.borrow_mut() = Some(make_row_menu(ui, act));
+    explorer_view.row_menu.set_hook(make_row_menu(ui, act));
     // ▶ of the rows: album / track -> playback; artist -> we first read the list of their releases (network,
     // in the background), then `Event::ArtistUrls` starts the playback of the whole queue.
     let play_row: Rc<dyn Fn(ItemKind, String, String)> = Rc::new(glib::clone!(
@@ -68,7 +68,7 @@ fn wire_explorer_rows(ui: &Ui, act: &Actions) {
             });
         }
     ));
-    *explorer_view.play_row.borrow_mut() = Some(play_row);
+    explorer_view.play_row.set_hook(play_row);
     // Click on a row: album/track -> playback; artist -> list of their releases.
     explorer_view.view.connect_activate(glib::clone!(
         #[strong]

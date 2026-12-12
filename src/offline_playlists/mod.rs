@@ -10,7 +10,7 @@
 //! - here: `LocalEntry` / `LocalPlaylist` / `LocalDb`, reading the file (`load`; its writing is private and goes through `ops.rs`,
 //!   under lock), `album_urls`;
 //! - `ops.rs`: create, add, remove, move, rename and read (`create`, `add_entry`, `add_entries`, `remove_entry`, `move_entry`,
-//!   `move_playlist`, `remove_playlist`, `rename`, `get`) ;
+//!   `move_playlist`, `remove_playlist`, `rename`, `get`);
 //! - `resolve.rs`: `entry_from_url` (page → entry) and `load_as_album` (playlist → playable tracks, pages reloaded in parallel).
 
 use crate::bandcamp::{self, ItemKind};

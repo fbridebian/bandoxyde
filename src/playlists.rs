@@ -10,7 +10,7 @@
 //! These endpoints are not officially documented: they may change.
 
 use crate::account::Account;
-use crate::bandcamp::{self, json_text, Album, AlbumInfo, Track};
+use crate::bandcamp::{self, art_url_from_id, json_text, Album, AlbumInfo, Track};
 use anyhow::{anyhow, Context, Result};
 use serde_json::Value;
 
@@ -42,16 +42,6 @@ pub struct Playlist {
     pub description: Option<String>,
     pub art_url: Option<String>,
     pub tracks: Vec<Track>,
-}
-
-/// Cover URL from a Bandcamp `art_id`/`imageId` (size 9 = 350 px).
-pub fn art_url_from_id(id: &serde_json::Value) -> Option<String> {
-    let id = match id {
-        Value::Number(n) => n.to_string(),
-        Value::String(s) if !s.is_empty() && s.chars().all(|c| c.is_ascii_digit()) => s.clone(),
-        _ => return None,
-    };
-    Some(format!("https://f4.bcbits.com/img/a{id}_9.jpg"))
 }
 
 /// Parses the response of `fan_collection/1/playlists`.
@@ -271,14 +261,7 @@ mod tests {
     #[ignore = "network: cargo test -- --ignored"]
     fn network_public_playlists() {
         // Network required (ignored by default): public list (without a cookie) of a known fan.
-        let raw = ureq::post(PLAYLISTS_URL)
-            .set("User-Agent", "Mozilla/5.0")
-            .set("Accept", "application/json")
-            .set("Content-Type", "application/json")
-            .send_string(r#"{"page_fan_id":4498338,"page_size":20,"query":""}"#)
-            .unwrap()
-            .into_string()
-            .unwrap();
+        let raw = bandcamp::post_json(PLAYLISTS_URL, r#"{"page_fan_id":4498338,"page_size":20,"query":""}"#).unwrap();
         let p = parse_playlists_list(&raw).unwrap();
         assert!(!p.items.is_empty());
         let html = bandcamp::fetch_page(&p.items[0].url, None).unwrap();

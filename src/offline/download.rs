@@ -149,12 +149,11 @@ pub fn download_album_with(album: &Album, root: &Path, progress: &mut dyn FnMut(
         bail!("incomplete download ({ok}/{} tracks): the album already present ({existing} tracks) is kept{detail}", album.tracks.len());
     }
 
-    // Local cover (for offline display).
+    // Local cover (for offline display): optional, so a failure to download or to write it never fails the album. Same cap and
+    // same image check as the cover cache (`covers::download_image`), which also refuses an address that is not https.
     if let Some(art) = &album.info.art_url {
-        if bandcamp::is_https(art) {
-            if let Ok(bytes) = bandcamp::download(art) {
-                let _ = fs::write(staging.path().join("cover.jpg"), bytes);
-            }
+        if let Ok(bytes) = crate::covers::download_image(art) {
+            let _ = fs::write(staging.path().join("cover.jpg"), bytes);
         }
     }
 

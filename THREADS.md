@@ -12,6 +12,7 @@ Reference page: who owns what, who talks to whom, and which locks must never be 
 | **Track loading threads** (one per request, `Player::spawn_load`) | Nothing: they send their bytes back to the `Player` through a channel (`loaded_tx` → `poll_load`) | Touch the `Player` |
 | **Action threads** (`spawn_event`, `spawn_events`, `spawn_guarded`, `spawn_then`, `spawn_save` of `background.rs`; `thread::spawn` of the `downloads` module…) | A one-off job (request, reading or writing files) | Touch the widgets: the result comes back through an `Event` |
 | **Cover threads** (`cover_cache.rs`, `COVER_WORKERS`) | The shared receiver of URLs (`Arc<Mutex<Receiver>>`) | Hold this lock during `covers::fetch`: only one thread would download at a time |
+| **Playlist loader threads** (`offline_playlists/resolve.rs`, `LOAD_THREADS`, `std::thread::scope`) | One chunk of a local playlist's entries (page reloaded or album re-read from disk); the threads end before `load_as_album` returns | Outlive the call, or take a lock: they only use the shared HTTP agent |
 | **Background reading threads** (`collection/workers.rs`, `run_batch` downloads: single album or batch) | A long job, interleaved with `bandcamp::bulk_pause()` | Chain requests without a pause |
 
 ## Who talks to whom
@@ -54,7 +55,7 @@ data are caches, counters or atomically written files, which every operation lea
 
 | Lock | Protects | Where |
 |---|---|---|
-| `STORE_LOCK` + file lock `store.lock` (`store_lock()`) | The read → modify → rewrite cycles of `offline_playlists/` (playlists), `offline` (`index.json`) and `config.rs` (`config.json`, through `update`), between threads **and** between processes; also the writing of the account caches (lists, tags, locations) relative to `library::clear` (see `GENERATION`) | `fsutil.rs` |
+| `STORE_LOCK` + file lock `store.lock` (`store_lock()`) | The read → modify → rewrite cycles of `offline_playlists/` (playlists), `offline` (`index.json`) and `config.rs` (`config.json`, through `update`), between threads **and** between processes; also the writing of the account caches (lists, tags, locations, album infos) relative to `library::clear` (see `GENERATION`), and the removal of an item from a list cache (`library::remove_cached`) | `fsutil.rs` |
 | `GENERATION` (`AtomicU64`, not a lock) | Generation of the account caches, incremented by `library::clear` **under `store_lock`**; a background thread reads it at the start (`library::generation`) and writes through `library::write_if_current`, which compares it under `store_lock` and writes nothing if it changed | `library.rs` |
 | `INDEX_CACHE` | In-memory copy of `index.json` (`shared_index`) | `offline/index.rs` |
 | `CONFIG_CACHE` | In-memory copy of `config.json` (`config::load`), re-read only when the file changes | `config.rs` |
@@ -62,6 +63,9 @@ data are caches, counters or atomically written files, which every operation lea
 | `RATE_LIMIT_HOOK` | “Bandcamp is limiting requests” callback (toast) | `bandcamp/http.rs` |
 | `IN_FLIGHT` | Pages being loaded (no duplicates) | `infocache.rs` |
 | `ACTIVE_LOADS` (`AtomicUsize`, not a lock) | Number of background album-info loads (cap `MAX_BACKGROUND_LOADS`); a `Slot` gives its place back when dropped | `infocache.rs` |
+| `AGENT`, `AGENT_NOREDIR`, `AGENT_STREAM` (`OnceLock<ureq::Agent>`) | The shared HTTP clients (pages and APIs; requests whose redirects are followed by hand; audio and cover streams, whose redirects are also followed by hand): built once, never modified, thread-safe | `bandcamp/http.rs` |
+| `EVICT` (`EvictCounter`, atomic; one in each of the two files) | Writes since the last housekeeping of the disk cache (`EVICT_EVERY`) | `infocache.rs`, `covers.rs` |
+| `ENABLED` (`OnceLock<bool>`, in `debug_enabled`) | `BANDOXYDE_DEBUG`, read once | `diag.rs` |
 | `CURSORS` | Pagination cursors of the last Explorer search | `discover/web.rs` |
 | `Prefetch.slot`, `.fails`, `.inflight` | Pre-downloaded bytes of the next track, failures, downloads in progress | `player/prefetch.rs` |
 

@@ -4,7 +4,7 @@ Detail of the “GTK interface” section of `CLAUDE.md` (general conventions an
 step-by-step recipes: `docs/RECIPES.md`).
 
 - `ui/`: widgets and the shared `Ui` state (construction only, no wiring). `wiring/`: one `wire_*` function per group
-  of widgets, one file per theme (`lists.rs`, `controls.rs`, `explorer.rs`, `window.rs`, `shortcuts.rs`). `events.rs`: `Cmd` (to the audio thread) and `Event` (to the interface). `handlers/`: one handler per event
+  of widgets, one file per theme (`lists.rs`, `controls.rs`, `explorer.rs`, `feed.rs`, `window.rs`, `shortcuts.rs`). `events.rs`: `Cmd` (to the audio thread) and `Event` (to the interface). `handlers/`: one handler per event
   theme. `actions.rs`: background loads (one `make_*` function per action, assembled by `Actions::new`). One page per module (`collection/`, `offline_page/`, `explorer/`…).
 - Construction or wiring functions: one per group of widgets, small (`build_header`, `build_player_bar`, `wire_explorer_filters`…).
   Do not grow `Ui::build` or the `wire_*` functions again: add a function.
@@ -22,7 +22,7 @@ step-by-step recipes: `docs/RECIPES.md`).
   values it warns (“does not have a minimum size”) and the window shrinks to almost nothing. If you widen the header (search field,
   buttons) or the playback bar, measure their minimum width (`widget.measure(gtk::Orientation::Horizontal, -1)`) and raise the constant.
 - The `Player` (rodio) is not `Send`: it lives in the audio thread (`audio.rs`); the interface talks to it through `Cmd` / `Event`.
-- **Downloads**: everything is in `downloads/` (a single album: `download_page`, which asks for confirmation if it is already downloaded, in the configured folder or in an old one, and then downloads it again in place; a batch: `confirm_batch_download`, the single entry point with confirmation, for an artist's albums, the displayed Collection list, the displayed Explorer results (`download_explorer_results`) or a playlist; choice of the folder). `Ui::downloading` is the lock
+- **Downloads**: everything is in `downloads/` (a single album: `download_page`, which asks for confirmation if it is already downloaded, in the configured folder or in an old one, and then downloads it again in place; a batch: `confirm_batch_download`, the single entry point with confirmation, for an artist's albums, the displayed Collection list, the displayed Explorer results (`download_explorer_results`) or a playlist; choice of the folder). `ui.download.downloading` (`DownloadState`) is the lock
   (one download at a time): taken by `try_lock`, released by the `Event::BatchDone` handler (a single album and a batch follow the same path: `start_download`, `run_batch`, banner with “Cancel”).
   The folder is always the configured download folder: the interface does not offer a folder per download (the CLI
   accepts a `[dir]` argument). On the GTK thread, it is read with `OfflineView::download_dir()` and the “already downloaded?” state with

@@ -1,11 +1,11 @@
 //! Subcommands of the terminal client, one file per theme (`main.rs` only keeps the `USAGE` help and the dispatch):
 //! - `playback.rs`: playback of an album or a playlist in the terminal (`play`, `play_playlist`), keyboard commands;
-//! - `local_playlists.rs` : `bandoxyde local …` ;
+//! - `local_playlists.rs`: `bandoxyde local …`;
 //! - `explore.rs`: `search`, `artist`, `discover`, with the parsing of their arguments;
-//! - `account.rs` : `login`, `account`, `playlists`, `offline` ;
+//! - `account.rs`: `login`, `account`, `playlists`, `offline`;
 //! - `feed.rs`: `feed` (the account feed, read-only);
-//! - `download.rs` : `download`, `download-dir` ;
-//! - `inspect.rs` : `info`, `location` (diagnostics) ;
+//! - `download.rs`: `download`, `download-dir`;
+//! - `inspect.rs`: `info`, `location` (diagnostics);
 //! - `args.rs`: reading the options (`has_flag`, `flag_number`).
 //!
 //! The functions called by `main.rs` are re-exported explicitly below.

@@ -21,7 +21,7 @@ pub(crate) fn offline_cmd(max: usize) -> Result<()> {
         Some(dir) => println!("{n} item(s) processed; caches in {} (albums/, covers/).", dir.display()),
         None => println!("{n} item(s) processed."),
     }
-    println!("Without a connection, the Collection/Wishlist tabs remain browsable.");
+    println!("The Collection/Wishlist tabs stay browsable if the connection drops after the session has been checked.");
     Ok(())
 }
 

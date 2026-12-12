@@ -143,7 +143,7 @@ fn make_download_playlist(ui: &Ui) -> Rc<dyn Fn(String)> {
 }
 
 /// Albums of a local playlist to download: the addresses are already known (`offline_playlists::album_urls`), only the confirmation
-/// reste.
+/// remains.
 fn make_download_local(ui: &Ui) -> Rc<dyn Fn(String, Vec<String>)> {
     let ui = ui.clone();
     Rc::new(move |name: String, urls: Vec<String>| download_playlist_albums(&ui, &format!("the local playlist “{name}”"), urls))

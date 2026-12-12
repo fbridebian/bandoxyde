@@ -36,6 +36,26 @@ pub(crate) struct State {
     pub(crate) fan: RefCell<Option<Fan>>,
 }
 
+/// An action that is set after the widget which calls it exists (it needs the `Actions`, built after the pages): empty until `set_hook`.
+/// `T` is the action, usually an `Rc<dyn Fn(…)>`; the wiring functions set it, the rows read it with `hook`.
+pub(crate) type LateHook<T> = Rc<RefCell<Option<T>>>;
+
+/// Access to a `LateHook`. `hook` hands out a clone, so that the cell is not borrowed while the action runs (which may set it again).
+pub(crate) trait HookCell<T> {
+    fn set_hook(&self, action: T);
+    fn hook(&self) -> Option<T>;
+}
+
+impl<T: Clone> HookCell<T> for RefCell<Option<T>> {
+    fn set_hook(&self, action: T) {
+        *self.borrow_mut() = Some(action);
+    }
+
+    fn hook(&self) -> Option<T> {
+        self.borrow().clone()
+    }
+}
+
 /// Identity cookie of the connected account (`None` when logged out), copied to be carried into a background thread.
 pub(crate) fn identity(state: &State) -> Option<String> {
     state.identity.borrow().clone()
@@ -103,6 +123,17 @@ pub(crate) fn confirm_dialog(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn late_hook_is_empty_until_set_and_is_not_borrowed_while_it_runs() {
+        let hook: LateHook<Rc<dyn Fn(u32) -> u32>> = Rc::new(RefCell::new(None));
+        assert!(hook.hook().is_none());
+        hook.set_hook(Rc::new(|n: u32| n + 1));
+        let current = hook.hook().unwrap();
+        hook.set_hook(Rc::new(|n: u32| n + 2)); // allowed while `current` is in use: the cell is not borrowed
+        assert_eq!(current(1), 2);
+        assert_eq!(hook.hook().unwrap()(1), 3);
+    }
 
     #[test]
     fn readable_sizes_with_decimal_point() {

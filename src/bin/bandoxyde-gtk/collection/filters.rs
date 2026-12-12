@@ -284,6 +284,22 @@ mod tests {
     }
 
     #[test]
+    fn cache_read_at_startup_never_replaces_what_a_read_already_added() {
+        let key = locations::artist_key(URL).unwrap();
+        // A background read already knows the place (and no tag); the cache, read later, says something else and brings a tag.
+        let l = locs(Some("Paris"), None);
+        let cached_place = (key.clone(), ("Lyon".to_string(), text::fold("Lyon")));
+        let cached_tag = (URL.to_string(), text::fold("Électro"));
+        l.merge_cached(([cached_place].into_iter().collect(), [cached_tag].into_iter().collect()));
+        assert_eq!(l.map.borrow()[&key].0, "Paris");
+        assert_eq!(l.tags.borrow()[URL], "electro");
+        // A value that is not there yet is added.
+        let other = ("https://other.bandcamp.com".to_string(), ("Nice".to_string(), text::fold("Nice")));
+        l.merge_cached(([other].into_iter().collect(), HashMap::new()));
+        assert_eq!(l.map.borrow().len(), 2);
+    }
+
+    #[test]
     fn fold_tags_removes_accents_and_joins_with_spaces() {
         assert_eq!(fold_tags(&["Électro".to_string(), "Ambient".to_string()]), "electro ambient");
     }

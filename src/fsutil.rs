@@ -205,8 +205,16 @@ fn create_parent(p: &Path) -> std::io::Result<()> {
 }
 
 /// Reads and decodes a JSON file; `None` if it is missing, unreadable or in an old format (the caller then starts from scratch).
+/// For a file that may come from a shared folder (NAS): `load_json_capped`.
 pub(crate) fn load_json<T: DeserializeOwned>(p: &Path) -> Option<T> {
     serde_json::from_slice(&fs::read(p).ok()?).ok()
+}
+
+/// Like `load_json`, for a file that may come from a shared folder: it must be an ordinary file of at most `max` bytes
+/// (`read_file_capped`, `what` opens the error messages), otherwise `None`: an oversized file, a pipe or a link to `/dev/zero` is never
+/// loaded into memory.
+pub(crate) fn load_json_capped<T: DeserializeOwned>(p: &Path, max: u64, what: &str) -> Option<T> {
+    serde_json::from_slice(&read_file_capped(p, max, what).ok()?).ok()
 }
 
 /// Reads a JSON file to MODIFY it and then rewrite it (read → modify → rewrite cycle). Missing: default value.
@@ -219,7 +227,24 @@ pub(crate) fn load_json_for_update<T: DeserializeOwned + Default>(p: &Path) -> R
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(T::default()),
         Err(e) => return Err(anyhow::Error::from(e).context(format!("cannot read {}", p.display()))),
     };
-    match serde_json::from_slice(&raw) {
+    decode_or_set_aside(p, &raw)
+}
+
+/// Like `load_json_for_update`, for a file that may come from a shared folder: the file must be an ordinary file of at most `max` bytes
+/// (`read_file_capped`). One that is not (too large, pipe, folder) is neither loaded nor set aside, since it is refused rather than
+/// damaged: the error says so and the file stays where it is, so it is never overwritten. Missing: default value.
+pub(crate) fn load_json_for_update_capped<T: DeserializeOwned + Default>(p: &Path, max: u64, what: &str) -> Result<T> {
+    if matches!(fs::metadata(p), Err(ref e) if e.kind() == std::io::ErrorKind::NotFound) {
+        return Ok(T::default());
+    }
+    let raw = read_file_capped(p, max, what)?;
+    decode_or_set_aside(p, &raw)
+}
+
+/// Decodes `raw`, the content of the JSON file `p` read to modify it; if it is not valid, the file is set aside as
+/// `<name>.corrupt-<date>` and the default value is returned (see `load_json_for_update`).
+fn decode_or_set_aside<T: DeserializeOwned + Default>(p: &Path, raw: &[u8]) -> Result<T> {
+    match serde_json::from_slice(raw) {
         Ok(v) => Ok(v),
         Err(e) => {
             let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
@@ -349,10 +374,43 @@ mod tests {
         assert_eq!(fs::read(&p).unwrap(), b"hello");
         assert_eq!(fs::metadata(&p).unwrap().permissions().mode() & 0o777, 0o600);
         assert_eq!(fs::metadata(p.parent().unwrap()).unwrap().permissions().mode() & 0o777, 0o700);
-        write_atomic_private(&p, b"salut").unwrap(); // remplace
-        assert_eq!(fs::read(&p).unwrap(), b"salut");
+        write_atomic_private(&p, b"hello again").unwrap(); // replaces
+        assert_eq!(fs::read(&p).unwrap(), b"hello again");
         // no stray tmp file
         assert_eq!(fs::read_dir(p.parent().unwrap()).unwrap().count(), 1);
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn capped_json_readers_refuse_what_exceeds_the_cap_without_touching_it() {
+        let d = std::env::temp_dir().join(format!("bandoxyde-test-fsutil-capped-json-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).unwrap();
+        let p = d.join("x.json");
+        // Missing: nothing to read, default value to update, nothing is created.
+        assert_eq!(load_json_capped::<serde_json::Value>(&p, 64, "test"), None);
+        assert_eq!(load_json_for_update_capped::<serde_json::Value>(&p, 64, "test").unwrap(), serde_json::Value::Null);
+        assert_eq!(fs::read_dir(&d).unwrap().count(), 0);
+        // Within the cap: read as is.
+        fs::write(&p, br#"{"a":1}"#).unwrap();
+        assert_eq!(load_json_capped::<serde_json::Value>(&p, 64, "test").unwrap()["a"], 1);
+        assert_eq!(load_json_for_update_capped::<serde_json::Value>(&p, 64, "test").unwrap()["a"], 1);
+        // Over the cap: nothing read; to update, an error, and the file stays as it is (refused, not damaged: not set aside).
+        assert_eq!(load_json_capped::<serde_json::Value>(&p, 5, "test"), None);
+        let e = load_json_for_update_capped::<serde_json::Value>(&p, 5, "test").unwrap_err();
+        assert!(format!("{e:#}").contains("too large"));
+        assert_eq!(fs::read(&p).unwrap(), br#"{"a":1}"#);
+        assert_eq!(fs::read_dir(&d).unwrap().count(), 1);
+        // Not an ordinary file: same.
+        let folder = d.join("folder.json");
+        fs::create_dir(&folder).unwrap();
+        assert_eq!(load_json_capped::<serde_json::Value>(&folder, 64, "test"), None);
+        assert!(load_json_for_update_capped::<serde_json::Value>(&folder, 64, "test").is_err());
+        assert!(folder.is_dir());
+        // Damaged but within the cap: set aside, like `load_json_for_update`.
+        fs::write(&p, b"{ not json").unwrap();
+        assert_eq!(load_json_for_update_capped::<serde_json::Value>(&p, 64, "test").unwrap(), serde_json::Value::Null);
+        assert!(!p.exists());
         let _ = fs::remove_dir_all(&d);
     }
 
@@ -365,7 +423,7 @@ mod tests {
         // Missing: default value, nothing is created.
         assert_eq!(load_json_for_update::<serde_json::Value>(&p).unwrap(), serde_json::Value::Null);
         assert_eq!(fs::read_dir(&d).unwrap().count(), 0);
-        // Valide : relu tel quel.
+        // Valid: re-read as is.
         fs::write(&p, br#"{"a":1}"#).unwrap();
         assert_eq!(load_json_for_update::<serde_json::Value>(&p).unwrap()["a"], 1);
         // Unreadable: the content is kept alongside, we start over from the default value.
@@ -388,8 +446,8 @@ mod tests {
         save_private_durable(&p, b"hello").unwrap(); // creates the missing folder
         assert_eq!(fs::read(&p).unwrap(), b"hello");
         assert_eq!(fs::metadata(&p).unwrap().permissions().mode() & 0o777, 0o600);
-        write_atomic_durable(&p, b"salut").unwrap(); // remplace
-        assert_eq!(fs::read(&p).unwrap(), b"salut");
+        write_atomic_durable(&p, b"hello again").unwrap(); // replaces
+        assert_eq!(fs::read(&p).unwrap(), b"hello again");
         assert_eq!(fs::read_dir(p.parent().unwrap()).unwrap().count(), 1, "no stray tmp file");
         // Failure (the target folder does not exist): error, and nothing is left behind.
         assert!(write_atomic_durable(&d.join("absent").join("y.bin"), b"x").is_err());

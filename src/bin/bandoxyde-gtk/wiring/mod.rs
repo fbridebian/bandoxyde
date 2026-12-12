@@ -9,7 +9,7 @@
 //! - `explorer.rs`: Explorer tab (`wire_explorer`, which calls the `wire_explorer_*` of the same file);
 //! - `feed.rs`: Feed tab (`wire_feed`);
 //! - `window.rs`: account, starting tab, header menu, download of the displayed album (`wire_account`, `wire_start_tab`,
-//!   `wire_menu`, `wire_downloads`) ;
+//!   `wire_menu`, `wire_downloads`);
 //! - `shortcuts.rs`: keyboard shortcuts and Ctrl+1…7 tabs (`wire_shortcuts`, `show_tab`, `tab_fields`).
 
 mod controls;

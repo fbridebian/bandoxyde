@@ -1,5 +1,5 @@
 //! Reading the `data-tralbum` attribute: deserialized types (`TrAlbum`, `Current`, `TrackInfo`), `tralbum_json` and small decoders
-//! for optional fields (`text_of`, `art_id_of`). No network access.
+//! for optional fields (`text_of`). No network access.
 
 use crate::bandcamp::html::extract_attr;
 use anyhow::{anyhow, Context, Result};
@@ -50,14 +50,6 @@ pub(crate) fn tralbum_json<T: serde::de::DeserializeOwned>(html: &str) -> Result
 pub(super) fn text_of(v: &Option<serde_json::Value>) -> Option<String> {
     match v {
         Some(serde_json::Value::String(s)) if !s.trim().is_empty() => Some(s.trim().to_string()),
-        _ => None,
-    }
-}
-
-pub(super) fn art_id_of(v: &Option<serde_json::Value>) -> Option<String> {
-    match v.as_ref()? {
-        serde_json::Value::Number(n) => Some(n.to_string()),
-        serde_json::Value::String(s) if !s.is_empty() && s.chars().all(|c| c.is_ascii_digit()) => Some(s.clone()),
         _ => None,
     }
 }

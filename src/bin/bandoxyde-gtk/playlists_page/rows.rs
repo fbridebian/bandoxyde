@@ -13,7 +13,7 @@ pub(super) fn build_row_actions(download_playlist: &PlaylistDownloader, local_ho
         download_playlist,
         move |_, param| {
             let Some(url) = param.and_then(|p| p.get::<String>()) else { return };
-            let hook = download_playlist.borrow().clone();
+            let hook = download_playlist.hook();
             if let Some(hook) = hook {
                 hook(url);
             }
@@ -52,7 +52,7 @@ fn add_local_action<T: glib::variant::StaticVariantType + glib::variant::FromVar
         hook,
         move |_, param| {
             let Some(value) = param.and_then(|p| p.get::<T>()) else { return };
-            let exec = hook.borrow().clone();
+            let exec = hook.hook();
             if let Some(exec) = exec {
                 exec(make(value));
             }
@@ -243,7 +243,7 @@ pub(super) fn build_node_factory(covers: Rc<CoverCache>, load_tracks: TrackLoade
             let to_load = parts.show(&obj.borrow::<PlNode>(), &covers);
             // “Loading…” only exists under an expanded account playlist: showing it triggers the track reads.
             if let Some(url) = to_load {
-                let load = load_tracks.borrow().clone();
+                let load = load_tracks.hook();
                 if let Some(load) = load {
                     load(url);
                 }

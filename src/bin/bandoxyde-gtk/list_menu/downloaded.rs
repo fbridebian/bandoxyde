@@ -63,6 +63,8 @@ pub(super) fn fill_offline_album_menu(menu: &Menu<'_>, album: offline::OfflineAl
             move || open_folder(Some(window.upcast_ref::<gtk::Window>()), &ev_tx, &dir)
         ),
     );
+    // Not redundant with `open_in_browser`, which also refuses it: this test hides the entry (a `page_url` comes from `album.json`,
+    // possibly on a shared folder), rather than showing one that can only fail.
     if bandcamp::is_https(&page_url) {
         menu.open_on_bandcamp(page_url);
     }
@@ -126,6 +128,7 @@ pub(super) fn fill_offline_artist_menu(menu: &Menu<'_>, name: String, albums: Ve
             ),
         );
     }
+    // Same here: the entry is only offered when one of the albums has a usable page (see the album menu above).
     if let Some(first) = albums.iter().map(|a| a.page_url.as_str()).find(|u| bandcamp::is_https(u)) {
         let page = bandcamp::origin_of(first);
         menu.open_on_bandcamp(page);

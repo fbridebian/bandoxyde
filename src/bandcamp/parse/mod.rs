@@ -2,7 +2,7 @@
 //! JSON-LD and `<meta>` tags. No network access here (see `http.rs`). One file per role:
 //! - `tralbum.rs`: `data-tralbum` attribute (`tralbum_json`, deserialized types, optional-field decoders);
 //! - `page_meta.rs`: JSON-LD (`parse_ld`) and `<meta>` tags (`meta_content`);
-//! - `dates.rs` : `Release`, `parse_release` ;
+//! - `dates.rs`: `Release`, `parse_release`;
 //! - here: `Track` / `AlbumInfo` / `Album`, `parse_album`, `parse_album_info`, `describe_keys`, `unique_page_urls`, `json_of`, `json_text`.
 
 mod dates;
@@ -20,7 +20,7 @@ use page_meta::{meta_content, parse_ld};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::path::PathBuf;
-use tralbum::{art_id_of, text_of, TrAlbum};
+use tralbum::{text_of, TrAlbum};
 
 /// Decodes the JSON response `raw` of an endpoint; if unreadable, the error says “unreadable {what} response”.
 pub(crate) fn json_of<T: serde::de::DeserializeOwned>(raw: &str, what: &str) -> Result<T> {
@@ -30,6 +30,26 @@ pub(crate) fn json_of<T: serde::de::DeserializeOwned>(raw: &str, what: &str) -> 
 /// Text field `key` of a JSON object (`None` if missing or not a string): common reader for API parsers (`discover`, `playlists`).
 pub(crate) fn json_text(v: &serde_json::Value, key: &str) -> Option<String> {
     v.get(key).and_then(serde_json::Value::as_str).map(str::to_string)
+}
+
+/// Size codes of a cover address (`…/img/a{id}_{size}.jpg`): 9 = 350 px, for lists, search and feeds; 16 = the full cover of an album page.
+const ART_SIZE_LIST: u32 = 9;
+const ART_SIZE_FULL: u32 = 16;
+
+/// Cover address from a Bandcamp image identifier, in the given size. The identifier is a number or a string of digits only: anything
+/// else (empty, a path, `..`) gives `None`, so that it can never alter the address.
+fn art_url(id: &serde_json::Value, size: u32) -> Option<String> {
+    let id = match id {
+        serde_json::Value::Number(n) => n.to_string(),
+        serde_json::Value::String(s) if !s.is_empty() && s.chars().all(|c| c.is_ascii_digit()) => s.clone(),
+        _ => return None,
+    };
+    Some(format!("https://f4.bcbits.com/img/a{id}_{size}.jpg"))
+}
+
+/// Cover address (350 px) from the image identifier of a list, search or feed item (`art_id`, `imageId`, `item_art_id`…).
+pub(crate) fn art_url_from_id(id: &serde_json::Value) -> Option<String> {
+    art_url(id, ART_SIZE_LIST)
 }
 
 /// Playable track: title, artist, duration, audio stream address (`stream_url`) or local file for a downloaded album.
@@ -170,7 +190,7 @@ fn parse_album_parts(html: &str, page_url: &str) -> Result<(AlbumInfo, Vec<Track
     let art_url = meta_content(html, "og:image")
         .or_else(|| ld.image.clone())
         .filter(|u| is_https(u))
-        .or_else(|| art_id_of(&cur.art_id).or_else(|| art_id_of(&data.art_id)).map(|id| format!("https://f4.bcbits.com/img/a{id}_16.jpg")));
+        .or_else(|| [&cur.art_id, &data.art_id].into_iter().flatten().find_map(|id| art_url(id, ART_SIZE_FULL)));
     let page_album_url = data.album_url.as_deref().and_then(|u| absolute_https(page_url, u));
     let info = AlbumInfo {
         url: page_url.to_string(),

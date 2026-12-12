@@ -223,7 +223,7 @@ pub(crate) fn build_offline_page(
 
 impl OfflineView {
     /// Shows the `albums` read from disk and the download folder `dir`, and remembers the already downloaded pages
-    /// (`downloaded`, voir `Event::OfflineAlbums`).
+    /// (`downloaded`, see `Event::OfflineAlbums`).
     pub(crate) fn show(&self, albums: Vec<offline::OfflineAlbum>, dir: PathBuf, downloaded: HashMap<String, offline::DownloadedPage>) {
         self.folder_row.set_subtitle(&glib::markup_escape_text(&dir.display().to_string()));
         *self.dir.borrow_mut() = dir;

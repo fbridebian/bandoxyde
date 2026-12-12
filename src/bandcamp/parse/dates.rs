@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-/// Date de sortie.
+/// Release date.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Release {
     pub day: u32,

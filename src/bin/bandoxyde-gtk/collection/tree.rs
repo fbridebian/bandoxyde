@@ -6,7 +6,7 @@ use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 
 /// Action of an artist's ▶ button: (name, addresses of their albums). Set afterwards by `wire_lists`.
-pub(crate) type PlayArtist = Rc<RefCell<Option<Rc<dyn Fn(String, Vec<String>)>>>>;
+pub(crate) type PlayArtist = LateHook<Rc<dyn Fn(String, Vec<String>)>>;
 
 /// An artist of Collection / Wishlist: their items (in list order, newest to oldest).
 /// The artists are themselves ordered by their most recent item.

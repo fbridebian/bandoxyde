@@ -151,6 +151,10 @@ pub fn save(kind: ListKind, fan_id: i64, cached: &Cached) -> Result<()> {
 /// Removes from the disk cache the item with URL `url` (e.g. removed from the wishlist); returns true if it was there.
 /// Without this, incremental sync would only notice at the next full sync.
 pub fn remove_cached(kind: ListKind, fan_id: i64, url: &str) -> Result<bool> {
+    // The whole read → modify → write cycle under `store_lock`, like the erasing of `clear`: a logout cannot slip in between and see
+    // its erasing undone (the cache then reads as missing: nothing is written), and another writer of the store is not overwritten.
+    // `save` does not take the lock (not reentrant).
+    let _guard = crate::fsutil::store_lock();
     let Some(mut c) = load(kind, fan_id) else { return Ok(false) };
     let before = c.items.len();
     c.items.retain(|it| it.url.as_deref() != Some(url));
@@ -511,6 +515,18 @@ mod tests {
 
             clear();
             assert!(load(ListKind::Wishlist, 7).is_none());
+        });
+    }
+
+    #[test]
+    fn removal_from_the_cache_after_a_logout_does_not_bring_the_file_back() {
+        with_cache_dir("remove-after-clear", || {
+            let base = crate::fsutil::cache_base().unwrap().join("bandoxyde");
+            let m = Mock { items: RefCell::new((0..3).map(item).collect()), cap: 10, calls: Cell::new(0), fail_above: None };
+            run(&m, false, 1);
+            clear();
+            assert!(!remove_cached(ListKind::Collection, 7, "https://a.bandcamp.com/album/1").unwrap());
+            assert!(!base.join("library").exists(), "nothing is written back once the cache is erased");
         });
     }
 

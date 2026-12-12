@@ -46,7 +46,7 @@ mod tests {
         assert_eq!(flag_number::<u32>(&args(&["account"]), &["--count"]), None);
         // Option in last position: no value.
         assert_eq!(flag_number::<u32>(&args(&["account", "--count"]), &["--count"]), None);
-        assert_eq!(flag_number::<u32>(&args(&["account", "--count", "beaucoup"]), &["--count"]), None);
+        assert_eq!(flag_number::<u32>(&args(&["account", "--count", "many"]), &["--count"]), None);
         assert_eq!(flag_number::<u32>(&args(&["account", "--count", "-3"]), &["--count"]), None);
     }
 }
