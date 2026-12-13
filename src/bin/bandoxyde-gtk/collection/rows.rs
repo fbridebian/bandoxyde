@@ -76,6 +76,29 @@ fn add_right_click_menu(expander: &gtk::TreeExpander, item: &gtk::ListItem, row_
     expander.add_controller(right_click);
 }
 
+/// The widgets of a row that `bind_row` and `unbind_row` use, found again in the row built by `setup_row`.
+struct RowParts {
+    img: gtk::Image,
+    title: gtk::Label,
+    sub: gtk::Label,
+    play: gtk::Image,
+    play_btn: gtk::Button,
+}
+
+impl RowParts {
+    /// Finds the widgets of a row built by `setup_row` (`None` if the structure does not match). The order of the children is the
+    /// contract with `setup_row`: cover, (title, subtitle), play icon, ▶, ⋮. `setup_row` checks it on the row it builds.
+    fn from_row(row: &gtk::Box) -> Option<RowParts> {
+        let img = row.first_child().and_downcast::<gtk::Image>()?;
+        let txt = img.next_sibling().and_downcast::<gtk::Box>()?;
+        let play = txt.next_sibling().and_downcast::<gtk::Image>()?;
+        let play_btn = play.next_sibling().and_downcast::<gtk::Button>()?;
+        let title = txt.first_child().and_downcast::<gtk::Label>()?;
+        let sub = title.next_sibling().and_downcast::<gtk::Label>()?;
+        Some(RowParts { img, title, sub, play, play_btn })
+    }
+}
+
 /// Builds the widgets of a row: [arrow] cover | title + subtitle | play icon | ▶ | ⋮. Their content comes from `bind_row`.
 fn setup_row(item: &gtk::ListItem, play_artist: &PlayArtist, row_menu: &RowMenu) {
     let (img, txt) = row_text();
@@ -93,6 +116,7 @@ fn setup_row(item: &gtk::ListItem, play_artist: &PlayArtist, row_menu: &RowMenu)
     row.append(&play);
     row.append(&play_btn);
     row.append(&more_btn);
+    check_row_layout(RowParts::from_row(&row).is_some(), "Collection / Wishlist row");
     let expander = gtk::TreeExpander::new();
     expander.set_child(Some(&row));
     add_right_click_menu(&expander, item, row_menu, &more_btn);
@@ -105,13 +129,8 @@ fn bind_row(item: &gtk::ListItem, covers: &CoverCache) {
     let Some(expander) = item.child().and_downcast::<gtk::TreeExpander>() else { return };
     expander.set_list_row(Some(&tree_row));
     let Some(obj) = tree_row.item().and_downcast::<glib::BoxedAnyObject>() else { return };
-    let Some(row) = expander.child().and_downcast::<gtk::Box>() else { return };
-    let Some(img) = row.first_child().and_downcast::<gtk::Image>() else { return };
-    let Some(txt) = img.next_sibling().and_downcast::<gtk::Box>() else { return };
-    let Some(play) = txt.next_sibling().and_downcast::<gtk::Image>() else { return };
-    let Some(play_btn) = play.next_sibling().and_downcast::<gtk::Button>() else { return };
-    let Some(title) = txt.first_child().and_downcast::<gtk::Label>() else { return };
-    let Some(sub) = title.next_sibling().and_downcast::<gtk::Label>() else { return };
+    let Some(parts) = expander.child().and_downcast::<gtk::Box>().and_then(|row| RowParts::from_row(&row)) else { return };
+    let RowParts { img, title, sub, play, play_btn } = parts;
     let node = obj.borrow::<Node>();
     match &*node {
         Node::Group(g) => {
@@ -140,8 +159,8 @@ fn bind_row(item: &gtk::ListItem, covers: &CoverCache) {
 fn unbind_row(item: &gtk::ListItem, covers: &CoverCache) {
     let Some(expander) = item.child().and_downcast::<gtk::TreeExpander>() else { return };
     expander.set_list_row(None);
-    if let Some(img) = expander.child().and_downcast::<gtk::Box>().and_then(|r| r.first_child()).and_downcast::<gtk::Image>() {
-        covers.show(&img, None);
+    if let Some(parts) = expander.child().and_downcast::<gtk::Box>().and_then(|row| RowParts::from_row(&row)) {
+        covers.show(&parts.img, None);
     }
 }
 

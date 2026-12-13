@@ -37,16 +37,15 @@ pub(crate) const FILTER_DEBOUNCE: Duration = Duration::from_millis(250);
 /// Debounce: `call` only runs `f` after `delay` with no new call (a more recent call cancels the previous one).
 /// Same principle as the interface's other debounces (generation counter), without keeping a `SourceId`.
 #[derive(Clone, Default)]
-pub(crate) struct Debounce(Rc<Cell<u32>>);
+pub(crate) struct Debounce(Rc<Generation>);
 
 impl Debounce {
     /// Runs `f` after `delay`, unless `call` is called again in the meantime: only the last call counts.
     pub(crate) fn call(&self, delay: Duration, f: impl FnOnce() + 'static) {
-        let id = self.0.get().wrapping_add(1);
-        self.0.set(id);
+        let id = self.0.next();
         let generation = self.0.clone();
         glib::timeout_add_local_once(delay, move || {
-            if generation.get() == id {
+            if generation.is_current(id) {
                 f();
             }
         });

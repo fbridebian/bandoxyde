@@ -57,6 +57,8 @@ pub(crate) enum Event {
     ListMsg {
         kind: ListKind,
         msg: Msg,
+        /// `library::generation()` when the sync started: a message of a session closed since (logout, even followed by a login) is dropped.
+        account_generation: u64,
     },
     SyncDone {
         kind: ListKind,
@@ -87,7 +89,7 @@ pub(crate) enum Event {
     /// An error changes nothing: only a success re-reads the playlists.
     Local(Result<String, String>),
     /// Local playlists re-read from disk (`make_rebuild_playlists`): replace the Playlists tab's local rows.
-    /// `generation` (see `PlaylistView::next_local_generation`) lets the handler drop a stale read when two
+    /// `generation` (see `PlaylistView::local_gen`) lets the handler drop a stale read when two
     /// requests follow each other closely.
     LocalPlaylists {
         generation: u32,
@@ -122,6 +124,8 @@ pub(crate) enum Event {
         append: bool,
         /// Results of an artist's view (albums + tracks): shows the All / Albums / Tracks filter.
         artist: bool,
+        /// Generation of the request (`ExplorerView::request_gen`): the answer of an older request is dropped.
+        generation: u32,
     },
     /// Location suggestions for the Explorer's “Location” field: searched text + result.
     Places {

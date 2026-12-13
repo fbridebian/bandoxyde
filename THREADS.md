@@ -44,7 +44,10 @@ Single source of these rules: `CLAUDE.md`, `docs/INTERFACE-GTK.md` and `docs/REC
 - A bare `thread::spawn` only remains for long workers (`collection/workers.rs`, `downloads/mod.rs` (`start_download`), covers, audio).
 - The thread captures neither widgets nor `Rc`s (not `Send`); its result comes back through an `Event`, handled by `handlers/` on the GTK thread.
 - A read whose stale response must be dropped: a generation number in the `Event`, compared in the handler
-  (`Event::LocalPlaylists`, `PlaylistView::next_local_generation`).
+  (`Event::LocalPlaylists`, `PlaylistView::local_gen`; `Event::Feed`, `FeedView::generation`; `Event::Explorer`, `ExplorerView::request_gen`; all of them a `Generation` of `common.rs`,
+  like the delays of the search field, of the filters and of the seek bar;
+  `Event::ListMsg`, the `library::generation()` of the sync). An event that releases a lock of the interface (`SyncDone`, `Playlists`, `Feed`…) is never
+  dropped for being stale: it must always release it.
 - The core (`src/`) and the terminal client start their threads directly with `std::thread::spawn` (`infocache.rs`, `player/mod.rs`…), with
   the locks and the order of this page.
 

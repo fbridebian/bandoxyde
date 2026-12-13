@@ -29,7 +29,9 @@ pub(crate) fn build_result_factory(covers: &Rc<CoverCache>, row_menu: &RowMenu, 
         play_row,
         move |_, item| {
             let Some(item) = item.downcast_ref::<gtk::ListItem>() else { return };
-            item.set_child(Some(&build_result_row(item, &row_menu, &play_row)));
+            let row = build_result_row(item, &row_menu, &play_row);
+            check_row_layout(RowParts::from_row(&row).is_some(), "Explorer result row");
+            item.set_child(Some(&row));
         }
     ));
     factory.connect_bind({
@@ -43,12 +45,37 @@ pub(crate) fn build_result_factory(covers: &Rc<CoverCache>, row_menu: &RowMenu, 
         let covers = covers.clone();
         move |_, item| {
             let Some(item) = item.downcast_ref::<gtk::ListItem>() else { return };
-            if let Some(img) = item.child().and_downcast::<gtk::Box>().and_then(|r| r.first_child()).and_downcast::<gtk::Image>() {
-                covers.show(&img, None);
+            if let Some(parts) = item.child().and_downcast::<gtk::Box>().and_then(|row| RowParts::from_row(&row)) {
+                covers.show(&parts.img, None);
             }
         }
     });
     factory
+}
+
+/// The widgets of a result row that `bind_result_row` and the `unbind` of the factory use, found again in the row built by
+/// `build_result_row`.
+struct RowParts {
+    img: gtk::Image,
+    title: gtk::Label,
+    sub: gtk::Label,
+    play_btn: gtk::Button,
+    /// The ⋮ button (shown only for a playable page, like ▶).
+    more: gtk::Widget,
+}
+
+impl RowParts {
+    /// Finds the widgets of a row built by `build_result_row` (`None` if the structure does not match). The order of the children is the
+    /// contract with `build_result_row`: cover, (title, subtitle), ▶, ⋮. The `setup` of the factory checks it on the row it builds.
+    fn from_row(row: &gtk::Box) -> Option<RowParts> {
+        let img = row.first_child().and_downcast::<gtk::Image>()?;
+        let txt = img.next_sibling().and_downcast::<gtk::Box>()?;
+        let title = txt.first_child().and_downcast::<gtk::Label>()?;
+        let sub = title.next_sibling().and_downcast::<gtk::Label>()?;
+        let play_btn = txt.next_sibling().and_downcast::<gtk::Button>()?;
+        let more = play_btn.next_sibling()?;
+        Some(RowParts { img, title, sub, play_btn, more })
+    }
 }
 
 /// Empty result row: cover, title and subtitle, ▶, ⋮ and right click. `item` is used to re-read the row on click
@@ -129,19 +156,13 @@ fn build_result_row(item: &gtk::ListItem, row_menu: &RowMenu, play_row: &PlayRow
 /// Fills a row created by `build_result_row` with the result `item` (texts, ▶ / ⋮ depending on whether the page is playable, cover).
 fn bind_result_row(item: &gtk::ListItem, covers: &CoverCache) {
     let Some(obj) = item.item().and_downcast::<glib::BoxedAnyObject>() else { return };
-    let Some(row_box) = item.child().and_downcast::<gtk::Box>() else { return };
-    let Some(img) = row_box.first_child().and_downcast::<gtk::Image>() else { return };
-    let Some(txt) = img.next_sibling().and_downcast::<gtk::Box>() else { return };
-    let Some(title) = txt.first_child().and_downcast::<gtk::Label>() else { return };
-    let Some(sub) = title.next_sibling().and_downcast::<gtk::Label>() else { return };
+    let Some(parts) = item.child().and_downcast::<gtk::Box>().and_then(|row| RowParts::from_row(&row)) else { return };
+    let RowParts { img, title, sub, play_btn, more } = parts;
     let r = obj.borrow::<ExplorerRow>();
-    let Some(play_btn) = txt.next_sibling().and_downcast::<gtk::Button>() else { return };
     let playable = bandcamp::is_https(&r.url);
     play_btn.set_visible(playable);
     play_btn.set_tooltip_text(Some(if r.kind == ItemKind::Artist { "Play all of this artist's albums" } else { "Play" }));
-    if let Some(more) = play_btn.next_sibling() {
-        more.set_visible(playable); // menu for albums, tracks and artists
-    }
+    more.set_visible(playable); // menu for albums, tracks and artists
     title.set_label(&r.title);
     sub.set_label(&r.sub);
     covers.show(&img, r.art.as_deref());

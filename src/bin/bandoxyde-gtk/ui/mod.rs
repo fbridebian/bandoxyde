@@ -45,7 +45,8 @@ pub(crate) struct ExplorerState {
     /// Next unread page of the Explorer's discovery (may exceed the requested page when filters forced the sweep of
     /// several pages).
     pub(crate) discover_next_page: Rc<Cell<u32>>,
-    pub(crate) search_gen: Rc<Cell<u32>>,
+    /// Generation of the typing delay of the search field: a newer keystroke (or an artist view) cancels the delay already scheduled.
+    pub(crate) search_gen: Rc<Generation>,
     /// “Artist view” guard: a search with the same name as the displayed artist is ignored.
     pub(crate) artist_guard: Rc<RefCell<String>>,
 }
@@ -255,7 +256,7 @@ impl Ui {
             },
             explorer: ExplorerState {
                 discover_next_page: Rc::new(Cell::new(0)),
-                search_gen: Rc::new(Cell::new(0)),
+                search_gen: Rc::new(Generation::default()),
                 artist_guard: Rc::new(RefCell::new(String::new())),
             },
             download: DownloadState { downloading: Rc::new(Cell::new(false)), batch_banner, batch_stop: Arc::new(AtomicBool::new(false)) },

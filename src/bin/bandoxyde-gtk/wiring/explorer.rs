@@ -16,14 +16,14 @@ const PLACE_DEBOUNCE: Duration = Duration::from_millis(350);
 fn show_artist(
     explorer_view: &ExplorerView,
     artist_guard: &RefCell<String>,
-    search_gen: &Cell<u32>,
+    search_gen: &Generation,
     request_artist: &Rc<dyn Fn(String, String)>,
     url: String,
     name: String,
 ) {
     *artist_guard.borrow_mut() = name.clone();
     explorer_view.search.set_text(&name);
-    search_gen.set(search_gen.get().wrapping_add(1));
+    search_gen.next();
     explorer_view.status.set_label(&format!("Albums by {name}…"));
     request_artist(url, name);
 }
@@ -170,8 +170,7 @@ fn wire_explorer_search(ui: &Ui, act: &Actions) {
         #[strong]
         view_stack,
         move |s| {
-            let id = search_gen.get().wrapping_add(1);
-            search_gen.set(id);
+            let id = search_gen.next();
             let text = s.text().to_string();
             if !text.trim().is_empty() {
                 view_stack.set_visible_child_name(TAB_EXPLORER);
@@ -188,7 +187,7 @@ fn wire_explorer_search(ui: &Ui, act: &Actions) {
                     #[strong]
                     artist_guard,
                     move || {
-                        if search_gen.get() != id {
+                        if !search_gen.is_current(id) {
                             return;
                         }
                         // Artist view in progress: a search with the same name is ignored.

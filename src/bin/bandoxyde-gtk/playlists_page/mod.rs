@@ -51,8 +51,8 @@ pub(crate) struct PlaylistView {
     pub(crate) syncing: Cell<bool>,
     /// Number of local playlists at the start of `store`.
     n_local: Cell<u32>,
-    /// Number of the last read of local playlists requested (see `next_local_generation`).
-    local_gen: Cell<u32>,
+    /// Generation of the reads of local playlists: `Event::LocalPlaylists` reports it, and the handler drops the result of an older read.
+    pub(crate) local_gen: Generation,
     /// Displayed sources (read by the filter, set by the selector): remembered in the config (see `sources_changed`).
     show_local: Rc<Cell<bool>>,
     show_online: Rc<Cell<bool>>,
@@ -204,19 +204,6 @@ impl PlaylistView {
         if let Some(store) = store {
             store.splice(0, store.n_items(), &nodes);
         }
-    }
-
-    /// Opens a new generation of local playlist reads and returns its number: `Event::LocalPlaylists` reports it, and
-    /// `is_current_local` then drops the result of an older read.
-    pub(crate) fn next_local_generation(&self) -> u32 {
-        let id = self.local_gen.get().wrapping_add(1);
-        self.local_gen.set(id);
-        id
-    }
-
-    /// True if `generation` is that of the last requested read (otherwise a more recent read is on its way).
-    pub(crate) fn is_current_local(&self, generation: u32) -> bool {
-        self.local_gen.get() == generation
     }
 
     /// Replaces the local playlists with those of the file (re-read after each modification). Playlists the person had

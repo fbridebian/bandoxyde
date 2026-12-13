@@ -182,7 +182,7 @@ fn make_rebuild_albums(ui: &Ui) -> Rc<dyn Fn()> {
 fn make_rebuild_playlists(ui: &Ui) -> Rc<dyn Fn()> {
     let Ui { ev_tx, pages: PageViews { pl_view, .. }, .. } = ui.clone();
     Rc::new(move || {
-        let generation = pl_view.next_local_generation();
+        let generation = pl_view.local_gen.next();
         spawn_event(&ev_tx, move || Event::LocalPlaylists {
             generation,
             result: offline_playlists::load().map(|db| db.playlists).map_err(err_text),
@@ -203,14 +203,15 @@ fn make_request(ui: &Ui) -> Rc<dyn Fn(ListKind, bool)> {
         lv.refresh_btn.set_sensitive(false);
         update_status(lv);
         let progress_tx = ev_tx.clone();
-        // Releases `syncing` and the refresh button even if the thread panics (see `spawn_guarded`).
+        let account_generation = library::generation(); // read here, on the interface thread, before any logout
+                                                        // Releases `syncing` and the refresh button even if the thread panics (see `spawn_guarded`).
         spawn_guarded(
             &ev_tx,
             move |result| Event::SyncDone { kind, result },
             move || {
                 let acc = Account::new(&id);
                 library::sync(&acc, kind, fan.id, full, now_secs(), &mut |msg| {
-                    let _ = progress_tx.send_blocking(Event::ListMsg { kind, msg });
+                    let _ = progress_tx.send_blocking(Event::ListMsg { kind, msg, account_generation });
                 })
                 .map_err(err_text)
             },
@@ -279,7 +280,9 @@ fn make_request_discover(ui: &Ui) -> Rc<dyn Fn(u32, bool)> {
             ..DiscoverParams::default() // no genre: the Tag field handles it
         };
         let loc = if place != 0 { String::new() } else { explorer_view.loc.text().trim().to_string() };
-        spawn_event(&ev_tx, move || fetch_discover(params, &loc, append));
+        // A new page 0 replaces everything that was requested before; “load more” continues the current generation.
+        let generation = if append { explorer_view.request_gen.get() } else { explorer_view.request_gen.next() };
+        spawn_event(&ev_tx, move || fetch_discover(params, &loc, append, generation));
     })
 }
 
@@ -289,19 +292,21 @@ fn make_request_search(ui: &Ui) -> Rc<dyn Fn(String)> {
         // All / Artists / Albums / Tracks filter: requested from the server (more results of the wanted kind
         // than by filtering a “all” search locally).
         let filter = explorer_view.kind_mode.get().map_or("", ItemKind::search_filter);
+        let generation = explorer_view.request_gen.next();
         spawn_event(&ev_tx, move || {
             let r = discover::search(&q, filter).map(rows_from_hits);
-            Event::Explorer { mode: ExplorerMode::Search, page: 0, result: r.map_err(err_text), append: false, artist: false }
+            Event::Explorer { mode: ExplorerMode::Search, page: 0, result: r.map_err(err_text), append: false, artist: false, generation }
         });
     })
 }
 
 fn make_request_artist(ui: &Ui) -> Rc<dyn Fn(String, String)> {
-    let ev_tx = ui.ev_tx.clone();
+    let Ui { ev_tx, pages: PageViews { explorer_view, .. }, .. } = ui.clone();
     Rc::new(move |url: String, name: String| {
+        let generation = explorer_view.request_gen.next();
         spawn_event(&ev_tx, move || {
             let r = discover::artist_albums(&url, &name).map(rows_from_hits);
-            Event::Explorer { mode: ExplorerMode::Search, page: 0, result: r.map_err(err_text), append: false, artist: true }
+            Event::Explorer { mode: ExplorerMode::Search, page: 0, result: r.map_err(err_text), append: false, artist: true, generation }
         });
     })
 }
@@ -325,7 +330,7 @@ fn rows_from_hits(hits: Vec<discover::SearchHit>) -> (Vec<ExplorerRow>, u64) {
 /// Loads a “Discover” page (in a background thread). Period and typed location (without a chosen suggestion)
 /// applied client-side (`w` only accepts 0/90/365; a chosen location is filtered by the server, `geoname_id`): if active, we sweep
 /// several pages.
-fn fetch_discover(params: DiscoverParams, loc: &str, append: bool) -> Event {
+fn fetch_discover(params: DiscoverParams, loc: &str, append: bool, generation: u32) -> Event {
     let (page, days) = (params.page, params.window_days);
     let filtering = !loc.trim().is_empty() || days > 0;
     let now = now_secs() as i64;
@@ -356,7 +361,7 @@ fn fetch_discover(params: DiscoverParams, loc: &str, append: bool) -> Event {
         Some(e) => Err(err_text(e)),
         None => Ok((rows, total)),
     };
-    Event::Explorer { mode: ExplorerMode::Discover, page: next, result, append, artist: false }
+    Event::Explorer { mode: ExplorerMode::Discover, page: next, result, append, artist: false, generation }
 }
 
 /// Loads the albums `urls` (from disk if downloaded, otherwise from Bandcamp: one request per album,

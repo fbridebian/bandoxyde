@@ -54,7 +54,7 @@ pub(super) fn on_misc(ui: &Ui, act: &Actions, ev: Event) {
         },
         Event::Feed { generation, page, append } => {
             // Response of a read launched before a logout: dropped.
-            if generation != ui.pages.feed_view.generation.get() {
+            if !ui.pages.feed_view.generation.is_current(generation) {
                 return;
             }
             ui.pages.feed_view.set_loading(false);
@@ -63,7 +63,9 @@ pub(super) fn on_misc(ui: &Ui, act: &Actions, ev: Event) {
                 Err(msg) => toasts.add_toast(toast(&format!("Feed: {msg}"))),
             }
         }
-        Event::Explorer { mode, page, result, append, artist } => on_explorer(ui, mode, page, result, append, artist),
+        // Answer of an older request (a newer search, artist view or discover was started since): ignored.
+        Event::Explorer { generation, .. } if !explorer_view.request_gen.is_current(generation) => {}
+        Event::Explorer { mode, page, result, append, artist, .. } => on_explorer(ui, mode, page, result, append, artist),
         Event::Places { query, result } => {
             // Stale response (the text changed since the request): ignored.
             if explorer_view.loc.text().trim() != query {
@@ -83,7 +85,7 @@ pub(super) fn on_misc(ui: &Ui, act: &Actions, ev: Event) {
         }
         Event::LocalPlaylists { generation, result } => {
             // A more recent read is on its way: this one is stale.
-            if !ui.pages.pl_view.is_current_local(generation) {
+            if !ui.pages.pl_view.local_gen.is_current(generation) {
                 return;
             }
             match result {

@@ -4,17 +4,13 @@ use super::account::require_identity;
 use anyhow::Result;
 use bandoxyde::account::Account;
 use bandoxyde::bandcamp;
-use bandoxyde::feed::{describe_feed, StoryKind};
+use bandoxyde::feed::{describe_feed, Story};
 
-/// Text that says why a story is in the feed.
-fn why(kind: StoryKind, category: Option<&str>, story_type: &str) -> String {
-    match (kind, category) {
-        (StoryKind::Release, _) => "new release".to_string(),
-        (StoryKind::Suggestion, Some(c)) => format!("suggested in “{c}”"),
-        (StoryKind::Suggestion, None) => "suggestion".to_string(),
-        (StoryKind::Other, _) if story_type.is_empty() => "other".to_string(),
-        (StoryKind::Other, _) => format!("other: {story_type}"),
-    }
+/// `Story::reason` in the middle of a line: only its first letter is lowered (“new release”, “suggested in “Ambient””).
+fn reason_inline(s: &Story) -> String {
+    let reason = s.reason();
+    let mut chars = reason.chars();
+    chars.next().map_or_else(String::new, |first| first.to_lowercase().chain(chars).collect())
 }
 
 /// Shows `pages` pages of the feed (`raw`: the raw response of the first page, to diagnose a format change).
@@ -38,7 +34,7 @@ pub(crate) fn feed_cmd(pages: u32, raw: bool) -> Result<()> {
         }
         for s in &page.stories {
             let artist = if s.artist.is_empty() { String::new() } else { format!(" — {}", s.artist) };
-            println!("- [{}] {}{}\n    {}", why(s.kind, s.category.as_deref(), &s.story_type), s.title, artist, s.url);
+            println!("- [{}] {}{}\n    {}", reason_inline(s), s.title, artist, s.url);
         }
         if page.skipped > 0 {
             eprintln!("({} unrecognized entries: `bandoxyde feed --raw` shows the raw response)", page.skipped);
@@ -46,7 +42,7 @@ pub(crate) fn feed_cmd(pages: u32, raw: bool) -> Result<()> {
         if page.stories.is_empty() && n == 0 {
             println!("(no recognized story)");
         }
-        older_than = page.older_than.filter(|_| page.more_available);
+        older_than = page.next_older_than();
         if older_than.is_none() {
             break;
         }

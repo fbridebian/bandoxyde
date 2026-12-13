@@ -91,7 +91,7 @@ pub(crate) fn wire_progress(ui: &Ui) {
     let PlayerBar { elapsed, progress, .. } = ui.bar.as_ref().clone();
     // --- Progress bar: `change_value` only fires on a user
     // action. We debounce so as to seek only once while dragging.
-    let seek_gen = Rc::new(Cell::new(0_u32));
+    let seek_gen = Rc::new(Generation::default());
     progress.connect_change_value(glib::clone!(
         #[strong]
         tx,
@@ -105,8 +105,7 @@ pub(crate) fn wire_progress(ui: &Ui) {
             let value = value.clamp(0.0, scale.adjustment().upper());
             seeking.set(true);
             elapsed.set_label(&fmt_duration(value));
-            let id = seek_gen.get().wrapping_add(1);
-            seek_gen.set(id);
+            let id = seek_gen.next();
             glib::timeout_add_local_once(
                 SEEK_DELAY,
                 glib::clone!(
@@ -117,7 +116,7 @@ pub(crate) fn wire_progress(ui: &Ui) {
                     #[strong]
                     seek_gen,
                     move || {
-                        if seek_gen.get() == id {
+                        if seek_gen.is_current(id) {
                             let _ = tx.send(Cmd::Seek(value));
                             seeking.set(false);
                         }

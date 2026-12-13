@@ -70,7 +70,7 @@ pub(crate) fn build_playlist_page(
         next_cursor: Rc::new(RefCell::new(None)),
         syncing: Cell::new(false),
         n_local: Cell::new(0),
-        local_gen: Cell::new(0),
+        local_gen: Generation::default(),
         show_local,
         show_online,
         logged_out: Cell::new(false),

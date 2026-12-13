@@ -56,6 +56,28 @@ impl<T: Clone> HookCell<T> for RefCell<Option<T>> {
     }
 }
 
+/// Counter that tells the answer of the latest request from the answers of older ones. `next` opens a generation at each request that
+/// replaces the previous ones (its number goes with the request, in its `Event`); `is_current` tells, when the answer comes back on the
+/// interface thread, whether it is still wanted. A request that continues the current one (“load more”) uses `get`.
+#[derive(Default)]
+pub(crate) struct Generation(Cell<u32>);
+
+impl Generation {
+    pub(crate) fn next(&self) -> u32 {
+        let n = self.0.get().wrapping_add(1);
+        self.0.set(n);
+        n
+    }
+
+    pub(crate) fn get(&self) -> u32 {
+        self.0.get()
+    }
+
+    pub(crate) fn is_current(&self, generation: u32) -> bool {
+        self.0.get() == generation
+    }
+}
+
 /// Identity cookie of the connected account (`None` when logged out), copied to be carried into a background thread.
 pub(crate) fn identity(state: &State) -> Option<String> {
     state.identity.borrow().clone()
@@ -123,6 +145,21 @@ pub(crate) fn confirm_dialog(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn generation_recognizes_the_answers_of_older_requests() {
+        let g = Generation::default();
+        let first = g.next();
+        assert!(g.is_current(first));
+        let second = g.next();
+        assert!(!g.is_current(first), "the answer to the first request is stale");
+        assert!(g.is_current(second));
+        assert_eq!(g.get(), second, "a “load more” continues the current generation");
+        // The counter wraps around instead of failing.
+        let g = Generation(Cell::new(u32::MAX));
+        assert_eq!(g.next(), 0);
+        assert!(g.is_current(0) && !g.is_current(u32::MAX));
+    }
 
     #[test]
     fn late_hook_is_empty_until_set_and_is_not_borrowed_while_it_runs() {

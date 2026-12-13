@@ -119,6 +119,17 @@ pub(crate) fn row_text() -> (gtk::Image, gtk::Box) {
     (img, txt)
 }
 
+/// To call at the end of a row's `setup`, with the result of its `RowParts::from_row` (or `from_expander`) on the row just built.
+/// The rows are bound by walking through their children in order, so a widget added or moved in the builder without the same change in
+/// `from_row` would leave every row half filled, in silence. A mismatch is reported on stderr (`[ui]`) and fails an assertion in a
+/// debug build: it shows at the first row displayed.
+pub(crate) fn check_row_layout(found: bool, what: &str) {
+    if !found {
+        bandoxyde::diag::report("ui", format_args!("{what}: the widgets of the row are not in the order its `from_row` looks for"));
+    }
+    debug_assert!(found, "{what}: the widgets of the row are not in the order its `from_row` looks for");
+}
+
 pub(crate) const PLACEHOLDER_ICON: &str = "audio-x-generic-symbolic";
 
 /// Loads the app's stylesheet (`style.css`, compiled into the binary) for all the windows.

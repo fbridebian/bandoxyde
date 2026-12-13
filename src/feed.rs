@@ -47,6 +47,20 @@ pub struct Story {
     pub story_type: String,
 }
 
+impl Story {
+    /// Why the story is in the feed, as a short phrase that starts with a capital letter: “New release”, “Suggested in “ambient””,
+    /// “Suggestion”, “Other activity (type)”. The interface shows it as it is; the terminal client lowers its first letter.
+    pub fn reason(&self) -> String {
+        match (self.kind, self.category.as_deref()) {
+            (StoryKind::Release, _) => "New release".to_string(),
+            (StoryKind::Suggestion, Some(c)) => format!("Suggested in “{c}”"),
+            (StoryKind::Suggestion, None) => "Suggestion".to_string(),
+            (StoryKind::Other, _) if self.story_type.is_empty() => "Other activity".to_string(),
+            (StoryKind::Other, _) => format!("Other activity ({})", self.story_type),
+        }
+    }
+}
+
 /// A page of the feed.
 #[derive(Debug, Default)]
 pub struct FeedPage {
@@ -59,8 +73,16 @@ pub struct FeedPage {
     pub skipped: usize,
 }
 
+impl FeedPage {
+    /// `older_than` to request the page after this one: `None` when nothing more is expected (no date announced, or a page that does
+    /// not suggest there is more). The value to give back to `Account::feed`.
+    pub fn next_older_than(&self) -> Option<i64> {
+        self.older_than.filter(|_| self.more_available)
+    }
+}
+
 impl Account {
-    /// A page of the feed. `older_than` = `FeedPage::older_than` of the previous page (`None`: the most recent ones).
+    /// A page of the feed. `older_than` = `FeedPage::next_older_than` of the previous page (`None`: the most recent ones).
     /// Also returns the raw text of the response (diagnostics).
     pub fn feed(&self, fan_id: i64, older_than: Option<i64>) -> Result<(FeedPage, String)> {
         let older = older_than.unwrap_or_else(|| i64::try_from(now_secs()).unwrap_or(i64::MAX));
@@ -176,6 +198,32 @@ mod tests {
         let no_date = REEL.replace("\"oldest_story_date\"", "\"autre_cle\"");
         let p = parse_feed(&no_date).unwrap();
         assert_eq!((p.older_than, p.more_available), (None, false), "without an announced date, no next page");
+    }
+
+    #[test]
+    fn reason_tells_why_a_story_is_there() {
+        let p = parse_feed(REEL).unwrap();
+        assert_eq!(p.stories[0].reason(), "Suggested in “punk”");
+        let mut s = p.stories[0].clone();
+        s.category = None;
+        assert_eq!(s.reason(), "Suggestion");
+        s.kind = StoryKind::Release;
+        assert_eq!(s.reason(), "New release");
+        s.kind = StoryKind::Other;
+        assert_eq!(s.reason(), "Other activity (df)");
+        s.story_type.clear();
+        assert_eq!(s.reason(), "Other activity");
+    }
+
+    #[test]
+    fn next_older_than_needs_a_date_and_a_page_that_suggests_more() {
+        let mut p = parse_feed(REEL).unwrap();
+        assert_eq!(p.next_older_than(), Some(1_796_589_541));
+        p.more_available = false;
+        assert_eq!(p.next_older_than(), None, "a page that does not suggest more");
+        p.more_available = true;
+        p.older_than = None;
+        assert_eq!(p.next_older_than(), None, "no date announced");
     }
 
     #[test]

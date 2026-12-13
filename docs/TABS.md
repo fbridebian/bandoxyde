@@ -80,7 +80,7 @@ Detail of each tab of the GTK interface. Overview, shortcuts and offline downloa
   debounce `SEARCH_DEBOUNCE` (`wiring/explorer.rs`); **a click on an artist shows the list of their releases** (albums + singles, `#music-grid` grid
   of their `/music` page, or fallback by a search filtered on the band name if the page redirects));
   otherwise discover with filters
-  sort (new, best sellers) / tag(s) (free field: a genre is typed there like a tag) / **location** / **period** and “Load more”.
+  sort (new, best sellers) / tag(s) (free field: a genre is typed there like a tag) / **location** / **period**; “Load more” is under the list, as in the Feed.
   Discover uses the API of the bandcamp.com/discover page (`discover_web`, cursor pagination), with
   the old API (`discover/2/get`) as a fallback if it fails. In the interface, there is no genre menu: tags (genres included) are typed in the “Tags: ambient, drone…” field
   (several separated by commas, e.g. `dark ambient, drone`); the terminal client keeps the `[genre]` argument, sent along with the tags.
@@ -98,7 +98,7 @@ Detail of each tab of the GTK interface. Overview, shortcuts and offline downloa
   words in any order) and the filter button opens the **Tag** and **Location** fields, combined with the search. The missing tags (one page
   per album or track) and locations (one page per artist) are read in the background, **only when the field is used**, with
   the readers and the cache of Collection and Wishlist (see below); the status bar shows the progress, and a story whose tag or
-  location is not yet read does not appear as long as the field is filled in. An **All / Releases / Suggestions** bar also filters the display,
+  location is not yet read does not appear as long as the field is filled in. An **All / Releases / Suggestions** bar also filters the display (the status text gives the number of stories read and, between parentheses, how many of each kind: “42 feed item(s) (30 releases, 12 suggestions)”, or “8 of 42 …” when a filter narrows the list),
   **↻** rereads the feed and **Load more** goes down to the older stories (Ctrl+F and Esc also apply to these fields).
   The rows are the Explorer's: ▶ and click to play, context menu (right click or ⋮) to add to the queue or to a local playlist,
   to the wishlist, download, open on Bandcamp. Nothing is written to the account by the feed itself. It is read on the tab's first opening

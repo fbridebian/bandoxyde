@@ -30,7 +30,7 @@ pub(super) struct FeedQueries {
     pub(super) words: RefCell<String>,
     /// The artist's location.
     pub(super) place: RefCell<String>,
-    /// Tag de l'album.
+    /// The album's tag.
     pub(super) tag: RefCell<String>,
 }
 

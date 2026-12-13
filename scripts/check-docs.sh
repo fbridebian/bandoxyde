@@ -57,9 +57,16 @@ for c in $readme; do
 done
 
 # 4. Language: no French left ---------------------------------------------------------------------------------------------------------
-if hits=$(grep -rnwE '(les|des|une|est|pour|dans|avec|sont|nous|vous|cette|aussi|mais|donc|chaque|tapez|cliquez|utilisez|votre|vos|donne|donnent|voir|droits|reste|bilan|lus|ecriture|fichier|fichiers|dossier|dossiers|erreur|erreurs|beaucoup|relu|sortie|contenu|initiale)' \
+if hits=$(grep -rnwE '(les|des|une|est|pour|dans|avec|sont|nous|vous|cette|aussi|mais|donc|chaque|tapez|cliquez|utilisez|votre|vos|donne|donnent|voir|droits|reste|bilan|lus|ecriture|fichier|fichiers|dossier|dossiers|erreur|erreurs|beaucoup|relu|sortie|contenu|initiale|du|aux|qui|que|sur|pas|elle|ils|ces|ses|alors|ainsi|depuis|chez|leurs)' \
   src "${DOCS[@]}" scripts data 2>/dev/null | grep -v 'scripts/check-docs.sh'); then
   echo "$hits" | while IFS= read -r l; do echo "✗ French text: $l"; done
+  status=1
+fi
+# French contraction (an article or a pronoun glued to the next word with an apostrophe) in a comment, or in a document. The same text
+# in a string of the code can be test data (a title with accents, for instance): only the comments are looked at there.
+contraction="\\b(l|d|qu|j|n|s|c|m|t)'[a-zàâçéèêëîïôûù]"
+if hits=$({ grep -rnE "(//|^[[:space:]]*#).*${contraction}" src scripts data 2>/dev/null; grep -nE "${contraction}" "${DOCS[@]}"; } | grep -v 'scripts/check-docs.sh'); then
+  echo "$hits" | while IFS= read -r l; do echo "✗ French contraction: $l"; done
   status=1
 fi
 # French typography in a comment (a space before a colon or a semicolon): English writes “word: word”.

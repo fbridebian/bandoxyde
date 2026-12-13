@@ -103,6 +103,9 @@ pub(crate) struct ExplorerView {
     /// Context menu of the rows (right click or ⋮ button), the same as Collection / Wishlist's.
     /// Set afterwards by `wire_explorer`.
     pub(crate) row_menu: RowMenu,
+    /// Generation of the requests of the tab (search, artist view, discover): the answer of an older request is dropped
+    /// (`Event::Explorer::generation`).
+    pub(crate) request_gen: Generation,
 }
 
 /// Status label of the search results / artist view, taking the Albums / Tracks filter into account.
@@ -137,7 +140,8 @@ pub(crate) fn fill_places(explorer_view: &ExplorerView, places: Vec<discover::Pl
     *explorer_view.loc_places.borrow_mut() = places;
 }
 
-/// Builds the Explorer tab: global search, discover filters (sort, tag, location, period), results list and status.
+/// Builds the Explorer tab: global search, discover filters (sort, tag, location, period), status, results list and “Load more”
+/// (under the list, as in the Feed tab).
 /// `search`: the search field of the window header (see `build_header` in `ui/header.rs`), not a field of the page.
 pub(crate) fn build_explorer_page(covers: Rc<CoverCache>, search: gtk::SearchEntry) -> Rc<ExplorerView> {
     let FilterWidgets { filters, sort, time, tag, loc, loc_pop, loc_list, refresh_btn, dl_btn } = build_filter_widgets();
@@ -189,8 +193,8 @@ pub(crate) fn build_explorer_page(covers: Rc<CoverCache>, search: gtk::SearchEnt
     col.append(&filters);
     col.append(&kind_row);
     col.append(&status);
-    col.append(&more_btn);
     col.append(&scrolled);
+    col.append(&more_btn); // under the list, as in the Feed tab
     let clamp = page_clamp(&col);
     let page = gtk::ScrolledWindow::builder().vexpand(true).child(&clamp).build();
     for (m, btn) in &kind_btns {
@@ -245,5 +249,6 @@ pub(crate) fn build_explorer_page(covers: Rc<CoverCache>, search: gtk::SearchEnt
         kind_filter,
         play_row,
         row_menu,
+        request_gen: Generation::default(),
     })
 }

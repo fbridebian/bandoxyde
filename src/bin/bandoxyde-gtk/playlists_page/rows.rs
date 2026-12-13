@@ -228,7 +228,9 @@ pub(super) fn build_node_factory(covers: Rc<CoverCache>, load_tracks: TrackLoade
     let factory = gtk::SignalListItemFactory::new();
     factory.connect_setup(|_, item| {
         let Some(item) = item.downcast_ref::<gtk::ListItem>() else { return };
-        item.set_child(Some(&build_row_widget()));
+        let expander = build_row_widget();
+        check_row_layout(RowParts::from_expander(&expander).is_some(), "Playlists row");
+        item.set_child(Some(&expander));
     });
     factory.connect_bind(glib::clone!(
         #[strong]

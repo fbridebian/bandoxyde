@@ -28,6 +28,10 @@ step-by-step recipes: `docs/RECIPES.md`).
   accepts a `[dir]` argument). On the GTK thread, it is read with `OfflineView::download_dir()` and the “already downloaded?” state with
   `OfflineView::downloaded_page(url)` / `downloaded_dir(url)` (all the roots of `offline_roots`): these are in-memory copies, filled by `Event::OfflineAlbums` (reading `config.json` and the
   index in a thread, `make_rebuild_albums`). Do not call `config::download_dir()` or `offline::downloaded_dir` from the GTK thread. Same rule for `config::load()`: `main()` reads it once before `app.run()` and passes it to the `build_*` functions (`cfg: &Config`).
+- A list row is built once by a `setup` (`setup_row`, `build_result_row`, `build_row_widget`) and its widgets are found again on each binding by a
+  `RowParts::from_row` (or `from_expander`) placed next to it, which walks through the children in order. When you add or move a widget in a row,
+  change both and keep the same order: `check_row_layout` (`widgets.rs`) reports a mismatch on stderr (`[ui]`), and fails an assertion in a debug
+  build, at the first row displayed; without it the rows would stay half filled, in silence.
 - State of the player header's buttons (♥ or “owned” icon, “+”, download): a single entry point,
   `sync_header_buttons(ui)` in `info_header.rs`. Call it again after any change of displayed album, of list (wishlist,
   collection) or of disk (download, deletion, other folder). Do not set these buttons by hand (`set_sensitive`,

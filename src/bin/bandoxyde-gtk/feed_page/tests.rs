@@ -22,6 +22,23 @@ fn the_subline_says_why_the_entry_is_there() {
     assert_eq!(story_sub(&story(StoryKind::Other, "Bob", None, "np")), "Bob · Other activity (np)");
 }
 
+#[test]
+fn the_status_counts_the_stories_of_each_kind() {
+    let release = story(StoryKind::Release, "A", None, "nr");
+    let suggestion = story(StoryKind::Suggestion, "B", Some("ambient"), "df");
+    let other = story(StoryKind::Other, "C", None, "np");
+    let many = |n: usize, s: &Story| vec![s.clone(); n];
+    assert_eq!(kind_counts(&[]), "");
+    assert_eq!(kind_counts(&many(1, &release)), "1 release");
+    assert_eq!(kind_counts(&many(30, &release)), "30 releases");
+    let mixed: Vec<Story> = [many(30, &release), many(12, &suggestion)].concat();
+    assert_eq!(kind_counts(&mixed), "30 releases, 12 suggestions");
+    let only_suggestions = many(2, &suggestion);
+    assert_eq!(kind_counts(&only_suggestions), "2 suggestions", "a kind with no story is left out");
+    let all: Vec<Story> = [many(1, &release), many(1, &suggestion), many(3, &other)].concat();
+    assert_eq!(kind_counts(&all), "1 release, 1 suggestion, 3 other");
+}
+
 const URL: &str = "https://x.bandcamp.com/album/t";
 
 /// Table with the location of `URL`'s artist and the tags of `URL`.

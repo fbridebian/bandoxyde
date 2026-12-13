@@ -94,9 +94,9 @@ pub(super) fn on_bg_reads(ui: &Ui, ev: Event) {
 pub(super) fn on_lists(ui: &Ui, ev: Event) {
     let Ui { toasts, state, offline_prefetched, pages: PageViews { col_view, wish_view, pl_view, .. }, .. } = ui;
     match ev {
-        Event::ListMsg { kind, msg } => {
-            // Late message from a session already closed: ignored.
-            if state.identity.borrow().is_none() {
+        Event::ListMsg { kind, msg, account_generation } => {
+            // Late message from a session already closed (logged out, even if another login followed): ignored.
+            if state.identity.borrow().is_none() || library::generation() != account_generation {
                 return;
             }
             let lv = if kind == ListKind::Collection { &col_view } else { &wish_view };

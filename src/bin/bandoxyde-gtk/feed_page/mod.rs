@@ -55,18 +55,31 @@ pub(crate) struct FeedView {
     /// A first page has arrived: opening the tab does not restart the read.
     pub(crate) loaded: Cell<bool>,
     /// Number of the read in force: a response arriving after a logout (`clear`) is dropped (`Event::Feed`).
-    pub(crate) generation: Cell<u32>,
+    pub(crate) generation: Generation,
+}
+
+/// Number of stories of each kind, as text: “30 releases, 12 suggestions”. A kind with no story is left out; the stories that are neither
+/// (see `StoryKind::Other`) are counted as “other”.
+fn kind_counts(stories: &[Story]) -> String {
+    let (mut releases, mut suggestions, mut other) = (0_usize, 0_usize, 0_usize);
+    for s in stories {
+        match s.kind {
+            StoryKind::Release => releases += 1,
+            StoryKind::Suggestion => suggestions += 1,
+            StoryKind::Other => other += 1,
+        }
+    }
+    [(releases, "release", "releases"), (suggestions, "suggestion", "suggestions"), (other, "other", "other")]
+        .into_iter()
+        .filter(|(n, _, _)| *n > 0)
+        .map(|(n, one, many)| format!("{n} {}", if n == 1 { one } else { many }))
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// Text that says why a story is in the feed.
 fn story_sub(s: &Story) -> String {
-    let why = match (s.kind, s.category.as_deref()) {
-        (StoryKind::Release, _) => "New release".to_string(),
-        (StoryKind::Suggestion, Some(c)) => format!("Suggested in “{c}”"),
-        (StoryKind::Suggestion, None) => "Suggestion".to_string(),
-        (StoryKind::Other, _) if s.story_type.is_empty() => "Other activity".to_string(),
-        (StoryKind::Other, _) => format!("Other activity ({})", s.story_type),
-    };
+    let why = s.reason();
     if s.artist.is_empty() {
         why
     } else {
@@ -167,7 +180,7 @@ impl FeedView {
     /// A page of the feed has arrived: `append` adds it at the end (“Load more”), otherwise it replaces everything.
     pub(crate) fn show_page(&self, page: FeedPage, append: bool) {
         self.loaded.set(true);
-        let next = page.older_than.filter(|_| page.more_available);
+        let next = page.next_older_than();
         self.next.set(next);
         self.more_btn.set_visible(next.is_some());
         if append {
@@ -191,7 +204,7 @@ impl FeedView {
 
     /// Clears the page (logout, other account) and drops any read in progress.
     pub(crate) fn clear(&self) {
-        self.generation.set(self.generation.get().wrapping_add(1));
+        self.generation.next();
         self.stories.borrow_mut().clear();
         self.meta.borrow_mut().clear();
         self.store.remove_all();
@@ -218,7 +231,8 @@ impl FeedView {
         (known, unreadable, urls.len())
     }
 
-    /// Status text: number of stories (displayed out of total), read in progress, locations and tags read, unrecognized entries.
+    /// Status text: number of stories (displayed out of total, then loaded ones by kind), read in progress, locations and tags read,
+    /// unrecognized entries.
     pub(crate) fn update_status(&self) {
         let total = self.stories.borrow().len();
         let shown = self.filtered.n_items() as usize;
@@ -231,9 +245,9 @@ impl FeedView {
                 String::new()
             }
         } else if shown == total {
-            format!("{total} feed item(s)")
+            format!("{total} feed item(s) ({})", kind_counts(&self.stories.borrow()))
         } else {
-            format!("{shown} of {total} feed item(s)")
+            format!("{shown} of {total} feed item(s) ({})", kind_counts(&self.stories.borrow()))
         };
         if self.loading.get() && total > 0 {
             text.push_str(" · loading…");
@@ -337,7 +351,7 @@ pub(crate) fn build_feed_page(covers: Rc<CoverCache>, locs: Rc<LocFilter>) -> Rc
         skipped: Cell::new(0),
         loading: Cell::new(false),
         loaded: Cell::new(false),
-        generation: Cell::new(0),
+        generation: Generation::default(),
     });
     connect_signals(&fv);
     fv
